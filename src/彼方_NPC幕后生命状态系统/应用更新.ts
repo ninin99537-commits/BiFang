@@ -72,7 +72,7 @@ function 空摘要(): 更新摘要 {
  * 更新输入.ts → buildPrompts → `时间跳跃: ...`, 与本函数无关)。按**位置**传参的调用点
  * 需要同步去掉那一位, 否则后面的实参会整体左移(`autoTrack` 会收到 `null`, 等价于"自动建档关闭")。
  */
-function applyUpdate(data: 彼方数据, parsed: Record<string, any> | null, playerName: string | null = null, autoTrack = true, 生理监测 = true, 免返回: readonly string[] = []): 更新结果 {
+function applyUpdate(data: 彼方数据, parsed: Record<string, any> | null, playerName: string | null = null, autoTrack = true, 生理监测 = true): 更新结果 {
     const newData: 彼方数据 = {
         ...data,
         名单: [...data.名单],
@@ -181,8 +181,7 @@ function applyUpdate(data: 彼方数据, parsed: Record<string, any> | null, pla
     }
     // 已追踪但本次整卡未被 AI 返回的 NPC: 警告(增量更新下核心三字段应每次必返, 整卡省略=状态停留旧值——
     // 如大幅时间跳跃时 AI 只更新了部分 NPC, 其余卡会停留在上次日期)
-    // 2026-11-22 分档: 远档 NPC 本轮本来就不要求返回(`免返回`), 不算"漏更新"
-    const notUpdatedNpcs = newData.名单.filter((name: string) => !updatedNames.includes(name) && !removedNpcs.includes(name) && !免返回.includes(name));
+    const notUpdatedNpcs = newData.名单.filter((name: string) => !updatedNames.includes(name) && !removedNpcs.includes(name));
     if (notUpdatedNpcs.length > 0) {
         console.warn(`[彼方] 以下已追踪NPC本次整卡未返回(状态保持旧值, 剧情已推进时可能漏更新): ${notUpdatedNpcs.join('、')}`);
     }

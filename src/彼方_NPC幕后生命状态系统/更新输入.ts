@@ -16,8 +16,6 @@ import { toastWarning } from './toast';
 import { 确保周期长度 } from './生理规则';
 import { 卡视图, 播种回写 } from './卡视图';
 import { 计算规模 } from './规模';
-import { 记录提及 } from './提及';
-import { 远档名单 } from './分档';
 
 type 取料参数 = { host: any; settings: any; force: any; timing: any; debugStore: any };
 export async function 收集本轮输入(参数: 取料参数) {
@@ -168,21 +166,6 @@ export async function 收集本轮输入(参数: 取料参数) {
     const recentTrace = 轨迹结果.文本;
     if (recentTrace)
         console.info(`[彼方] 近期轨迹: 用 ${轨迹结果.用了快照数} 份快照, 写出 ${轨迹结果.写出条数} 条变化${轨迹结果.跳过形状不一致 ? `, 跳过 ${轨迹结果.跳过形状不一致} 个形状不一致字段` : ''}${轨迹结果.截掉清空层前 ? `, 清空层截掉 ${轨迹结果.截掉清空层前} 份` : ''}`);
-    // ── 2026-11-22 分档 ──
-    //  与 update.ts 落盘前用同一个 记录提及(同一个过滤器、同一批楼层): 先算出"本轮之后"的提及楼层,
-    //  再按锚点判远档。这里只读不写 —— 写回由 update.ts 在落盘前做。
-    //  本轮被提到的不论差值都不算远档; 远档 NPC 不发整卡(也就不取人设参考、不进台账账况), 不要求返回。
-    const 锚点楼层 = recent[recent.length - 1].message_id;
-    const 提及结果 = 记录提及(data.NPC ?? {}, recent, filter);
-    const 远档阈值 = Number(settings.更新.远档楼层数 ?? 0);
-    const 远档 = 远档名单(
-        Object.fromEntries(tracked.filter((name: string) => 提及结果.NPC[name]).map((name: string) => [name, 提及结果.NPC[name]])),
-        锚点楼层,
-        远档阈值,
-        提及结果.提及,
-    );
-    if (远档.length > 0)
-        console.info(`[彼方] 分档: ${远档.length} 人在远档(超过 ${远档阈值} 层没被提到), 本轮不发整卡、不要求返回: ${远档.join('、')}`);
     const currentCards: Record<string, any> = {};
     // 批2·B2: 逐 NPC 的「最后剧情时刻」—— 与批1 的**全局**跨度是两回事, 别混用。
     // 全局跨度回答"这次更新离上次更新过了多久"; 这里回答"这个 NPC 自己多久没被更新过"。
@@ -211,8 +194,6 @@ export async function 收集本轮输入(参数: 取料参数) {
             生理开: settings.更新.生理监测,
             确保周期长度,
         });
-        if (远档.includes(name))
-            continue;
         currentCards[name] = 卡视图(oldCard, {
             剧情时间: data.剧情时间,
         });
@@ -265,7 +246,7 @@ export async function 收集本轮输入(参数: 取料参数) {
             }
         }
     }
-    // 个人跨度明显长于全局跨度的 NPC(通常刚从远档回来): 用它自己的「最后剧情时刻」算跨度, 让 Step5 按它补推演。
+    // 个人跨度明显长于全局跨度的 NPC: 用它自己的「最后剧情时刻」算跨度, 让 Step5 按它补推演。
     // 这是交接说明里「逐 NPC 跨度只写不读」那笔债的消费方。清空(清空全部)会删掉所有卡, 所以不会跨清空层算。
     const 久未更新: { 名: string; 跨度: string }[] = [];
     for (const name of Object.keys(currentCards)) {
@@ -297,7 +278,6 @@ export async function 收集本轮输入(参数: 取料参数) {
         // 仅时分那支单独传：它只进"仅供参考"，绝不进「务必以此为准」（2026-11-20 C5）
         storyTimeHint仅时分: 仅时分提示,
         storySpan,
-        远档NPC: 远档.map((name: string) => ({ 名: name, 锚点: String(data.NPC[name]?.['身份锚点'] ?? '').trim() })),
         久未更新,
         recentTrace,
         playerName,
@@ -333,7 +313,7 @@ export async function 收集本轮输入(参数: 取料参数) {
     });
     console.info(`[彼方] 开始更新幕后NPC状态 (使用最近 ${recent.length} 条回复: #${recent.map(message => message.message_id).join(', #')})`);
 
-    return { data, messages, playerName, recent, timeJump, 远档 };
+    return { data, messages, playerName, recent, timeJump };
 }
 
 

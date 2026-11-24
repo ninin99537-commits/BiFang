@@ -243,13 +243,6 @@
           </div>
         </div>
         <p class="bf-hint">每 N 条回复更新一次；更新时读取最近 N 条 AI 回复。</p>
-        <div class="bf-set-pairs">
-          <div class="bf-set-row">
-            <label class="bf-form-label" for="bf-update-far">远档楼层数</label>
-            <input id="bf-update-far" v-model.number="settings.更新.远档楼层数" class="bf-input bf-set-num" type="number" min="0" />
-          </div>
-        </div>
-        <p class="bf-hint">超过这么多楼层没被提到的人物暂停逐轮推演、只给主 AI 一行身份；再被提到时自动补上。0 = 关闭。</p>
         </div>
 
         <label class="bf-switch-row">

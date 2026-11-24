@@ -44,7 +44,7 @@ async function updateNpcStates(host: Host, force = false) {
         }
         const 输入 = await 收集本轮输入({ host, settings, force, timing, debugStore });
         if (!输入) return; // 前置条件不满足(如没有可用的 AI 回复): 上面已经提示过用户
-        const { data, messages, playerName, recent, 远档 } = 输入;
+        const { data, messages, playerName, recent } = 输入;
         let 请求结果;
         try {
             // 取模型输出这一段已独立成模块(模型请求.ts): 发请求 → 解析 → 校验, 不合格就原样重试
@@ -79,7 +79,7 @@ async function updateNpcStates(host: Host, force = false) {
         const applyStart = Date.now();
         const autoTrack = settings.更新.自动建档 !== false;
         // applyUpdate 一处算出"这轮发生了什么"(更新/移除/跳过/未回票), 这里只消费摘要
-        const { 数据: newData, 摘要 } = applyUpdate(data, parsed, playerName, autoTrack, settings.更新.生理监测, 远档);
+        const { 数据: newData, 摘要 } = applyUpdate(data, parsed, playerName, autoTrack, settings.更新.生理监测);
         debugStore.record({ time: Date.now(), updatedNpcs: 摘要.更新, removedNpcs: 摘要.移除 });
         timing.解析应用 = Date.now() - applyStart;
         const finalizeStart = Date.now();
@@ -147,10 +147,9 @@ async function updateNpcStates(host: Host, force = false) {
         // 失败必须让玩家看见: 这条链路跑在 AI 更新之后, 玩家最容易误以为"状态更新成功 = 世界书也更新了"。
         if (settings.更新.世界书写入 !== '关闭') {
             syncNpcStatesWorldbook(host, newData, settings.更新.世界书写入, {
-            // 逐轮上下文：这几个量都是"本轮临时、不落库"的(远档楼层数是设置, 用来按落盘数据算远档)
+            // 逐轮上下文：这几个量都是"本轮临时、不落库"的
             未回票: 摘要.未回票,
             生理监测: settings.更新.生理监测,
-            远档楼层数: settings.更新.远档楼层数,
         }).catch(error => 报告世界书失败(host, error));
         }
         timing.收尾 = Date.now() - finalizeStart;

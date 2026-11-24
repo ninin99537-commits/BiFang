@@ -64,16 +64,70 @@ const BIFANG_WORLDBOOK_ENTRY_NAME = '【彼方】NPC幕后生活';
 /** 数据库脚本(ACU)剧情推进的"条目屏蔽"关键词：命中则条目不进剧情推进上下文 */
 const ACU_BLOCKED_KEYWORDS = ['规则', '思维链', 'cot', 'MVU', 'mvu', '变量', '状态', 'Status', 'Rule', 'rule', '检定', '判断', '叙事', '文风', 'InitVar', '格式'];
 
+/**
+ * 条目在"拆条目"方案里的角色（P2b，2026-11-25）。
+ *
+ * ── 为什么需要它 ──
+ *
+ *  拆成 N+1 条之后, "这是不是彼方写的"（`isBifangEntry`）与"这是不是**那条旧的单条目**"
+ *  变成两个问题。前者用 `extra.bifang` 就够；后者**不能**用 `!extra.bifang` ——
+ *  实测（见 P2b §1 报告）：`worldbook-inject.ts:145` 的 create 分支**会给旧条写 extra.bifang**,
+ *  所以"没有 extra"只能认出"升级前建的旧条", 认不出 create 建的那批与用户改过名的那批。
+ *
+ *  ⇒ 改用**显式角色标记**：新形态（明细 / 概要）各自写上自己的角色；旧条**没有**这个键。
+ *     于是 `isLegacyBifangEntry` = 「是彼方条目 且 没有角色标记」, 对三种旧条形态都成立,
+ *     而 P2a 的概要只要标了角色就永远不会被当成旧条删掉。
+ */
+const BIFANG_ROLE_KEY = 'bifangRole';
+/** 新形态的角色取值。旧单条没有这个键（迁移时靠它区分） */
+type 条目角色 = '明细' | '概要';
+
+/** 取条目的角色标记; 不是新形态（旧条 / 别家条目 / 形状不对）一律 undefined */
+function 取条目角色(entry: 世界书条目形状 | null | undefined): 条目角色 | undefined {
+    const 值 = entry?.extra?.[BIFANG_ROLE_KEY];
+    return 值 === '明细' || 值 === '概要' ? 值 : undefined;
+}
+
 /** 这条世界书条目是不是彼方自己写的。
- * 名字与备注都会因用户/插件操作而变, 正文开头是最强特征, 所以四样一起看。 */
+ * 名字与备注都会因用户/插件操作而变, 正文开头是最强特征, 所以四样一起看。
+ *
+ * ⚠ 这四样是 **OR** 关系, 所以顺序不影响结果。`extra.bifang` 放在第一位只是为了让
+ *   "新形态最可靠的信号"先被读到（拆条目之后, 明细条没有正文前缀, 只剩它能认）。
+ *   不要把它读成"优先级"—— `||` 没有优先级。 */
 function isBifangEntry(entry: 世界书条目形状 | null | undefined): boolean {
     if (!entry)
         return false;
+    if (entry.extra?.bifang === true)
+        return true;
     const 正文 = String(entry.content || '').trim();
     return 正文.startsWith(BIFANG_ENTRY_CONTENT_PREFIX)
         || entry.name === BIFANG_WORLDBOOK_ENTRY_NAME
-        || entry.comment === BIFANG_WORLDBOOK_ENTRY_NAME
-        || entry.extra?.bifang === true;
+        || entry.comment === BIFANG_WORLDBOOK_ENTRY_NAME;
+}
+
+/**
+ * **只认"旧的那条单条目"**（P2b §1 要求"本批不用，但必须先有"）。
+ *
+ * 用途只有一个：P2a 迁移时删旧条。**绝不能**用 `isBifangEntry` 去删 ——
+ * 拆完之后它会把 N 条明细一起命中, 一次删光。
+ *
+ * ── 为什么不按任务单的字面写法（`正文前缀 && 没有 extra.bifang`）──
+ *
+ *  实测三种真实存在过的旧条形态：
+ *
+ *  | 旧条形态 | `isBifangEntry` | 字面判据 | 本函数 |
+ *  |---|---|---|---|
+ *  | create 建的（带 extra.bifang） | true | **false** ✗ | true |
+ *  | 升级前建的（无 extra） | true | true | true |
+ *  | 用户改过名的（带 extra.bifang） | true | **false** ✗ | true |
+ *  | 新明细条 | true | false | **false** ✓ |
+ *
+ *  字面判据在 3 种旧条里漏掉 2 种 → 迁移时那两种会**永久留在世界书里**,
+ *  而 `find(isBifangEntry)` 每次只更新第一条, 于是旧内容一直注入、无法清理。
+ *  ⇒ 改成"是彼方条目 且 没有角色标记"。
+ */
+function isLegacyBifangEntry(entry: 世界书条目形状 | null | undefined): boolean {
+    return isBifangEntry(entry) && 取条目角色(entry) === undefined;
 }
 /** 若条目名命中 ACU 屏蔽词(如旧名"…幕后NPC状态"含"状态"), 改回安全条目名, 否则保留用户自定义名 */
 function sanitizeBifangEntryName(currentName: unknown): string {
@@ -81,5 +135,5 @@ function sanitizeBifangEntryName(currentName: unknown): string {
     return ACU_BLOCKED_KEYWORDS.some(keyword => name.includes(keyword)) ? BIFANG_WORLDBOOK_ENTRY_NAME : name;
 }
 
-export { ACU_BLOCKED_KEYWORDS, BIFANG_ENTRY_CONTENT_PREFIX, BIFANG_WORLDBOOK_ENTRY_NAME, isBifangEntry, sanitizeBifangEntryName };
-export type { 世界书条目形状 };
+export { ACU_BLOCKED_KEYWORDS, BIFANG_ENTRY_CONTENT_PREFIX, BIFANG_ROLE_KEY, BIFANG_WORLDBOOK_ENTRY_NAME, isBifangEntry, isLegacyBifangEntry, sanitizeBifangEntryName, 取条目角色 };
+export type { 世界书条目形状, 条目角色 };

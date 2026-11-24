@@ -48,9 +48,6 @@ const Settings = z
         自动建档: z.boolean().default(true),
         更新频率: z.coerce.number().default(1).transform(value => Math.max(1, Math.round(value))),
         读取最近回复数: z.coerce.number().default(3).transform(value => Math.max(1, Math.min(20, Math.round(value)))),
-        /** 分档(2026-11-22): 超过这么多楼层没在正文里被提到的 NPC 归远档 —— 本轮不发整卡、不要求返回, 注入表只占一行。
-         *  0 = 关闭分档(所有 NPC 每轮照旧)。楼层号差, 用户与 AI 楼层都算(20 ≈ 10 轮对话)。见 分档.ts */
-        远档楼层数: z.coerce.number().default(20).transform(value => Math.max(0, Math.round(value))),
         追踪当前角色: z.boolean().default(false),
         /** 把幕后状态写进哪本世界书的常驻条目(蓝灯常开、禁递归), 切换聊天时自动重写当前聊天的内容。
          *  角色卡主世界书: 主AI 与数据库剧情推进读到的都是它, 但它随当前发言者漂移(群聊里每个成员一本);
@@ -141,6 +138,17 @@ function migrateSettings(raw: unknown): unknown {
         delete 更新.头部填充文本;
         delete 更新.防截断;
         delete 更新.gemini37f破限;
+        // 分档整个功能已退场（P3, 2026-11-25）: 设置里那个楼层阈值键读到即删, 没有"搬成别的开关"这回事
+        //
+        // ⚠ **这一行是全仓唯一还写着旧键名的地方，而且必须存在**：
+        //   · 不写出旧键名, `delete` 就删不掉它 → 老用户的设置会永远残留；
+        //   · 所以任务单判据 2（`grep src/` 零命中）与判据 3（旧键读到即删）在这里正面冲突。
+        //   · **需求位 #147 已裁定：接受这个例外**，不搞"已删除设置键"列表 ——
+        //     为一行 delete 建一套机制是负债不是资产。
+        //   · 测试 `bifang-P3` 判据 2 断言：**命中数恰好 1**，且必须就是这一行。
+        //     将来谁再往 src/ 里加这两个字（哪怕写在注释里），那条断言会红 ——
+        //     **包括我自己**：写这段注释时我第一版就加了，当场被那条断言抓到。
+        delete 更新.远档楼层数;
     }
     // 旧版的布尔开关 → 三档写入目标(旧键名不同, 只能在这里按名搬一次)
     if (更新 && typeof 更新 === 'object' && !Array.isArray(更新) && '注入世界书条目' in 更新) {
