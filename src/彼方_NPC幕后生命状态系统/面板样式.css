@@ -2636,9 +2636,22 @@ label.bf-switch-row:hover {
 
 /* ---------- ≤800px: 手机布局 ---------- */
 @media (max-width: 800px) {
+  /**
+   * 2026-11-24 P6-A：**避开 iOS 安全区**。
+   *
+   * 病根（用户反馈「页面太全屏，点不到叉叉」）：iOS 的状态栏/刘海**覆盖在视口之上**，
+   * 而面板原来 `height: 100dvh` + 垂直居中 → 顶栏（刷新/✕）从视口最顶端开始，被状态栏压住。
+   *
+   * 做法：高度扣掉上下安全区，再用 `top` 把面板往下推半个差值 —— 这样面板**整体**落在
+   * 安全区内，顶栏和底栏都不会被刘海/Home 指示条盖住。
+   *
+   * ⚠️ `env()` 在不支持的环境里返回 **0**（CSS 规范），所以 `calc(100dvh - 0 - 0)` = `100dvh`，
+   * 与改动前**完全一致** —— 桌面/安卓/老浏览器行为不变，不需要 `@supports` 兜底。
+   */
   .bf-panel {
     width: 100vw;
-    height: 100dvh;
+    height: calc(100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+    top: calc(50% + (env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)) / 2);
     border: 0;
     border-radius: 0;
   }
@@ -2745,6 +2758,27 @@ label.bf-switch-row:hover {
   .bf-icon-btn {
     width: 38px;
     height: 38px;
+    /* 2026-11-24 P6-A: 让下面的 ::after 命中区以按钮为定位基准 */
+    position: relative;
+  }
+  /**
+   * 2026-11-24 P6-A：**✕ 的点击区 ≥44×44**（Apple HIG 的最小可点区域）。
+   *
+   * ⚠️ **视觉尺寸不动**（仍是 38×38）：这里只放大**命中区**。
+   * 用 `::after` 撑出一块透明的、居中的 44×44 区域 —— 视觉上什么都不变，
+   * 但手指点在图标外沿 3px 也能触发。
+   *
+   * 为什么不用 padding：`padding` 会把图标本身挤小（它是 `inline-grid` + `place-items: center`，
+   * 内容区被 padding 挤压），视觉尺寸就变了。伪元素只加命中区，不参与布局。
+   */
+  .bf-icon-btn::after {
+    content: '';
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: max(100%, 44px);
+    height: max(100%, 44px);
+    transform: translate(-50%, -50%);
   }
 
   /* 内容单列 */
@@ -3034,7 +3068,13 @@ label.bf-switch-row:hover {
   }
   .bf-modal {
     width: 100vw;
-    height: 100dvh;
+    /**
+     * 2026-11-24 P6-A：弹窗同样要避开安全区 —— 它是**盖在面板之上的全屏层**，
+     * 顶栏（标题 + ✕）与面板遇到的是同一个问题（用户说的"点不到叉叉"里
+     * 有一半可能就是这个弹窗的 ✕）。面板改了而弹窗不改，等于只修了一半。
+     */
+    height: calc(100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+    margin-top: calc((env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)) / 2);
     max-height: none;
     border: 0;
     border-radius: 0;
