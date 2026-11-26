@@ -24,7 +24,7 @@
           v-for="[name, card] in npcEntries"
           :key="name"
           class="bf-dir-item"
-          :class="{ active: selectedNpc === name }"
+          :class="{ active: selectedNpc === name, 'is-sleeping': 是休眠(card) }"
           :aria-current="selectedNpc === name ? 'true' : undefined"
           @click="selectedNpc = name"
         >
@@ -32,7 +32,7 @@
             name.trim().slice(0, 1) || '?'
           }}</span>
           <span class="bf-dir-copy">
-            <span class="bf-dir-name">{{ name }}</span>
+            <span class="bf-dir-name">{{ name }}<span v-if="是休眠(card)" class="bf-dir-sleep">休眠</span></span>
             <span class="bf-dir-place" :title="card['位置'] || ''">{{ 简写位置[name] || '未知位置' }}</span>
           </span>
         </button>
@@ -49,9 +49,8 @@
             >{{ selectedNpc?.trim().slice(0, 1) || '?' }}</span
           >
           <div class="bf-profile-id">
-            <h2 class="bf-profile-name">{{ selectedNpc }}</h2>
-            <p class="bf-profile-meta">
-              <span>{{ selectedNpcCard['身份锚点'] || selectedNpcCard['位置'] || '位置未记录' }}</span>
+            <div class="bf-profile-name-row">
+              <h2 class="bf-profile-name">{{ selectedNpc }}</h2>
               <!--
                 P19：对主角立场（只显示档名，数字只在 title）。
                 ⚠ 恋爱对象 / 没有档名 两种情况都返回 null，所以这里 v-if 一句就够 ——
@@ -64,22 +63,52 @@
               >立场：{{ 立场提示.文本 }}</span>
               <button
                 v-if="selectedNpcCard['身份锚点'] && !editingNpc"
-                class="bf-text-btn"
+                class="bf-text-btn bf-lock-pill"
                 :class="{ 'is-on': 锚点已锁 }"
                 :disabled="updating"
                 :aria-pressed="锚点已锁"
                 :title="锚点已锁 ? '身份锚点已锁定: 幕后模型改不动它(你在编辑里照样能改)。点一下解锁' : '锁定身份锚点: 之后幕后模型不再改写它'"
                 @click="切换锚点锁"
               >
-                <PhLock v-if="锚点已锁" :size="12" weight="fill" aria-hidden="true" /><PhLockOpen v-else :size="12" weight="regular" aria-hidden="true" />{{ 锚点已锁 ? '已锁定' : '锁定' }}
+                <PhLock v-if="锚点已锁" :size="12" weight="fill" aria-hidden="true" /><PhLockOpen v-else :size="12" weight="regular" aria-hidden="true" />{{ 锚点已锁 ? '锚点已锁' : '锁锚点' }}
               </button>
-            </p>
+              <span
+                v-if="年龄生日提示"
+                class="bf-chip bf-chip-age"
+                :class="{ 'is-bday': !!年龄生日提示.提醒 }"
+                :title="`出生日期：${selectedNpcCard['出生日期']}`"
+              >{{ 年龄生日提示.面板文本 }}</span>
+              <span
+                v-if="已休眠"
+                class="bf-chip bf-chip-sleep"
+                title="休眠中：暂停幕后更新、不写入主 AI 世界书、不参与烟火联动"
+              >休眠中</span>
+              <span
+                v-if="!是恋爱对象 && 有恋爱数据"
+                class="bf-chip bf-chip-love"
+                title="恋爱已暂停（数值与名分保留，重新标记后接着算）"
+              >恋爱已暂停</span>
+            </div>
+            <p class="bf-profile-meta">{{ selectedNpcCard['身份锚点'] || selectedNpcCard['位置'] || '位置未记录' }}</p>
           </div>
         </div>
         <div class="bf-profile-actions">
-          <span v-if="!是恋爱对象 && 有恋爱数据" class="bf-hint" style="align-self: center; margin: 0 6px 0 0">
-            恋爱已暂停（数值与名分保留，重新标记后接着算）
-          </span>
+          <button
+            v-if="!editingNpc"
+            class="bf-btn bf-btn-sm bf-btn-quiet"
+            :class="{ 'is-on': 已休眠 }"
+            :disabled="updating"
+            :title="
+              已休眠
+                ? '唤醒该人物（恢复参与幕后更新、世界书注入与烟火联动）'
+                : '让该人物进入休眠（保留档案，但暂停幕后更新与主 AI 注入）'
+            "
+            @click="切换休眠状态"
+          >
+            <PhSun v-if="已休眠" :size="13" weight="regular" aria-hidden="true" /><PhMoon v-else :size="13" weight="regular" aria-hidden="true" />{{
+              已休眠 ? '唤醒' : '休眠'
+            }}
+          </button>
           <button
             v-if="!editingNpc"
             class="bf-btn bf-btn-sm bf-btn-quiet"
@@ -118,7 +147,11 @@
             rows="3"
             aria-label="当前在做"
           ></textarea>
-          <p v-else class="bf-now-doing">{{ cleanText(selectedNpcCard['当前在做']) || '还没有记录。' }}</p>
+          <p
+            v-else
+            class="bf-now-doing"
+            :class="{ 'is-long': cleanText(selectedNpcCard['当前在做']).length > 44 }"
+          >{{ cleanText(selectedNpcCard['当前在做']) || '还没有记录。' }}</p>
         </div>
         <dl class="bf-now-side">
           <div class="bf-now-item">
@@ -134,7 +167,10 @@
               <template v-else>{{ cleanText(selectedNpcCard['位置']) || '未记录' }}</template>
             </dd>
           </div>
-          <div class="bf-now-item">
+          <div
+            class="bf-now-item"
+            :class="{ 'is-long': !editingNpc && cleanText(selectedNpcCard['当前状态']).length > 28 }"
+          >
             <dt class="bf-field-label">当前状态</dt>
             <dd>
               <textarea
@@ -258,6 +294,30 @@
         </div>
       </section>
 
+      <section v-if="!editingNpc && 立场提示" class="bf-block" aria-labelledby="bf-stand-title">
+        <header class="bf-section-head">
+          <h3 id="bf-stand-title">对主角立场</h3>
+          <span class="bf-block-aside" :title="立场提示.title">当前 <b>{{ 立场提示.文本 }}</b></span>
+        </header>
+        <div class="bf-stand-bar-wrap" :title="立场提示.title">
+          <div class="bf-scale bf-scale-stand" role="img" :aria-label="`对主角立场 ${立场提示.文本}`">
+            <span
+              v-for="(档, 序) in 立场档名们"
+              :key="档"
+              class="bf-scale-step"
+              :class="{
+                'is-now': 序 === 当前立场档序,
+                'is-neg': 序 === 当前立场档序 && 立场是负端档(档),
+                'is-past': 当前立场档序 >= 0 && 序 < 当前立场档序,
+              }"
+            >
+              <i></i><b>{{ 档 }}</b>
+            </span>
+          </div>
+          <p class="bf-stand-sub">非恋爱人物单轴距离 · 超过 {{ 立场衰减起算天数 }} 天未互动会缓慢向「路人」回落，悬停可查看机械数值。</p>
+        </div>
+      </section>
+
       <RelationBody v-if="!editingNpc" :card="selectedNpcCard" :剧情时间="剧情时间文本" />
 
       <section class="bf-notes" aria-labelledby="bf-notes-title">
@@ -265,11 +325,36 @@
           <h3 id="bf-notes-title">人物侧记</h3>
         </header>
         <p v-if="detailFields.length === 0" class="bf-hint">还没有可展示的侧记。</p>
-        <template v-for="组 in detailFields" :key="组.key">
+        <dl v-if="!editingNpc && (selectedNpcCard['衣物/随身物'] || selectedNpcCard['伤势/体力'])" class="bf-appear-strip">
+          <div v-if="selectedNpcCard['衣物/随身物']" class="bf-appear-cell">
+            <dt :title="字段说明表['衣物/随身物'] || '衣物/随身物'">衣物 / 随身物</dt>
+            <dd>{{ cleanText(selectedNpcCard['衣物/随身物']) }}</dd>
+          </div>
+          <div v-if="selectedNpcCard['伤势/体力']" class="bf-appear-cell">
+            <dt :title="字段说明表['伤势/体力'] || '伤势/体力'">伤势 / 体力</dt>
+            <dd>{{ cleanText(selectedNpcCard['伤势/体力']) }}</dd>
+          </div>
+        </dl>
+        <template v-for="组 in 展示侧记分组" :key="组.key">
           <h4 class="bf-notes-group">{{ 组.标题 }}</h4>
           <dl class="bf-notes-grid">
-            <div v-for="field in 组.字段" :key="field" class="bf-note" :class="{ 'is-wide': 列表字段.includes(field) }">
-              <dt :title="字段说明表[field] || field">{{ field }}</dt>
+            <div
+              v-for="field in 组.字段"
+              :key="field"
+              class="bf-note"
+              :class="{
+                'is-wide': 列表字段.includes(field),
+                'is-secret': !editingNpc && field === '藏起来的打算',
+                'is-timeline': !editingNpc && field === '近期关键事件',
+                'is-rel': !editingNpc && field === '人际关系',
+                'is-know': !editingNpc && field === '知情',
+              }"
+            >
+              <dt v-if="editingNpc || field !== '往事'" :title="字段说明表[field] || field">
+                <PhEyeSlash v-if="!editingNpc && field === '藏起来的打算'" :size="12" weight="regular" aria-hidden="true" />
+                <span>{{ field }}</span>
+                <span v-if="!editingNpc && field === '藏起来的打算'" class="bf-chip bf-chip-secret">仅幕后可见 · 不注入主 AI</span>
+              </dt>
               <dd>
                 <!-- 受控字段按 字段控件表 的 type 渲染(附表 B / R9): 词表与区间都来自数据源, 不在这里手抄 -->
                 <template v-if="editingNpc && 字段控件表[field]">
@@ -314,6 +399,14 @@
                       {{ 词 }}
                     </button>
                   </div>
+                  <!-- 出生日期等单行文本控件 -->
+                  <input
+                    v-else-if="字段控件表[field].type === 'input'"
+                    v-model="editDraft[field]"
+                    class="bf-input bf-input-sm"
+                    :placeholder="字段控件表[field].placeholder"
+                    :aria-label="field"
+                  />
                   <!-- 日期: 保持文本(R3), 保留时刻 -->
                   <input
                     v-else-if="字段控件表[field].type === 'date'"
@@ -389,10 +482,45 @@
                   rows="2"
                   :aria-label="field"
                 ></textarea>
-                <!-- 列表字段逐条显示(2026-11-22); 知情条目把 知道/察觉/不知道 做成小标签 -->
+                <!-- B: 往事档案默认折叠成一行, 展开按对象+日期结构化展示 -->
+                <details v-else-if="field === '往事'" class="bf-past-fold">
+                  <summary>
+                    <span class="bf-past-sum-left">
+                      <b>往事档案</b>
+                      <span class="bf-past-sum-count">{{ 列表项(field).length }} 条 · 长期记忆（仅幕后模型读取）</span>
+                    </span>
+                    <span class="bf-past-sum-toggle">
+                      <span class="txt-open">展开查看</span>
+                      <span class="txt-close">收起</span>
+                    </span>
+                  </summary>
+                  <ul class="bf-past-list">
+                    <li v-for="(条, 序) in 列表项(field)" :key="序">
+                      <span class="bf-past-who">{{ 拆往事条目(条).对象 }}</span>
+                      <span class="bf-past-date">{{ 拆往事条目(条).日期 }}</span>
+                      <span class="bf-past-text">{{ 拆往事条目(条).正文 }}</span>
+                    </li>
+                  </ul>
+                </details>
+                <!-- A: 列表字段逐条结构化展示(近期关键事件时间轴 / 人际关系词头 / 知情分层) -->
                 <ul v-else-if="列表字段.includes(field)" class="bf-note-list">
                   <li v-for="(条, 序) in 列表项(field)" :key="序">
-                    <template v-if="field === '知情' && 知情展示(条).状态">{{ 知情展示(条).事 }}<span class="bf-know" :class="{ 'is-sensed': 知情展示(条).状态 === '察觉', 'is-unknown': 知情展示(条).状态 === '不知道' }">{{ 知情展示(条).状态 }}</span><span v-if="知情展示(条).括注" class="bf-know-note">{{ 知情展示(条).括注 }}</span></template>
+                    <template v-if="field === '近期关键事件'">
+                      <span class="bf-tl-date">{{ 拆日期事件(条).日期 }}</span>
+                      <span class="bf-tl-rail" aria-hidden="true"><i></i></span>
+                      <span class="bf-tl-text">{{ 拆日期事件(条).正文 }}</span>
+                    </template>
+                    <template v-else-if="field === '人际关系'">
+                      <span class="bf-rel-who">{{ 拆人际条目(条).对象 }}</span>
+                      <span class="bf-rel-desc">{{ 拆人际条目(条).描述 }}</span>
+                    </template>
+                    <template v-else-if="field === '知情' && 知情展示(条).状态">
+                      <div class="bf-know-top">
+                        <span class="bf-know-topic">{{ 知情展示(条).事 }}</span>
+                        <span class="bf-know" :class="{ 'is-sensed': 知情展示(条).状态 === '察觉', 'is-unknown': 知情展示(条).状态 === '不知道' }">{{ 知情展示(条).状态 }}</span>
+                      </div>
+                      <span v-if="知情展示(条).括注" class="bf-know-note">{{ 知情展示(条).括注 }}</span>
+                    </template>
                     <template v-else>{{ 条 }}</template>
                   </li>
                 </ul>
@@ -414,19 +542,21 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { useSortable } from '@vueuse/integrations/useSortable';
-import { PhCheck, PhHeart, PhLock, PhLockOpen, PhPencilSimple } from '@phosphor-icons/vue';
+import { PhCheck, PhEyeSlash, PhHeart, PhLock, PhLockOpen, PhMoon, PhPencilSimple, PhSun } from '@phosphor-icons/vue';
 import { useNPC面板 } from './NPC面板';
 import RelationBody from './页面-关系身体.vue';
 import { 台账上限 } from './事务台账';
 import { 拆分生活状态 } from './生活状态';
 import { 位置简写表 } from './位置简写';
+import { 是休眠 } from './卡字段';
+import { 计算年龄与生日 } from './出生日期';
 // ⚠ P19（2026-11-26）：立场显示走 `立场规则.渲染立场_面板` —— 它内部复用注入侧的
 //    `渲染立场`，所以面板看到的档名与主 AI 看到的**逐字相同**
-import { 渲染立场_面板 } from './立场规则';
+import { 渲染立场_面板, 立场档名们, 立场档键, 立场是负端档, 立场衰减起算天数 } from './立场规则';
 
 const {
   npcEntries, autoTrackEnabled, selectedNpc, selectedNpcCard, data, 头像色号,
-  editingNpc, 是恋爱对象, 有恋爱数据, 切换恋爱对象, 锚点已锁, 切换锚点锁, startEditNpc, saveEditNpc, cancelEditNpc, updating,
+  editingNpc, 是恋爱对象, 有恋爱数据, 切换恋爱对象, 锚点已锁, 切换锚点锁, 已休眠, 切换休眠状态, startEditNpc, saveEditNpc, cancelEditNpc, updating,
   cleanText, editDraft, 台账条目, 状态类, 结果草稿, 台账状态表, 改事务,
   新增事务草稿, 新增一条事务, detailFields, 字段说明表, 列表字段, 列表项, 知情展示,
   字段控件表, 切换标签, 草稿标签,
@@ -485,6 +615,8 @@ const 生活状态条目 = computed(() => 拆分生活状态(
  *  抽成 computed 而不是在模板里写 `toValue(...)` —— `toValue` 是 script 里的自动导入，
  *  模板作用域里没有它（第一版写成模板表达式，vue-tsc 报 TS2339）。 */
 const 剧情时间文本 = computed(() => String(toValue(data)?.['剧情时间'] ?? ''));
+/** 按出生日期与当前剧情时间实时推算周岁和生日提醒 */
+const 年龄生日提示 = computed(() => 计算年龄与生日(toValue(selectedNpcCard)?.['出生日期'], 剧情时间文本.value));
 const profileEl = ref<HTMLElement | null>(null);
 const 展开事务 = ref<string | null>(null);
 const 新增展开 = ref(false);
@@ -511,6 +643,31 @@ const 立场提示 = computed(() => 渲染立场_面板(
   String(toValue(data)?.['剧情时间'] ?? ''),
   是恋爱对象.value,
 ));
+const 当前立场档序 = computed(() => 立场档名们.indexOf(String(toValue(selectedNpcCard)?.[立场档键] ?? '').trim()));
+
+/** 只读态下「衣物/随身物」「伤势/体力」已置顶展示成 .bf-appear-strip 纸条, 下方分组不重复 */
+const 外在置顶字段 = new Set(['衣物/随身物', '伤势/体力']);
+const 展示侧记分组 = computed(() => {
+  if (editingNpc.value)
+    return detailFields.value;
+  return detailFields.value
+    .map(组 => ({ ...组, 字段: 组.字段.filter(f => !外在置顶字段.has(f)) }))
+    .filter(组 => 组.字段.length > 0);
+});
+
+function 拆日期事件(原文: string): { 日期: string; 正文: string } {
+  const m = String(原文 ?? '').match(/^\s*(\d{4}-\d{2}-\d{2})\s+(.*)$/);
+  return m ? { 日期: m[1], 正文: m[2] } : { 日期: '—', 正文: String(原文 ?? '') };
+}
+function 拆人际条目(原文: string): { 对象: string; 描述: string } {
+  const m = String(原文 ?? '').match(/^\s*([^：:]+?)\s*[：:]\s*(.*)$/);
+  return m ? { 对象: m[1], 描述: m[2] } : { 对象: '相关', 描述: String(原文 ?? '') };
+}
+function 拆往事条目(原文: string): { 对象: string; 日期: string; 正文: string } {
+  const 拆 = 拆人际条目(原文);
+  const 事 = 拆日期事件(拆.描述);
+  return { 对象: 拆.对象, 日期: 事.日期, 正文: 事.正文 };
+}
 
 function 提交新增(): void {
   新增一条事务();

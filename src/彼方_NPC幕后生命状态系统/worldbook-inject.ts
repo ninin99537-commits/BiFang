@@ -9,6 +9,8 @@ import type { 彼方数据 } from './快照';
 import type { 世界书写入目标 } from './settings';
 import { getSettings } from './settings';
 import { loadData } from './快照';
+import { 是休眠 } from './卡字段';
+import { 串行写世界书 } from '../共用/世界书锁';
 
 /**
  * 把彼方幕后状态写入一本世界书里的常驻条目(蓝灯常开):
@@ -84,7 +86,7 @@ function 报告世界书失败(host: Pick<Host, 'toast'>, error: unknown): void 
 async function syncNpcStatesWorldbook(host: Pick<Host, 'worldbook'>, data: 彼方数据, 目标: 世界书写入目标, 上下文: 逐轮上下文 = {}) {
     if (目标 === '关闭') {
         for (const name of 已有世界书(host))
-            await host.worldbook.remove(name, isBifangEntry);
+            await 串行写世界书(name, () => host.worldbook.remove(name, isBifangEntry));
         return;
     }
     const wbName = await 目标世界书(host, 目标);
@@ -98,7 +100,8 @@ async function syncNpcStatesWorldbook(host: Pick<Host, 'worldbook'>, data: 彼�
                 : '当前角色卡没有绑定主世界书；请先在角色卡上绑定一本世界书')
             : '没能取到当前聊天的世界书；请先在聊天上绑定一本世界书');
     }
-    const npcEntries = Object.entries(data.NPC ?? {});
+    return await 串行写世界书(wbName, async () => {
+    const npcEntries = Object.entries(data.NPC ?? {}).filter(([, 卡]) => !是休眠(卡));
     if (npcEntries.length === 0) {
         // 空名单 = 一条都不该留。`isBifangEntry` 覆盖全部种类（概要/头/明细/尾）。
         //
@@ -113,9 +116,6 @@ async function syncNpcStatesWorldbook(host: Pick<Host, 'worldbook'>, data: 彼�
         剧情时间: 上下文.剧情时间 ?? String(data?.剧情时间 ?? ''),
     };
     const content = buildInjectionPrompt(npcEntries, 本轮上下文);
-    // 日志页「彼方写入世界书的内容」记录: 与写入条目的内容完全一致(同一个渲染函数),
-    // 主AI 以及任何读取该世界书的环节读到的就是这一段
-    useMainPromptStore().record(content);
 
     // ── P14：明细表的表头 + 行（管道化）──
     //
@@ -136,6 +136,19 @@ async function syncNpcStatesWorldbook(host: Pick<Host, 'worldbook'>, data: 彼�
     //    "写入档炸 → 恰好一条" 从 1 变 0，就是这么来的）。
     //    ⇒ 零列只影响"要不要写头/尾/明细"，**不影响概要那条写盘路径**。
     const 明细表 = 渲染明细表(npcEntries, 本轮上下文);
+    // 日志页「彼方写入世界书的内容」记录: 与写入条目的内容完全一致(同一个渲染函数),
+    // 顺带记下概要与明细的体积统计, 方便玩家判断给主 AI 注入了多少字
+    const 概要字数 = content.length;
+    const 明细条数 = 明细表 ? 明细表.行们.length : 0;
+    const 明细字数 = 明细表 ? 明细表.行们.reduce((总, 行) => 总 + 行.length, 0) : 0;
+    const 头尾字数 = 明细表 ? 渲染明细头(明细表.表头).length + 渲染明细尾().length : 0;
+    useMainPromptStore().record(content, {
+        概要字数,
+        明细条数,
+        明细字数,
+        头尾字数,
+        总字数: 概要字数 + 明细字数 + 头尾字数,
+    });
 
     // ── 概要 + 头 + 尾：三条 constant，**按 role 分别维护** ──
     //
@@ -399,7 +412,7 @@ async function syncNpcStatesWorldbook(host: Pick<Host, 'worldbook'>, data: 彼�
     //    这里再建一遍就等于"清完又造回来"—— 那是本批最容易写错的一处顺序。
     if (明细表)
         await 同步明细条(host, wbName, npcEntries, 本轮上下文, 明细表);
-
+    });
 }
 
 /** 明细条的条目名前缀。**从角色名派生**（P2b 打回后改，见下面 `明细条目名`）。 */

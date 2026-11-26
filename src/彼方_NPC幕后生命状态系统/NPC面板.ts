@@ -16,10 +16,10 @@
 
 import { computed, inject, ref } from 'vue';
 import type { ComputedRef, InjectionKey, Ref } from 'vue';
-import { 字段分组表, 字段说明表, 已锁字段, CARD_FIELDS, 合并方式表, 上限条数表, 是恋爱对象 as 是恋爱对象判定 } from './卡字段';
+import { 字段分组表, 字段说明表, 已锁字段, CARD_FIELDS, 合并方式表, 上限条数表, 是恋爱对象 as 是恋爱对象判定, 是休眠 as 是休眠判定 } from './卡字段';
 import { 拆列表条目 } from './卡合并';
 import { 知情展示 } from './知情';
-import { 更新状态卡, 改事务状态, 新增事务, 处理变更结果, 切换字段锁, 设置面板顺序 } from './数据变更';
+import { 更新状态卡, 改事务状态, 新增事务, 处理变更结果, 切换字段锁, 切换休眠, 设置面板顺序 } from './数据变更';
 import type { 变更环境 } from './数据变更';
 import type { 彼方数据 } from './快照';
 import { toastSuccess, toastWarning } from './toast';
@@ -50,6 +50,7 @@ type 字段控件 =
   | { type: 'number'; min: number; max: number; step: number; 提示: string }
   | { type: 'tags'; 词表: readonly string[]; 上限: number; 提示: string }
   | { type: 'date'; 提示: string }
+  | { type: 'input'; placeholder: string; 提示: string }
   | { type: 'cycle'; 提示: string }
   | { type: 'textarea'; 提示: string };
 
@@ -112,6 +113,12 @@ function 建字段控件表(): Record<string, 字段控件> {
     },
     // ---- 胶囊多选: 限 5 个, 只接受词表内的词 ----
     恋爱标签: { type: 'tags', 词表: 标签词表, 上限: 标签上限, 提示: `闭合词表，最多 ${标签上限} 个；非词表内容保存时会被丢弃` },
+    // ---- 出生日期: 自由文本(支持奇幻纪年如 0113-06-18 或仅月日 06-18) ----
+    出生日期: {
+      type: 'input',
+      placeholder: 'YYYY-MM-DD（或 MM-DD）',
+      提示: '世界书自带直接沿用；代码按当前剧情时间自动算周岁与生日提醒',
+    },
     // ---- 日期: 保持文本(不换 type=date), 因为丢时刻会破坏生理天数推进(R3) ----
     生理周期日期: { type: 'date', 提示: '格式 YYYY-MM-DD HH:mm —— 保留时刻，改成纯日期会让生理推进算错天数' },
     受孕日期: { type: 'date', 提示: '格式 YYYY-MM-DD HH:mm —— 保留时刻，改成纯日期会让生理推进算错天数' },
@@ -169,6 +176,9 @@ export type NPC面板 = {
   /** 身份锚点是否被玩家锁定(锁上后幕后模型改不动它) */
   锚点已锁: ComputedRef<boolean>;
   切换锚点锁: () => void;
+  /** 该人物是否处于手动休眠状态(休眠后不参与更新、不写世界书、不进烟火联动) */
+  已休眠: ComputedRef<boolean>;
+  切换休眠状态: () => void;
   /** 受控字段的控件形态表(附表 B): 页面按 type 渲染, 词表与区间都已从数据源派生 */
   字段控件表: Record<string, 字段控件>;
   /** 胶囊多选的本地选中态(编辑态点一下切换; 保存时归一成逗号串写回) */
@@ -349,6 +359,14 @@ export function 建NPC面板(源: {
     处理变更结果(切换字段锁(数据.value, 选中的人.value, '身份锚点', 源.建变更()), { 成功: toastSuccess, 警告: toastWarning });
   }
 
+  /** 手动休眠开关: 保留档案但暂停幕后更新与主 AI 注入 */
+  const 已休眠 = computed(() => 是休眠判定(选中卡.value));
+  function 切换休眠状态() {
+    if (!选中的人.value)
+      return;
+    处理变更结果(切换休眠(数据.value, 选中的人.value, 源.建变更()), { 成功: toastSuccess, 警告: toastWarning });
+  }
+
   /** 当前详情页的 NPC 是否已被标记为恋爱对象(标记即开关, 没有全局设置项) */
   const 是恋爱对象 = computed(() => 是恋爱对象判定(选中卡.value));
   /** 取消标记后数值/名分留在卡上(只是暂停), 详情页要看得见这件事 */
@@ -489,6 +507,8 @@ export function 建NPC面板(源: {
     切换恋爱对象: 源.切换恋爱对象,
     锚点已锁,
     切换锚点锁,
+    已休眠,
+    切换休眠状态,
     列表字段,
     列表项,
     知情展示,

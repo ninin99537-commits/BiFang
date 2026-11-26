@@ -140,17 +140,26 @@ const useDebugStore = defineStore('bifang-debug', () => {
     }
     return { log, record, clear, 恢复 };
 });
+export interface 主提示词统计 {
+    概要字数: number;
+    明细条数: number;
+    明细字数: number;
+    头尾字数: number;
+    总字数: number;
+}
 /** 记录最近一次彼方写入世界书条目(供主AI及任何读取该世界书的环节读取)的幕后状态内容, 供日志页查看 */
 const useMainPromptStore = defineStore('bifang-main-prompt', () => {
     const prompt = ref('');
     const time = ref(0);
     const count = ref(0);
-    function record(text: string) {
+    const stats = ref<主提示词统计 | null>(null);
+    function record(text: string, 统计?: 主提示词统计) {
         prompt.value = text;
         time.value = Date.now();
         count.value += 1;
+        stats.value = 统计 ?? null;
     }
-    return { prompt, time, count, record };
+    return { prompt, time, count, stats, record };
 });
 /** 捕获彼方脚本自身的 console 输出，让日志页可见（不再只进控制台） */
 const useConsoleStore = defineStore('bifang-console', () => {

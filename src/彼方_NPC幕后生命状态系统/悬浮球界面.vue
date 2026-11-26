@@ -33,8 +33,8 @@
           </div>
         </div>
         <div class="bf-crumb">
-          <span v-if="data.剧情时间">剧情时间 {{ data.剧情时间 }}</span>
-          <span v-if="stats.最后更新">上次更新 {{ fmtTime(stats.最后更新) }}</span>
+          <span v-if="data.剧情时间">剧情时间 <strong>{{ data.剧情时间 }}</strong></span>
+          <span v-if="stats.最后更新">上次更新 <strong>{{ fmtTime(stats.最后更新) }}</strong></span>
         </div>
         <div class="bf-topbar-actions">
           <button
@@ -45,15 +45,15 @@
             @click="manualUpdate"
           >
             <span v-if="updating" class="bf-spinner" aria-hidden="true"></span>
-            <PhArrowsClockwise v-else :size="15" weight="bold" aria-hidden="true" />
+            <PhArrowsClockwise v-else :size="13" weight="bold" aria-hidden="true" />
             <span>{{ 更新按钮文案 }}</span>
           </button>
           <button class="bf-icon-btn" :title="theme === 'light' ? '切换到夜间模式' : '切换到日间模式'" :aria-label="theme === 'light' ? '切换到夜间模式' : '切换到日间模式'" @click="toggleTheme">
-            <PhSun v-if="theme === 'light'" :size="17" weight="regular" aria-hidden="true" />
-            <PhMoon v-else :size="17" weight="regular" aria-hidden="true" />
+            <PhSun v-if="theme === 'light'" :size="16" weight="regular" aria-hidden="true" />
+            <PhMoon v-else :size="16" weight="regular" aria-hidden="true" />
           </button>
           <button class="bf-icon-btn" title="收起彼方" aria-label="收起彼方" @click="closePanel">
-            <PhX :size="17" weight="regular" aria-hidden="true" />
+            <PhX :size="16" weight="regular" aria-hidden="true" />
           </button>
         </div>
       </header>
@@ -157,11 +157,11 @@
         </button>
       </header>
       <p class="bf-hint">如果两人的关系在故事开始前就存在，在这里定好起点；之后每轮按正文事件变化。</p>
-      <label class="bf-form-row">
+      <label class="bf-modal-radio">
         <input v-model="开局草稿.方式" type="radio" value="AI" />
         <span>让 AI 读人设和已有档案判断（下一轮更新时给出）</span>
       </label>
-      <label class="bf-form-row">
+      <label class="bf-modal-radio">
         <input v-model="开局草稿.方式" type="radio" value="手动" />
         <span>我自己选</span>
       </label>
@@ -350,7 +350,7 @@ const updatingStore = useUpdatingStore();
 const { active: updatingActive, message: updatingMessage } = storeToRefs(updatingStore);
 
 const mainPromptStore = useMainPromptStore();
-const { prompt: mainPrompt, time: mainPromptTime, count: mainPromptCount } = storeToRefs(mainPromptStore);
+const { prompt: mainPrompt, time: mainPromptTime, count: mainPromptCount, stats: mainPromptStats } = storeToRefs(mainPromptStore);
 
 const consoleStore = useConsoleStore();
 const { lines: consoleLines } = storeToRefs(consoleStore);
@@ -1827,6 +1827,7 @@ provide(日志面板键, 建日志面板({
   mainPrompt,
   mainPromptTime,
   mainPromptCount,
+  mainPromptStats,
   consoleLines,
   consoleStore,
   fmtTime,

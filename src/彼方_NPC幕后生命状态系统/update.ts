@@ -22,17 +22,35 @@ import type { Host } from './host';
 // 用例把假宿主传给 updateNpcStates 就能把整条更新流程跑一遍。
 
 let isUpdating = false;
+let generation = 0;
+
+/** 中断在途幕后更新（切聊天 / 删楼 / 切分支时调用，避免旧请求结果晚返回写串到新状态） */
+function 取消幕后更新(): void {
+    generation++;
+    useUpdatingStore().cancel('幕后');
+}
+
 async function updateNpcStates(host: Host, force = false) {
     if (isUpdating) {
         console.warn('[彼方] 上一次更新尚未完成, 已跳过本次更新');
         return;
     }
     isUpdating = true;
+    const run = ++generation;
+    const originChatId = host.chat.currentChatId();
     // 分段计时: 定位"更新慢"的瓶颈(前置/世界书激活/接口请求/解析应用/收尾)
     const timing = { start: Date.now(), 前置: 0, 世界书: 0, 请求: 0, 请求次数: 0, 解析应用: 0, 收尾: 0 };
     const debugStore = useDebugStore();
     const updatingStore = useUpdatingStore();
     const abortSignal = updatingStore.start('正在分析最近楼层…', '幕后');
+    const 已切聊天 = () => originChatId !== null && host.chat.currentChatId() !== originChatId;
+    const 检查有效 = () => {
+        if (!abortSignal.aborted && generation === run && !已切聊天())
+            return;
+        const err = Error(已切聊天() ? '聊天已切换，旧任务结果不写入当前聊天' : '更新已中断或楼层已变动');
+        err.name = '失效更新';
+        throw err;
+    };
     let parsed = null;
     let parseError = null;
     try {
@@ -44,6 +62,7 @@ async function updateNpcStates(host: Host, force = false) {
         }
         const 输入 = await 收集本轮输入({ host, settings, force, timing, debugStore });
         if (!输入) return; // 前置条件不满足(如没有可用的 AI 回复): 上面已经提示过用户
+        检查有效();
         const { data, messages, playerName, recent } = 输入;
         let 请求结果;
         try {
@@ -59,8 +78,15 @@ async function updateNpcStates(host: Host, force = false) {
                 // 用来判断"新建 + 生理开 + 一个生理字段都没写"这一档（以前完全静默）
                 生理监测: settings.更新.生理监测,
                 signal: abortSignal,
-                发请求: (messages, options) => chatCompletion(host, messages, options),
-                记日志: (partial) => debugStore.record(partial),
+                最多尝试: (settings.更新.重试次数 ?? 2) + 1,
+                发请求: (messages, options) => {
+                    检查有效();
+                    return chatCompletion(host, messages, options);
+                },
+                记日志: (partial) => {
+                    if (!已切聊天())
+                        debugStore.record(partial);
+                },
                 报进度: (文字) => { updatingStore.message = 文字; },
                 // 共用请求层在每个出口(成功/失败/中断)都会通知, 失败日志因此不会写成 0 次 0 秒
                 记录请求统计: (统计) => {
@@ -74,6 +100,7 @@ async function updateNpcStates(host: Host, force = false) {
             parseError = error instanceof Error ? error : Error(String(error));
             throw error;
         }
+        检查有效();
         // 统计已由 记录请求统计 回调写入(成功/失败/中断都覆盖), 这里不再累加
         parsed = 请求结果.parsed;
         const applyStart = Date.now();
@@ -92,31 +119,12 @@ async function updateNpcStates(host: Host, force = false) {
         // 代码按名字匹配本轮分析的那几条回复(与 更新输入.ts 同一个正文过滤, 认曾用名), 不问模型。
         // 放在 applyUpdate 之后: 本轮新建的 NPC 也能记上。
         newData.NPC = 记录提及(newData.NPC ?? {}, recent, 正文过滤(settings.标签)).NPC;
-        // ── 2026-11-20 C2：落盘 + 更新界面走同一个入口 ──
-        //
-        //  ── 原来错在哪 ──
-        //  这里写的是：
-        //      if (writeStateSnapshot(...)) stateStore.data = {...};
-        //      else { stateStore.data = newData; ...warn... }
-        //
-        //  **失败那一支仍然把 `newData` 交给了界面** —— 而那份数据**没落盘**。
-        //  用户看到"已更新 N 个NPC"，刷新后全没了。
-        //
-        //  「界面所见 == 落盘那份」这条不变量原来**没有任何模块拥有它**：
-        //  `数据变更.ts` 写对了、`update.ts` 写错了，配对规则只写在注释里。
-        //
-        //  现在由 `当前状态.提交下一份` 统一负责：**先落盘，成功了才更新界面；
-        //  失败就回滚成上一次落盘成功的那份**（见那个模块的"失败语义"）。
+        检查有效();
         const 提交结果 = 提交下一份(
             host,
             newData,
             '本轮状态没能存进楼层(楼层可能已被删除或变量写入失败)',
             {
-                // 自动更新的落盘语义（与改动前逐字一致）：
-                //   · 锚在本次分析的最后一条楼层 —— 这一轮读过的东西都到那里为止
-                //   · 锚点之后若已有更新的快照（通常来自手动保存）就**不写** ——
-                //     写进去也会被读侧按最大层号忽略，变成静默丢弃
-                //   · 消费清空层：清空层只在清空后的首次更新生效
                 锚点楼层: anchorFloor,
                 处理到楼层: anchorFloor,
                 消费清空层: true,
@@ -124,43 +132,25 @@ async function updateNpcStates(host: Host, force = false) {
             },
         );
         if (!提交结果.ok) {
-            // 失败要出声: 玩家最容易误以为"更新完成 = 状态已保存"。
-            // 失败有三种原因, 这里按"锚点冲突 / 其余"两档说 —— 两种都要弹, 且**同一次失败只弹一条**:
-            //   · 锚点冲突(手动保存过更新的快照): 下面第一条;
-            //   · 楼层不存在 / 写变量抛错 / 索引登记失败: 第二条。
-            //
-            // ── 2026-11-20 C2 补 A：必须解释"界面变了"这件事 ──
-            //  `提交下一份` 失败时会把界面**回滚**到上一次落盘成功的那份（见 当前状态.ts 的失败语义）。
-            //  但"界面自己变了"如果不解释，用户看到人物页突然退回上一轮，会以为**数据被吃掉了** ——
-            //  那是比"这次没保存"更可怕的误读。
-            //  所以两条文案都补一句 **"界面已回到上一次保存的状态"**，一句就够，不再写第二句。
             const 冲突楼层 = 锚点之后的快照楼层(host, anchorFloor);
             const 说明 = 冲突楼层.length > 0
                 ? `本轮结果因手动修改未保存: 楼层 #${冲突楼层.join('、#')} 上有更新的快照, 本轮锚点 #${anchorFloor} 之后已有它。界面已回到上一次保存的状态。`
                 : `本轮状态没能存进楼层 #${anchorFloor}(楼层可能已被删除或变量写入失败), 界面已回到上一次保存的状态, 请重新更新一次。`;
             debugStore.record({ time: Date.now(), error: 说明 });
-            // 走 host.toast 而不是直连 toastWarning: 与 报告世界书失败 同一口径 ——
-            // 两者都是"后台链路的结果没能落地", 玩家必须知道, 且不该由纯逻辑层自己弹提示。
             host.toast.warn(`彼方: ${说明}`, '彼方');
         }
-        // 同步幕后状态到世界书(蓝灯常驻条目), 供主AI与数据库剧情推进读取。
-        // 失败必须让玩家看见: 这条链路跑在 AI 更新之后, 玩家最容易误以为"状态更新成功 = 世界书也更新了"。
-        if (settings.更新.世界书写入 !== '关闭') {
+        // 仅在楼层快照确实落盘成功且未切聊天时才同步世界书：
+        // 若提交失败已回滚界面，绝不能把未落盘的 newData 写进世界书导致存档与主AI分裂。
+        if (提交结果.ok && !已切聊天() && settings.更新.世界书写入 !== '关闭') {
             syncNpcStatesWorldbook(host, newData, settings.更新.世界书写入, {
-            // 逐轮上下文：这几个量都是"本轮临时、不落库"的
-            未回票: 摘要.未回票,
-            生理监测: settings.更新.生理监测,
-        }).catch(error => 报告世界书失败(host, error));
+                未回票: 摘要.未回票,
+                生理监测: settings.更新.生理监测,
+            }).catch(error => 报告世界书失败(host, error));
         }
         timing.收尾 = Date.now() - finalizeStart;
         const secs = (ms: number) => (ms / 1000).toFixed(1);
         console.info(`[彼方] 本次更新总耗时 ${secs(Date.now() - timing.start)}s = 前置 ${secs(timing.前置)}s + 世界书 ${secs(timing.世界书)}s + 接口请求 ${secs(timing.请求)}s(${timing.请求次数}次) + 解析应用 ${secs(timing.解析应用)}s + 收尾 ${secs(timing.收尾)}s`);
         console.info(`[彼方] 幕后NPC状态更新完成: ${摘要.更新.join('、') || '(本次无重要NPC变化)'}${摘要.移除.length > 0 ? `; 已移除: ${摘要.移除.join('、')}` : ''}`);
-        // ⚠ 提交失败时**不许弹成功提示**（需求方 #440 判据①：不许显示"已保存"）。
-        //
-        //  原来这一句无条件执行 —— 于是失败时玩家会先看到红字"本轮状态没能存进楼层"，
-        //  紧接着又看到绿字"已更新 2 个NPC的幕后状态"。**两句互相矛盾，玩家会信后一句。**
-        //  这正是"看起来成功了"的来源。
         if (提交结果.ok) {
             toastSuccess(摘要.更新.length > 0
                 ? `彼方: 已更新 ${摘要.更新.length} 个NPC的幕后状态${摘要.移除.length > 0 ? `，移除 ${摘要.移除.length} 个NPC` : ''}`
@@ -170,26 +160,17 @@ async function updateNpcStates(host: Host, force = false) {
         }
     }
     catch (error) {
-        if (abortSignal.aborted) {
+        if (已切聊天()) {
+            console.info('[彼方] 聊天已切换，旧聊天的在途更新结果已丢弃，未写入当前聊天');
+            return;
+        }
+        if (abortSignal.aborted || generation !== run || (error instanceof Error && error.name === '失效更新')) {
             const message = '更新已中断';
             console.warn(`[彼方] 更新被中断: 已进行 ${((Date.now() - timing.start) / 1000).toFixed(1)}s(接口请求 ${timing.请求次数} 次, 累计 ${((timing.请求) / 1000).toFixed(1)}s)`);
-            // ── 2026-11-21（需求方 #667）：**中断不是失败**，记进 备注，不写 error ──
-            //
-            //  照烟火 `update.ts:578` 的 D7 口径：
-            //    "中断是用户操作，不是失败 —— 记进备注，不写 error
-            //     （否则横幅恒红会训练人忽略报错）"
-            //
-            //  ⚠ 与上一条 `error: ''` 的关系：
-            //    `日志仓.record()` 现在会**无条件重置 error**（`partial.error ?? ''`），
-            //    所以这里写 `error: ''` 是**冗余但明确**的 —— 它让"中断不算失败"这件事
-            //    在**调用点**也读得出来，而不是要追到 store 里才知道。
-            //
-            //  ⚠ 改完之后 `悬浮球界面.vue` 里 `/已中断/.test(日志?.error)` 那条会失效
-            //    （error 里不再有"已中断"）—— 那边**一起改成了看 备注**，见那个文件的注释。
             debugStore.record({
                 time: Date.now(),
                 error: '',
-                备注: ['用户中断了本次更新(不是失败)'],
+                备注: ['用户中断了本次更新或楼层已变动(不是失败)'],
             });
             toastInfo(`彼方: ${message}`, '彼方');
             return;
@@ -212,22 +193,22 @@ async function updateNpcStates(host: Host, force = false) {
     finally {
         isUpdating = false;
         updatingStore.stop('幕后');
-        // 3-3 日志落盘: 把这一轮的请求/响应存进聊天变量(只留 1 份), 重载后仍读得到。
-        // 放在 finally 里: 失败/中断那轮也有现场可查(中断时的请求体同样值得留下)。
-        const 当前日志 = debugStore.log;
-        if (当前日志) {
-            const 写成 = 写入日志(host, {
-                时间: 当前日志.time,
-                请求: 当前日志.request,
-                响应: 当前日志.response,
-                错误: 当前日志.error,
-            });
-            // 3-2: 落盘失败要出声 —— 用户以为"日志页那份就是存下来的那份", 其实重载就没了
-            if (!写成)
-                host.toast.warn('彼方: 日志没能存进聊天变量, 重载后这一轮的记录会消失', '彼方');
+        // 聊天已切换时绝不把旧聊天的日志写进新聊天的聊天变量
+        if (!已切聊天()) {
+            const 当前日志 = debugStore.log;
+            if (当前日志) {
+                const 写成 = 写入日志(host, {
+                    时间: 当前日志.time,
+                    请求: 当前日志.request,
+                    响应: 当前日志.response,
+                    错误: 当前日志.error,
+                });
+                if (!写成)
+                    host.toast.warn('彼方: 日志没能存进聊天变量, 重载后这一轮的记录会消失', '彼方');
+            }
         }
     }
 }
 
-export { updateNpcStates };
+export { updateNpcStates, 取消幕后更新 };
 

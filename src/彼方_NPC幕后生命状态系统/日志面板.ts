@@ -7,7 +7,7 @@
 import { computed, inject, ref } from 'vue';
 import type { ComputedRef, InjectionKey, Ref } from 'vue';
 import type { useConsoleStore, useDebugStore } from './日志仓';
-import type { 更新日志 } from './日志仓';
+import type { 更新日志, 主提示词统计 } from './日志仓';
 import { 超建议线 } from './规模';
 import type { 规模数据 } from './规模';
 
@@ -29,6 +29,7 @@ export type 日志面板 = {
   mainPrompt: Ref<string>;
   mainPromptTime: Ref<number>;
   mainPromptCount: Ref<number>;
+  mainPromptStats: Ref<主提示词统计 | null>;
   consoleLines: Ref<Array<Record<string, any>>>;
   consoleStore: ReturnType<typeof useConsoleStore>;
   /** 时间格式化 / 复制诊断报告 */
@@ -80,6 +81,7 @@ export function 建日志面板(源: {
   mainPrompt: 日志面板['mainPrompt'];
   mainPromptTime: 日志面板['mainPromptTime'];
   mainPromptCount: 日志面板['mainPromptCount'];
+  mainPromptStats: 日志面板['mainPromptStats'];
   consoleLines: 日志面板['consoleLines'];
   consoleStore: 日志面板['consoleStore'];
   fmtTime: 日志面板['fmtTime'];
@@ -198,6 +200,7 @@ export function 建日志面板(源: {
     mainPrompt: 源.mainPrompt,
     mainPromptTime: 源.mainPromptTime,
     mainPromptCount: 源.mainPromptCount,
+    mainPromptStats: 源.mainPromptStats,
     consoleLines: 源.consoleLines,
     consoleStore: 源.consoleStore,
     fmtTime: 源.fmtTime,

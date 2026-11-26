@@ -9,6 +9,7 @@
 
 import { createTextFilter } from '../共用/楼层标签过滤';
 import type { Host } from './host';
+import { 是休眠 } from './卡字段';
 
 /** 明显的时间跳跃词: 命中就把这句话交给模型当"剧情时间可能跳了"的提示 */
 const TIME_JUMP_PATTERN = /(一夜之间|第二天一早|第二天|次日|隔天|几天后|数天后|十几天后|一两周后|两周后|几周后|数周后|几个星期后|几个礼拜后|一个月后|两个月后|数月后|几个月后|半年后|一年后|两年后|几年后|数年后|多年后|若干年后)/;
@@ -28,17 +29,17 @@ export function 名字出现(text: string, name: string): boolean {
     return new RegExp(`(^|[^\\p{L}])${trimmed}([^\\p{L}]|$)`, 'u').test(String(text ?? ''));
 }
 
-/** 这一轮要追踪谁: 名单里的 + (可选)当前角色卡的角色名 */
+/** 这一轮要追踪谁: 名单里的(排除已手动休眠的) + (可选)当前角色卡的角色名 */
 export function 追踪NPC(host: Host, settings: any, data: any): string[] {
     const names = new Set<string>();
     for (const name of data?.名单 ?? []) {
         const trimmed = String(name ?? '').trim();
-        if (trimmed)
+        if (trimmed && !是休眠(data?.NPC?.[trimmed]))
             names.add(trimmed);
     }
     if (settings?.更新?.追踪当前角色) {
         const characterName = host.character.name();
-        if (characterName)
+        if (characterName && !是休眠(data?.NPC?.[characterName]))
             names.add(characterName);
     }
     return [...names];

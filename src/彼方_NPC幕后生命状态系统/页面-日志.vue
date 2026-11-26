@@ -82,9 +82,12 @@
             {{ 已复制 ? '已复制 ✓' : '复制当前内容' }}
           </button>
         </div>
-        <!-- 世界书快照: 右上角补一行写入时间与次数 -->
+        <!-- 世界书快照: 右上角补一行写入时间、次数与注入体积统计 -->
         <p v-if="代码标签 === 'worldbook' && mainPrompt" class="bf-code-note">
           上次写入 {{ fmtTime(mainPromptTime) }} · 累计 {{ mainPromptCount }} 次
+          <template v-if="mainPromptStats">
+            · 概要 {{ mainPromptStats.概要字数 }} 字 · 明细 {{ mainPromptStats.明细条数 }} 条共 {{ mainPromptStats.明细字数 }} 字 · 全量总计 {{ mainPromptStats.总字数 }} 字
+          </template>
         </p>
         <pre v-if="当前代码" class="bf-code bf-code-view">{{ 当前代码 }}</pre>
         <p v-else class="bf-code-empty">{{ 代码标签 === 'error' ? '本次请求无异常' : '（暂无内容）' }}</p>
@@ -143,7 +146,7 @@ import { use日志面板, 规模警示属性 } from './日志面板';
 
 const {
   debugLog, fmtTime, copyErrorReport, debugStore,
-  mainPrompt, mainPromptTime, mainPromptCount,
+  mainPrompt, mainPromptTime, mainPromptCount, mainPromptStats,
   consoleLines, consoleStore,
   规模超线, token口径, 可复制,
   代码标签, 代码标签表, 当前代码, 已复制, 复制当前代码,

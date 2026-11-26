@@ -43,12 +43,36 @@
         <header class="bf-set-head">
           <span class="bf-set-index" aria-hidden="true">01</span>
           <h3 id="bf-set-api">接口</h3>
-          <span class="bf-set-aside">{{ settings.接口.模型 || '未选模型' }}</span>
+          <span class="bf-set-aside bf-mono">{{ settings.接口.模型 || '未选模型' }}</span>
         </header>
 
+        <h4 class="bf-subgroup-title">配置预设</h4>
+        <div class="bf-set-row bf-set-row-inline">
+          <label class="bf-form-label" for="bf-preset-name">预设名</label>
+          <input
+            id="bf-preset-name"
+            v-model="presetName"
+            class="bf-input"
+            placeholder="如 DeepSeek"
+            @keyup.enter="saveApiPreset"
+          />
+          <button class="bf-btn bf-btn-sm" @click="saveApiPreset">保存当前</button>
+        </div>
+        <div v-if="presetNames.length > 0" class="bf-set-row bf-set-row-inline">
+          <label class="bf-form-label" for="bf-preset-select">已保存</label>
+          <select id="bf-preset-select" v-model="selectedPreset" class="bf-select">
+            <option value="">（选择预设加载）</option>
+            <option v-for="name in presetNames" :key="name" :value="name">{{ name }}</option>
+          </select>
+          <button class="bf-btn bf-btn-sm" @click="loadApiPreset">加载</button>
+          <button class="bf-btn bf-btn-sm" @click="deleteApiPreset">删除</button>
+        </div>
+        <p class="bf-hint">把当前接口配置存成一套，换接口时一键切回。</p>
+
+        <h4 class="bf-subgroup-title">连接参数</h4>
         <div class="bf-set-row">
           <label class="bf-form-label" for="bf-api-url">地址</label>
-          <input id="bf-api-url" v-model="settings.接口.地址" class="bf-input" placeholder="https://api.example.com/v1" />
+          <input id="bf-api-url" v-model="settings.接口.地址" class="bf-input bf-mono" placeholder="https://api.example.com/v1" />
         </div>
 
         <div class="bf-set-row bf-set-row-inline">
@@ -56,7 +80,7 @@
           <input
             id="bf-api-key"
             v-model="settings.接口.密钥"
-            class="bf-input"
+            class="bf-input bf-mono"
             :type="showKey ? 'text' : 'password'"
             placeholder="sk-..."
           />
@@ -78,7 +102,7 @@
             <input
               id="bf-api-model"
               v-model="settings.接口.模型"
-              class="bf-input"
+              class="bf-input bf-mono"
               autocomplete="off"
               placeholder="选择或直接手填模型名"
             />
@@ -164,29 +188,6 @@
           <input v-model="settings.接口.直连" type="checkbox" class="bf-switch" />
         </label>
         <p class="bf-hint">关：酒馆服务器转发，无跨域问题。开：浏览器直连，预设、世界书与其他扩展都碰不到请求体。</p>
-
-        <h4 class="bf-subgroup-title">配置预设</h4>
-        <div class="bf-set-row bf-set-row-inline">
-          <label class="bf-form-label" for="bf-preset-name">预设名</label>
-          <input
-            id="bf-preset-name"
-            v-model="presetName"
-            class="bf-input"
-            placeholder="如 DeepSeek"
-            @keyup.enter="saveApiPreset"
-          />
-          <button class="bf-btn bf-btn-sm" @click="saveApiPreset">保存当前</button>
-        </div>
-        <div v-if="presetNames.length > 0" class="bf-set-row bf-set-row-inline">
-          <label class="bf-form-label" for="bf-preset-select">已保存</label>
-          <select id="bf-preset-select" v-model="selectedPreset" class="bf-select">
-            <option value="">（选择预设加载）</option>
-            <option v-for="name in presetNames" :key="name" :value="name">{{ name }}</option>
-          </select>
-          <button class="bf-btn bf-btn-sm" @click="loadApiPreset">加载</button>
-          <button class="bf-btn bf-btn-sm" @click="deleteApiPreset">删除</button>
-        </div>
-        <p class="bf-hint">把当前接口配置存成一套，换接口时一键切回。</p>
       </section>
 
       <!-- 02 幕后更新 -->
@@ -277,12 +278,34 @@
 
         <label class="bf-switch-row">
           <span class="bf-switch-copy">
+            <b>联动烟火保密事件</b>
+            <span>仅把与已追踪 NPC 姓名或所属组织相关的烟火保密进展发给幕后模型，供当事人物更新「藏起来的打算」</span>
+          </span>
+          <input v-model="settings.更新.联动烟火保密" type="checkbox" class="bf-switch" />
+        </label>
+        <p class="bf-hint">未安装烟火或无相关保密事件时自动跳过；无关 NPC 严格不可见，且不注入主 AI。</p>
+
+        <label class="bf-switch-row">
+          <span class="bf-switch-copy">
             <b>预填充（prefill）</b>
             <span>追加 assistant 消息，引导直接从 JSON 输出</span>
           </span>
           <input v-model="settings.更新.预填充" type="checkbox" class="bf-switch" />
         </label>
         <p class="bf-hint">报错时先关掉它。</p>
+
+        <div class="bf-set-row">
+          <label class="bf-form-label" for="bf-update-retry">失败重试次数</label>
+          <input
+            id="bf-update-retry"
+            v-model.number="settings.更新.重试次数"
+            class="bf-input bf-set-num"
+            type="number"
+            min="0"
+            max="10"
+          />
+        </div>
+        <p class="bf-hint">接口报错或格式不合格时自动重试的次数（0 = 不重试，默认 2 次）。</p>
       </section>
 
       <!-- 03 世界书 -->

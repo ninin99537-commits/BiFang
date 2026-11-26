@@ -412,6 +412,8 @@ type 请求参数 = {
     记日志: (partial: any) => void;
     /** 报进度(线上是 updatingStore.message = 文字) */
     报进度: (文字: string) => void;
+    /** 最多尝试几次（对应设置里的 重试次数 + 1，默认 3） */
+    最多尝试?: number;
     /** 已发生的请求统计(成功/失败/中断都会通知): 失败日志靠它才不会写成 0 次 0 秒 */
     记录请求统计?: (统计: { 请求耗时: number; 请求次数: number }) => void;
 };
@@ -422,6 +424,7 @@ async function 请求并校验(params: 请求参数): Promise<{ parsed: any; 请
         messages: params.messages,
         预填充: params.预填充,
         signal: params.signal,
+        最多尝试: params.最多尝试,
         发请求: params.发请求,
         记日志: params.记日志,
         报进度: params.报进度,

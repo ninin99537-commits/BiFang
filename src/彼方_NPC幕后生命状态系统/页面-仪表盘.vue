@@ -62,7 +62,7 @@
       </div>
 
       <ul v-else ref="名单列表" class="bf-people">
-        <li v-for="name in npcList" :key="name" class="bf-person" :class="{ 'is-changed': 本轮有变化(name) }">
+        <li v-for="name in npcList" :key="name" class="bf-person" :class="{ 'is-changed': 本轮有变化(name), 'is-sleeping': 是休眠(data.NPC?.[name]) }">
           <button class="bf-person-open" @click="openNpc(name)">
             <span class="bf-avatar" :class="'bf-avatar-tone-' + 头像色号(name)" aria-hidden="true">{{
               name.trim().slice(0, 1) || '?'
@@ -71,25 +71,26 @@
               <span class="bf-person-top">
                 <span class="bf-person-name">{{ name }}</span>
                 <span class="bf-person-place" :title="data.NPC?.[name]?.['位置'] || ''">{{ 简写位置[name] || '位置未详' }}</span>
+                <!--
+                  P19：对主角立场。
+                  ⚠ 三条硬要求（都在 `渲染立场_面板` 里，这里只负责"有就画"）：
+                    ① 恋爱对象不显示（那个闸由 `立场提示` 传进同一个 `是恋爱对象` 判断）
+                    ② 没有档名不显示 —— **连"未定"都不写**（写它是噪音：每轮占位置、零信息）
+                    ③ 数字只在 title 里，不进可见文本
+                -->
+                <span
+                  v-if="立场提示(name)"
+                  class="bf-person-stand"
+                  :title="立场提示(name)!.title"
+                >立场：{{ 立场提示(name)!.文本 }}</span>
               </span>
               <span class="bf-person-doing">{{
                 data.NPC?.[name]?.['当前在做'] || data.NPC?.[name]?.['当前状态'] || '还没有记录此刻的动向。'
               }}</span>
-              <!--
-                P19：对主角立场。
-                ⚠ 三条硬要求（都在 `渲染立场_面板` 里，这里只负责"有就画"）：
-                  ① 恋爱对象不显示（那个闸由 `立场提示` 传进同一个 `是恋爱对象` 判断）
-                  ② 没有档名不显示 —— **连"未定"都不写**（写它是噪音：每轮占位置、零信息）
-                  ③ 数字只在 title 里，不进可见文本
-              -->
-              <span
-                v-if="立场提示(name)"
-                class="bf-person-stand"
-                :title="立场提示(name)!.title"
-              >立场：{{ 立场提示(name)!.文本 }}</span>
             </span>
             <!-- 胶囊只按需出现, 不堆空标签 -->
             <span class="bf-person-tags">
+              <span v-if="是休眠(data.NPC?.[name])" class="bf-chip bf-chip-sleep">休眠中</span>
               <span v-if="本轮有变化(name)" class="bf-chip bf-chip-changed">本轮有变化</span>
               <span v-if="过期数(name)" class="bf-chip bf-chip-late">过期 {{ 过期数(name) }}</span>
               <span v-if="进行中数(name)" class="bf-chip">待续 {{ 进行中数(name) }}</span>
@@ -100,7 +101,7 @@
             </span>
           </button>
           <button class="bf-person-del" title="从追踪名单移除" :aria-label="`从追踪名单移除 ${name}`" @click.stop="removeNpc(name)">
-            <PhX :size="14" weight="bold" aria-hidden="true" />
+            <PhX :size="13" weight="bold" aria-hidden="true" />
           </button>
         </li>
       </ul>
@@ -122,10 +123,10 @@
       <p class="bf-foot-note">点右上角「更新」会读取最近的剧情，并同步人物档案与世界书条目。</p>
       <div class="bf-actions">
         <button class="bf-btn bf-btn-sm" :disabled="updating" @click="reload">
-          <PhArrowsClockwise :size="14" weight="regular" aria-hidden="true" />刷新记录
+          <PhArrowsClockwise :size="13" weight="regular" aria-hidden="true" />刷新记录
         </button>
         <button class="bf-btn bf-btn-sm bf-btn-danger" :disabled="updating" @click="clearAll">
-          <PhTrash :size="14" weight="regular" aria-hidden="true" />{{ clearing ? '再点一次确认清空' : '清空数据' }}
+          <PhTrash :size="13" weight="regular" aria-hidden="true" />{{ clearing ? '再点一次确认清空' : '清空数据' }}
         </button>
       </div>
     </footer>
@@ -141,7 +142,7 @@ import { use仪表盘面板 } from './仪表盘面板';
 import { 读取台账 } from './事务台账';
 import { 事实档案 } from './一致性面板';
 // ⚠ P10（2026-11-26）：恋爱对象判据走唯一构造点（原来是第六份内联判据）
-import { 是恋爱对象 } from './卡字段';
+import { 是恋爱对象, 是休眠 } from './卡字段';
 // ⚠ P19（2026-11-26）：立场显示走 `立场规则.渲染立场_面板` —— 它内部复用注入侧的
 //    `渲染立场`，所以面板看到的档名与主 AI 看到的**逐字相同**（不会一边"相熟"一边带陈旧标记）
 import { 渲染立场_面板 } from './立场规则';

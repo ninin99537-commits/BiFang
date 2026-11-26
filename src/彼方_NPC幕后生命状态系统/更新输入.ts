@@ -18,6 +18,7 @@ import { toastWarning } from './toast';
 import { 确保周期长度 } from './生理规则';
 import { 卡视图, 播种回写 } from './卡视图';
 import { 计算规模 } from './规模';
+import { 格式化烟火保密切片, 读取烟火保密切片 } from './烟火联动';
 
 type 取料参数 = { host: any; settings: any; force: any; timing: any; debugStore: any };
 export async function 收集本轮输入(参数: 取料参数) {
@@ -259,6 +260,15 @@ export async function 收集本轮输入(参数: 取料参数) {
             continue;
         久未更新.push({ 名: name, 跨度: 个人.文本 });
     }
+    // 联动烟火保密事件(增强版方案B): 仅提取与当前已追踪(未休眠) NPC 关联的未公开保密事件,
+    // 供当事反派/组织成员同步推进「藏起来的打算」(不注入主 AI); 未安装烟火或无关联事件时静默跳过。
+    const 锚点楼层 = recent[recent.length - 1]?.message_id;
+    const 烟火保密切片 = settings.更新.联动烟火保密 !== false && Object.keys(currentCards).length > 0
+        ? 读取烟火保密切片(host, currentCards, 锚点楼层)
+        : null;
+    const 烟火保密动态 = 烟火保密切片 ? 格式化烟火保密切片(烟火保密切片) : '';
+    if (烟火保密切片)
+        console.info(`[彼方] 已联动烟火关联保密事件 (${烟火保密切片.条目.length} 条，来自烟火 #${烟火保密切片.楼层} 楼快照)`);
     const { messages } = buildUpdateMessages({
         reply,
         replyCount: recent.length,
@@ -275,6 +285,7 @@ export async function 收集本轮输入(参数: 取料参数) {
         自定义段: settings.提示词?.自定义段 ?? [], // 用户自定义段: 只插锚点, 不改内置提示词
         预填充: !!settings.更新.预填充,
         worldbook,
+        烟火保密动态,
         currentStoryTime: data.剧情时间,
         storyTimeHint,
         // 仅时分那支单独传：它只进"仅供参考"，绝不进「务必以此为准」（2026-11-20 C5）
