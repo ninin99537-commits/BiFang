@@ -5,6 +5,10 @@
         <span>人物索引</span>
         <span class="bf-directory-count">{{ npcEntries.length }}</span>
       </header>
+      <!-- P15：拖动提示。与首页同一句话 —— 两处都是"只影响显示，不改注入" -->
+      <p v-if="可拖动" class="bf-drag-hint bf-drag-hint-sm">
+        拖动可调整顺序，只影响显示
+      </p>
       <div v-if="npcEntries.length === 0" class="bf-empty bf-directory-empty">
         <p class="bf-empty-text">还没有人物</p>
         <p class="bf-empty-hint">
@@ -15,7 +19,7 @@
           }}
         </p>
       </div>
-      <nav v-else class="bf-directory-list">
+      <nav v-else ref="索引列表" class="bf-directory-list">
         <button
           v-for="[name, card] in npcEntries"
           :key="name"
@@ -48,6 +52,16 @@
             <h2 class="bf-profile-name">{{ selectedNpc }}</h2>
             <p class="bf-profile-meta">
               <span>{{ selectedNpcCard['身份锚点'] || selectedNpcCard['位置'] || '位置未记录' }}</span>
+              <!--
+                P19：对主角立场（只显示档名，数字只在 title）。
+                ⚠ 恋爱对象 / 没有档名 两种情况都返回 null，所以这里 v-if 一句就够 ——
+                   **不许在这里补"未定"占位**（那是噪音：每轮占位置、零信息）。
+              -->
+              <span
+                v-if="立场提示"
+                class="bf-stand"
+                :title="立场提示.title"
+              >立场：{{ 立场提示.文本 }}</span>
               <button
                 v-if="selectedNpcCard['身份锚点'] && !editingNpc"
                 class="bf-text-btn"
@@ -398,12 +412,17 @@
 </template>
 
 <script setup lang="ts">
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import { useSortable } from '@vueuse/integrations/useSortable';
 import { PhCheck, PhHeart, PhLock, PhLockOpen, PhPencilSimple } from '@phosphor-icons/vue';
 import { useNPC面板 } from './NPC面板';
 import RelationBody from './页面-关系身体.vue';
 import { 台账上限 } from './事务台账';
 import { 拆分生活状态 } from './生活状态';
 import { 位置简写表 } from './位置简写';
+// ⚠ P19（2026-11-26）：立场显示走 `立场规则.渲染立场_面板` —— 它内部复用注入侧的
+//    `渲染立场`，所以面板看到的档名与主 AI 看到的**逐字相同**
+import { 渲染立场_面板 } from './立场规则';
 
 const {
   npcEntries, autoTrackEnabled, selectedNpc, selectedNpcCard, data, 头像色号,
@@ -413,7 +432,48 @@ const {
   字段控件表, 切换标签, 草稿标签,
   生活状态项, 设生活状态项, 生活状态类目, 近期事件项, 设近期事件项, 近期事件上限,
   生理阶段, 生理明细, 周期长度, 设生理阶段, 设生理明细, 生理阶段选项,
+  拖动排序, 可拖动,
 } = useNPC面板();
+
+// ── 拖动排序（P15，2026-11-26）───────────────────────────────────────────────
+//
+// 与 `页面-仪表盘.vue` 同一套做法（那边写了为什么用 sortablejs、为什么用 onEnd
+// 而不是默认 onUpdate），这里不重复理由，只说这一页独有的两点：
+//
+//  ① 这一列的每一项是 `<button>`（点一下切换选中）—— sortablejs 会拦 pointerdown，
+//     所以必须靠 `delay`（180ms 长按）区分"点击"与"拖动"，否则**点人就不选他了**。
+//  ② `selectedNpc` 与列表顺序无关（按名字记的），所以拖动不会改变"谁被选中"。
+const 索引列表 = ref<HTMLElement | null>(null);
+let sortable: ReturnType<typeof useSortable> | null = null;
+
+function 装拖动() {
+  sortable?.stop();
+  sortable = null;
+  if (!可拖动.value || !索引列表.value)
+    return;
+  sortable = useSortable(索引列表.value, npcEntries, {
+    onUpdate: undefined,
+    onEnd: (事件: any) => {
+      const 从 = Number(事件?.oldIndex);
+      const 到 = Number(事件?.newIndex);
+      if (!Number.isInteger(从) || !Number.isInteger(到) || 从 === 到)
+        return;
+      拖动排序(从, 到);
+    },
+    delay: 180,
+    delayOnTouchOnly: true,
+    animation: 150,
+    ghostClass: 'bf-dir-item-ghost',
+    chosenClass: 'bf-dir-item-chosen',
+  });
+}
+
+watch(可拖动, 装拖动, { flush: 'post' });
+watch(索引列表, 装拖动, { flush: 'post' });
+onBeforeUnmount(() => {
+  sortable?.stop();
+  sortable = null;
+});
 
 const 进行中数 = computed(() => 台账条目.value.filter(事务 => 事务.状态 === '进行中').length);
 /** 生活状态: 拆成"类目 + 时刻 + 距今"三条, 不再把整串摊成一行; 剧情时间用来算"约 N 小时前" */
@@ -434,6 +494,23 @@ const 已了结数 = computed(() => 台账条目.value.length - 进行中数.val
 const 可见台账 = computed(() => (已办展开.value ? 台账条目.value : 台账条目.value.filter(事务 => 事务.状态 === '进行中')));
 /** 人物索引里的位置去掉所有人共有的开头(完整位置在悬停提示里) */
 const 简写位置 = computed(() => 位置简写表(Object.fromEntries(npcEntries.value.map(([名, 卡]) => [名, 卡?.['位置']]))));
+
+/**
+ * P19：当前选中的人的「对主角立场」（`null` = 不显示）。
+ *
+ * ⚠ **三件事都在 `立场规则.渲染立场_面板` 里**，这里只把闸传进去：
+ *   ① 恋爱对象 → 不显示（用 `是恋爱对象`，即 `NPC面板` 里那个 computed ——
+ *      它来自 `卡字段.是恋爱对象` **唯一构造点**，UI 里不许另写判断）
+ *   ② 没有 `立场档` → 不显示（**连"未定"都不写**）
+ *   ③ 数字只进 `title`
+ *
+ * ⚠ `剧情时间` 用 `data.剧情时间`（与注入侧同源），不用 `Date.now()`。
+ */
+const 立场提示 = computed(() => 渲染立场_面板(
+  toValue(selectedNpcCard),
+  String(toValue(data)?.['剧情时间'] ?? ''),
+  是恋爱对象.value,
+));
 
 function 提交新增(): void {
   新增一条事务();

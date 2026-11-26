@@ -15,6 +15,41 @@ function extractCycleDay(physioText: unknown): number | null {
     const m = String(physioText ?? '').match(/Day\s*(\d+)/i);
     return m ? +m[1] : null;
 }
+/**
+ * 受孕事件「防护」的**合法枚举**（2026-11-26, P12）。
+ *
+ * 与 `prompts.ts` 里写给模型的枚举是**同一份口径**：无 / 外射 / 避孕套 / 避孕药。
+ * 允许后面带括号补注（`外射(拔出体外)`、`避孕套（全程）`）—— 那是提示词示例的写法。
+ */
+const 防护枚举 = ['无', '外射', '避孕套', '避孕药'] as const;
+/**
+ * 卡上隐藏标记：上次发现「受孕事件.防护」缺失/认不出时置「是」，面板据此标黄。
+ *
+ * ⚠ **合规轮必须清掉它**（见 `applyConceptionCheck` 开头那段）——
+ *   不清就会"恒黄"，而恒黄的告警等于没有告警（和"横幅恒红"同一个病）。
+ */
+const 防护缺失标记 = '__受孕判定_防护缺失已警告';
+/**
+ * 事件「防护」是否落在枚举里。
+ *
+ * ── 为什么是"精确匹配 + 可带括号补注"，不是 `includes` ──
+ *
+ *  `String(protection).includes('无')` 会把「无效」「无法确认」也认成合法值 ——
+ *  那是把**认不出**伪装成**认得出**，方向正好错（该告警的变成静默通过）。
+ *  枚举值本身很短（2~3 字），精确比较不会误伤任何真实写法。
+ *
+ * ── 为什么"认不出"必须与"无"分开 ──
+ *
+ *  `无` 是**合法枚举**（×1，判定照常）；**空/认不出是缺陷信号**。
+ *  以前两者被合并成同一分支（`calcConceptionRate` 末尾那个 `: 1` 兜底），
+ *  于是"AI 漏填了防护"与"AI 说没有防护"在数据上长得完全一样 —— 那才是漏洞。
+ */
+function 防护认得(protection: unknown): boolean {
+    const 文 = String(protection ?? '').trim();
+    if (!文)
+        return false;
+    return 防护枚举.some(值 => 文 === 值 || 文.startsWith(`${值}(`) || 文.startsWith(`${值}（`));
+}
 /** 计算某 NPC 在指定 Day 发生受孕行为的单次受孕率(0~1), 基于锁定周期长度与防护。
  *  `cycleLen` 标 number 是**按契约**说的: 「周期长度」是隐藏键, 只由 确保周期长度 写入(随机整数),
  *  模型不能返回它。**本函数故意不做兜底**: 非法值(字符串/NaN/负数)在入口 确保周期长度 处就已被
@@ -182,6 +217,8 @@ function applyConceptionCheck(merged: Record<string, any>, oldCard: Record<strin
     if (!ev || typeof ev !== 'object')
         return false;
     let 本轮判孕 = false;
+    /** 本轮**有没有任何一项**受孕事件的「防护」缺失/认不出（P12）。循环后统一写/清标记。 */
+    let 本轮有防护缺失 = false;
     try {
         // 兼容两种报告格式: 单事件对象(旧格式) / 事件数组(多种方式/防护分别报告, 如 3次内射+2次外射)
         // 返回值收成 `Record<string, any>[]`: 过滤掉非对象项之后, 每项就是一张"AI 报告的动态字段"表
@@ -207,6 +244,29 @@ function applyConceptionCheck(merged: Record<string, any>, oldCard: Record<strin
                 && (!String(protection ?? '').trim() || String(protection).trim() === '无')) {
                 protection = '外射';
                 console.warn(`[彼方] 受孕事件方式为"阴道外射"但防护填"无/空", 已按外射系数判定`);
+            }
+            // ── 防护必填校验（2026-11-26, P12）──
+            //
+            //  ⚠ **必须紧跟外射兜底之后**：兜底是"同一事件内的逻辑后件"
+            //    （方式=外射 ⟹ 防护=外射，而 `外射` 本身就在枚举里），它跑完之后
+            //    「阴道外射 + 防护空」已经变成合法的 `外射`，**照常判定**。
+            //    顺序反了就会把这一类误 skip（那是把合法事件判成缺陷）。
+            //
+            //  ⚠ `continue` **只跳这一项**，不跳整个数组 —— 数组里完全可能
+            //    一项合规、一项不合规（提示词要求按方式/防护分项报告）。
+            //
+            //  ⚠ 标记**不能在循环里"合规就清"**：数组里"坏的一项 + 好的一项"时，
+            //    后者会把前者刚设的标清掉 → 缺陷被静默抹掉。所以只在循环结束后按
+            //    "本轮有没有任何一项不合规"统一写/清（见循环之后那段）。
+            if (!防护认得(protection)) {
+                本轮有防护缺失 = true;
+                // 防刷屏: 同一张卡只 warn 一次（照 缺Day 那条的形状）。
+                if (!merged[防护缺失标记]) {
+                    console.warn(`[彼方] ${merged['曾用名'] || ''} 受孕事件的「防护」缺失或认不出(实际=${JSON.stringify(item['防护'] ?? null)}, 方式=${way}), `
+                        + `已跳过这一项的受孕判定。`
+                        + `请让模型按枚举填「防护」(无/外射/避孕套/避孕药) —— 空 ≠ 无: "无"是断言, 空是不知道。`);
+                }
+                continue;
             }
             // 旧事件过滤(防反复判定): AI 每次更新会把旧卡里的受孕事件原样带上(如剧情已过了一晚),
             // 若事件时间明显早于本次剧情开始(或晚于剧情结束), 说明不是本次新发生的行为, 跳过判定。
@@ -465,6 +525,16 @@ function applyConceptionCheck(merged: Record<string, any>, oldCard: Record<strin
                 merged['是否怀孕'] = 'false';
             }
         }
+        // ── 防护黄标的统一写/清（P12）──
+        //
+        //  为什么不在循环里"合规就清"：数组里"一项坏 + 一项好"时，后一项会把
+        //  前一项刚设的标清掉 → 缺陷被静默抹掉（假绿）。所以这里按**本轮整体**决定：
+        //    · 有任何一项不合规 → 置「是」（面板标黄）
+        //    · 全部合规 → 删掉（**必须删**：不删就恒黄，恒黄的告警等于没有告警）
+        if (本轮有防护缺失)
+            merged[防护缺失标记] = '是';
+        else if (merged[防护缺失标记] !== undefined)
+            delete merged[防护缺失标记];
     }
     finally {
         // 无论是否判定(已怀孕/孕期/方式非受孕/数据缺失/旧事件), 都从卡中清空受孕事件——
@@ -954,6 +1024,9 @@ export {
     readConceptionRecord,
     parseConceptionCount,
     applyConceptionCheck,
+    防护枚举,
+    防护认得,
+    防护缺失标记,
     parsePregnancyEventTime,
     extractPregnancyWeek,
     cycleStageName,

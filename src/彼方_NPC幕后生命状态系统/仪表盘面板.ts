@@ -8,6 +8,9 @@ import { computed, inject } from 'vue';
 import type { ComputedRef, InjectionKey, Ref } from 'vue';
 import { 显示台账, 台账字段 } from './事务台账';
 import { 事实档案 } from './一致性面板';
+import { 排列名单, 重排子集, 基准顺序 } from './面板顺序';
+import { 设置面板顺序, 处理变更结果 } from './数据变更';
+import type { 变更环境 } from './数据变更';
 import type { 彼方数据 } from './快照';
 import type { NpcStateCard } from './卡字段';
 
@@ -15,6 +18,10 @@ export type 仪表盘面板 = {
   data: Ref<彼方数据>;
   npcEntries: ComputedRef<Array<[string, NpcStateCard]>>;
   npcList: ComputedRef<string[]>;
+  /** 拖动排序（P15）：把当前显示顺序里的第 `从` 项挪到第 `到` 位 */
+  拖动排序: (从: number, 到: number) => void;
+  /** 这一列能不能拖（少于 2 个人时拖了也没意义，界面据此决定是否挂 Sortable） */
+  可拖动: ComputedRef<boolean>;
   stats: ComputedRef<{ 更新次数: number; 最后更新: number }>;
   待续事务数: ComputedRef<number>;
   /** 全库已过期事务数(与事实档案同一口径): 摘要带旁注「其中 M 件过期」用它 */
@@ -65,10 +72,23 @@ export function 建仪表盘面板(源: {
   reload: () => void;
   clearAll: () => void;
   clearing: Ref<boolean>;
+  /** 拖动排序用（P15）：写 `面板顺序` 的变更环境由壳给，面板自己不碰平台 */
+  建变更: () => 变更环境;
 }): 仪表盘面板 {
   const 数据 = 源.数据;
   const npcEntries = computed(() => Object.entries(数据.value.NPC ?? {}) as Array<[string, NpcStateCard]>);
-  const npcList = computed(() => 数据.value.名单 ?? []);
+  /**
+   * 「正在追踪」的渲染顺序（P15）。
+   *
+   * ⚠ 它**不是** `数据.value.名单` 的别名 —— 名单是 AI 维护的**集合**，
+   *   这里是玩家拖出来的**显示顺序**。两者的关系由 `面板顺序.排列名单` 一处决定：
+   *   · 有 `面板顺序` → 按它排（过滤掉已不在名单里的人）
+   *   · 没有（老数据）→ 结果与 `名单` 逐项相同（S6）
+   *
+   * ⚠ 这里用 `排列名单` 而不是 `基准顺序`：首页那一列是"追踪名单"，
+   *   「NPC 里有、名单里没有」的人不该出现在这里（现状也不出现）。
+   */
+  const npcList = computed(() => 排列名单(数据.value));
   const stats = computed(() => 数据.value.统计 ?? { 更新次数: 0, 最后更新: 0 });
   /** 全库"进行中"事务条数: 角标用(与 事实档案 的 进行中数 同一个问法) */
   const 待续事务数 = computed(() => {
@@ -91,10 +111,38 @@ export function 建仪表盘面板(源: {
       .filter(卡 => Number((卡 as Record<string, any>)?.['最后更新'] ?? 0) === 时刻)
       .length;
   });
+  /**
+   * 拖动排序（P15）：把当前这一列里的第 `从` 项挪到第 `到` 位，然后落盘。
+   *
+   * ⚠ **只改 `面板顺序`，不动 `名单` / `NPC`** —— 这是 A 方案的核心
+   *   （用户选的：只改显示，不改注入）。写盘走 `数据变更.设置面板顺序`，
+   *   那条路**故意不重同步世界书**（拖顺序不改变注入产物）。
+   *
+   * ⚠ **用 `重排子集` 而不是直接写这一列的新顺序**：
+   *   首页这一列只含名单里的人，人物页只含有卡的人 —— 两列可能不等长。
+   *   若各自把"自己这一列"写成全序，另一列里的人会被**写丢**。
+   *   `重排子集` 只改被拖那几个人占的槽位，其余人槽位原样不动。
+   */
+  function 拖动排序(从: number, 到: number) {
+    const 当前 = npcList.value;
+    const 全序 = 基准顺序(数据.value);
+    const 新全序 = 重排子集(全序, 当前, 从, 到);
+    const 结果 = 设置面板顺序(数据.value, 新全序, 源.建变更());
+    // 成功时不弹成功（拖动本身已经有视觉反馈，再弹一条是噪音）；
+    // 失败/未改动要说 —— 否则玩家以为存住了，刷新后发现顺序回去了。
+    if (结果.kind !== '提交')
+      处理变更结果(结果);
+  }
+
+  /** 少于 2 个人时拖了也没意义：界面据此决定要不要挂 Sortable（省一个实例） */
+  const 可拖动 = computed(() => npcList.value.length >= 2);
+
   return {
     data: 数据,
     npcEntries,
     npcList,
+    拖动排序,
+    可拖动,
     stats,
     待续事务数,
     过期事务数: computed(() => 事实档案(数据.value).过期数),

@@ -8,6 +8,9 @@
 import { 日期键自时间戳, 日序自时间戳, 日差序 } from './剧情日期';
 import { fmtStoryTime, parseStoryTime, parseStoryTimeRange } from './剧情时间';
 import { 写当日值, 读当日值 } from './日记录';
+// ⚠ P10（2026-11-26）：`是恋爱对象` 的唯一构造点在 `卡字段`。
+//   这里原来是 `String(卡?.['恋爱对象'] ?? '').trim() === '是'`（第四份内联判据）。
+import { 是恋爱对象 } from './卡字段';
 
 // ⚠ 2026-11-21（需求方 #694 P2-4）：**这里曾经导出一个 `恋爱字段 = ['恋爱态度', '恋爱标签']`，已删除。**
 //
@@ -1244,7 +1247,7 @@ export type 标记决策 =
  * ⚠ "已标记"的判定是 `trim() === '是'` —— 与合并闸 / 注入侧同一个判据。
  */
 export function 决定标记动作(卡: Record<string, any> | null | undefined): 标记决策 {
-    const 已标记 = String(卡?.['恋爱对象'] ?? '').trim() === '是';
+    const 已标记 = 是恋爱对象(卡);
     if (已标记)
         return { 动作: '取消', 补丁: { 恋爱对象: '' } };
     if (有恋爱历史(卡))

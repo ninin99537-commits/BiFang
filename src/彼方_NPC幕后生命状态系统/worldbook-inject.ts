@@ -1,8 +1,8 @@
 import type { Host } from './host';
 // 依赖按实际用到的符号具名导入(形态守卫见 tests/no-bundle-artifacts.test.ts)
-import { buildInjectionPrompt, 渲染明细正文 } from './prompts';
+import { buildInjectionPrompt, 渲染明细正文, 渲染明细表, 渲染明细头, 渲染明细尾 } from './prompts';
 import type { 逐轮上下文 } from './prompts';
-import { ACU_BLOCKED_KEYWORDS, BIFANG_WORLDBOOK_ENTRY_NAME, isBifangEntry, isLegacyBifangEntry, sanitizeBifangEntryName, 取条目角色 } from './彼方条目';
+import { ACU_BLOCKED_KEYWORDS, BIFANG_HEAD_ENTRY_NAME, BIFANG_ROLE_KEY, BIFANG_TAIL_ENTRY_NAME, BIFANG_WORLDBOOK_ENTRY_NAME, isBifangEntry, sanitizeBifangEntryName, 取条目角色, 是概要条, 是明细头, 是明细头或尾, 是明细尾 } from './彼方条目';
 import { 世界书关键词们 } from './提及';
 import { useMainPromptStore } from './日志仓';
 import type { 彼方数据 } from './快照';
@@ -100,104 +100,306 @@ async function syncNpcStatesWorldbook(host: Pick<Host, 'worldbook'>, data: 彼�
     }
     const npcEntries = Object.entries(data.NPC ?? {});
     if (npcEntries.length === 0) {
-        // 空名单 = 一条都不该留（旧条 + N 条明细一起清）。`isBifangEntry` 覆盖两者。
+        // 空名单 = 一条都不该留。`isBifangEntry` 覆盖全部种类（概要/头/明细/尾）。
+        //
+        // ⚠ P14：这里**必须**是"全删"，而不是"只删明细" —— 否则空名单之后会残留
+        //   一对**没有行的头尾**（新形状独有的孤儿）。判据 H10。
         await host.worldbook.remove(wbName, isBifangEntry);
         return;
     }
     // 剧情时间从 data 取（它是卡外的事实），逐轮上下文里那一份只作覆盖用
-    const content = buildInjectionPrompt(npcEntries, {
+    const 本轮上下文: 逐轮上下文 = {
         ...上下文,
         剧情时间: 上下文.剧情时间 ?? String(data?.剧情时间 ?? ''),
-    });
+    };
+    const content = buildInjectionPrompt(npcEntries, 本轮上下文);
     // 日志页「彼方写入世界书的内容」记录: 与写入条目的内容完全一致(同一个渲染函数),
     // 主AI 以及任何读取该世界书的环节读到的就是这一段
     useMainPromptStore().record(content);
-    // ⚠ 这里必须用 **只认旧条** 的判据（P2b §1 的 isLegacyBifangEntry）：
-    //   `isBifangEntry` 现在会命中 N 条新明细，若拿它 map，**每轮都会把明细的 content
-    //   覆盖成同一份旧表** —— 实测见 P2b 交付书，2 条明细全被抹掉。
+
+    // ── P14：明细表的表头 + 行（管道化）──
     //
-    // ── 判据 12（P2a #127）：常驻条**必须恰好 1 条** ──
+    //  ⚠ **零列（表头为空）→ 头/尾/明细全部不产出**（判据 H14）。
+    //    理由：空表头 + 有行 = **列全错位**；零列说明数据已经坏了，
+    //    **不输出比输出一个坏表安全**（规矩 ㉑：宁可不写，也不写错的）。
     //
-    //  原来这里只 `find(isLegacyBifangEntry)` 就够，因为那时只有一种彼方条目。
-    //  现在世界书里可能有三种：旧单条（无角色标记）/ 明细（bifangRole='明细'）/
-    //  **被人打了标记的常驻条**（bifangRole='概要' 之类）。
+    //  ⚠⚠ **但概要照常写**（这一条是第一版写错的地方）：
+    //    H14 说的是"头/尾/明细不产出"，**不是"整块彼方条目全删"**。
+    //    概要是五项概览（锚点/位置/当前在做/接下来想做），与明细表的列**无关** ——
+    //    一张只有 `位置` 的卡，它**仍然该出现在概要里**（那正是概要存在的意义）。
+    //    第一版这里 `remove(isBifangEntry); return;` 把概要也删了，
+    //    于是"极简卡"连概览都消失 —— 那是比"没有明细"更重的信息丢失。
     //
-    //  若常驻条被打过标记 → `find(isLegacyBifangEntry)` 找不到 → 走 create **再建一条**
-    //  → **两条 constant 概要同时注入**（双份内容、双份 token，且不报错）。
-    //  **这比"冻结"更糟**：冻结至少只注入一份旧内容。
+    //  ⚠ 另一个副作用（同一处，测试抓到的真缺陷）：提前 `return` 会**跳过所有写盘**，
+    //    于是 `create` 抛的错再也不会冒到调用方 → `报告世界书失败` 一次都不打 →
+    //    **世界书写入失败被静默吞掉**（`bifang-worldbook-failure-report` 的
+    //    "写入档炸 → 恰好一条" 从 1 变 0，就是这么来的）。
+    //    ⇒ 零列只影响"要不要写头/尾/明细"，**不影响概要那条写盘路径**。
+    const 明细表 = 渲染明细表(npcEntries, 本轮上下文);
+
+    // ── 概要 + 头 + 尾：三条 constant，**按 role 分别维护** ──
     //
-    //  ⇒ 找常驻条时**按 constant 形状 + 名字**找（不只看角色标记），
-    //    命中多条时归一（留第一条、删其余），并在日志里说出来。
-    const 全部彼方条目 = (await host.worldbook.entries(wbName)).filter(isBifangEntry);
-    const 常驻候选 = 全部彼方条目.filter(e => e.strategy?.type === 'constant');
-    // 保留优先级：**没有角色标记的**（正常形态）> 有标记的（被手改过）。
-    // 不能用"数组第一条"—— 顺序不代表优先级。
-    const 留下 = 常驻候选.find(e => 取条目角色(e) === undefined) ?? 常驻候选[0];
-    if (常驻候选.length > 1) {
-        // 多条 constant = 一定是历史残留（正常路径永远只维护一条）
-        console.warn(`[彼方] 世界书「${wbName}」里有 ${常驻候选.length} 条彼方常驻条目，已归一为 1 条（保留「${留下?.name}」，删除其余）: ${常驻候选.map(e => e.name).join('、')}`);
-        const 留下uid = 留下?.uid;
-        await host.worldbook.remove(wbName, (e: any) => isBifangEntry(e)
-            && e.strategy?.type === 'constant'
-            // 按 **uid** 排除保留的那条 —— 不能比对象引用（`remove` 的谓词拿到的不一定是同一个对象）
-            && !(留下uid !== undefined && e.uid === 留下uid));
-    }
-    const existing = 留下;
-    if (existing) {
-        // ⚠ 若这条常驻条**带着角色标记**（被手改过 / 早期版本写的），
-        //   `isLegacyBifangEntry` 不认它 → 下面的 update 会把它跳过 → **永久冻结**。
-        //   所以这里先把标记**摘掉**（需求位 #127 判据 11：不得静默）。
-        if (取条目角色(existing) !== undefined) {
-            console.warn(`[彼方] 常驻条目「${existing.name}」带着角色标记（${取条目角色(existing)}）——那是明细/概要才该有的标记，会导致它永远不被刷新。已摘除标记。`);
-        }
-        // 保留其它字段, 只刷新内容; 确保防递归开启; 名字若命中 ACU 屏蔽词则改回安全名
+    // ── ⚠ 为什么不能"所有彼方 constant 一起处理"（P14 的核心修法）──
+    //
+    //  旧写法是「`isBifangEntry && constant` → 覆盖 content + delete role」。
+    //  加了头/尾之后它们**也是 constant** ⇒ 会做两件灾难：
+    //
+    //    ① **把头/尾的 content 写成概要正文** ⇒ 世界书里变成**三条一模一样的概要**
+    //       ⇒ 同一份内容**注入三遍**（三份 token；玩家在面板里看到三条同名同内容，
+    //       无从判断哪条是对的）。**这比"消失"更糟 —— 消失至少是缺，重复是付费买错。**
+    //    ② **每轮 `delete bifangRole`** ⇒ 下轮 `取条目角色` 又认不出 ⇒ 又落回
+    //       `isLegacyBifangEntry` ⇒ 又污染 order 基准 ⇒ **自我强化坏循环**（永不报错）。
+    //       而且它与 H15（"补写 role='概要'"）**正面冲突**：写上去下一轮就被删。
+    //
+    //  ⇒ 按 role 分派：每个分支写自己的 content + 自己的 role。判据 H11 / H16。
+    //
+    //  ⚠ **零列时（`明细表 === null`）头/尾不进这一批**（判据 H14），
+    //    但**概要照常进** —— 见上面那段"但概要照常写"。
+    //    所以这里是 `[...概要, ...(明细表 ? [头, 尾] : [])]`，不是"三条恒定"。
+    const 本轮条目: Array<{
+        名: string;
+        角色: '概要' | '头' | '尾';
+        内容: string;
+        序号: number;
+    }> = [
+        { 名: BIFANG_WORLDBOOK_ENTRY_NAME, 角色: '概要', 内容: content, 序号: 99999 },
+        ...(明细表
+            ? [
+                { 名: BIFANG_HEAD_ENTRY_NAME, 角色: '头' as const, 内容: 渲染明细头(明细表.表头), 序号: 100000 },
+                // 尾的序号要排在**所有明细之后** —— 明细占 100001…100000+N，所以尾 = 100000+N+1
+                { 名: BIFANG_TAIL_ENTRY_NAME, 角色: '尾' as const, 内容: 渲染明细尾(), 序号: 100000 + npcEntries.length + 1 },
+            ]
+            : []),
+    ];
+
+    // 现有条目按 role 归类（`undefined` 归到「概要」—— 存量卡向后兼容，判据 H15）
+    //
+    // ⚠ P21（2026-11-26）：**头/尾必须用新谓词认，不能只靠 `isBifangEntry`。**
+    //
+    //   真机上 28 条 头/尾 孤儿的 `extra` 全是 `null` ⇒ `isBifangEntry` 四条腿全不中
+    //   ⇒ 这里看不见它们 ⇒ 下面的 `已有角色` 判定"没有头/尾" ⇒ **每轮又建一对**。
+    //   （详见 `彼方条目.是明细头` 的函数头。）
+    //
+    //   ⇒ 筛选条件加上 `是明细头或尾(entry)` —— 它的三条腿里包含"正文标记"，
+    //     所以 `extra` 丢了、名字也被改过，只要正文还是那个标记就认得出。
+    //
+    //   ⚠ 但**不要**把它写成"名字以 `【彼方】` 开头"：那会误删用户手建的条目（Z5）。
+    const 全部 = await host.worldbook.entries(wbName);
+    const 现有 = 全部.filter(e => isBifangEntry(e) || 是明细头或尾(e));
+    /**
+     * 按角色归类。
+     *
+     * ⚠ P21：头/尾**必须**用新谓词（`是明细头` / `是明细尾`），不能只判 `取条目角色` ——
+     *   后者读的是 `extra.bifangRole`，而真机孤儿那个字段是 `null`。
+     */
+    const 按角色 = (角色: '概要' | '头' | '尾') =>
+        现有.filter(e => (角色 === '概要' ? 是概要条(e) : 角色 === '头' ? 是明细头(e) : 是明细尾(e)));
+    /** 本轮 update 之前，哪些角色**本来就有**条目（决定要不要 create） */
+    const 已有角色 = new Set<'概要' | '头' | '尾'>(
+        本轮条目.map(项 => 项.角色).filter(角色 => 按角色(角色).length > 0),
+    );
+    /**
+     * 建新条目时的 position 模板 —— 从**现有彼方条目**复制 `type/role/depth`。
+     *
+     * ⚠ `depth` 不能硬编码 0：源码默认是 0，但**真机是 4**（P2b 的教训）。
+     *   第一版我在这里写死 `depth: 0`，于是"建了头之后下一轮明细的 depth 跟着变成 0"——
+     *   用例「position.depth 复制旧条（4，不是硬编码 0）」当场红。
+     */
+    const 位置模板: Record<string, any> = 现有[0]?.position ?? {};
+
+    // ── 每条按 role **各自归一为 1 条**（不是"所有 constant 归一条"）──
+    //
+    //  ⚠ 这是 P14 补-1：旧代码「多条 constant = 一定是历史残留 → 归一到 1 条」
+    //    在加了头/尾之后会把**概要/头/尾 三条当成多余常驻条**归掉，头或尾**静默消失**。
+    //    判据 H11。
+    for (const { 角色 } of 本轮条目) {
+        const 同类 = 按角色(角色);
+        if (同类.length <= 1)
+            continue;
+        // 保留优先级：**role 正确的**（正常形态）> 靠名字/正文认出来的（被手改过）
         //
-        // 判据：**形状**（彼方条目 + constant），不是 uid、也不是 isLegacyBifangEntry。
-        //   · 不能用 isLegacyBifangEntry —— 它认不出"带角色标记的常驻条"（那正是要修的场景）
-        //   · 不能用 uid —— updater 拿到的对象不一定带 uid（我第一版这么写，判据 10 直接红）
-        //   · 用形状是精确的：**明细条是 selective**，永远不会被这个条件命中
-        await host.worldbook.update(wbName, wb => wb.map((entry: any) => (
-            isBifangEntry(entry) && entry.strategy?.type === 'constant'
-                ? {
-                    ...entry,
-                    name: sanitizeBifangEntryName(entry.name || BIFANG_WORLDBOOK_ENTRY_NAME),
-                    content,
-                    // ⚠ 摘掉角色标记：常驻条**永远不该有**它（有了就不再被刷）
-                    extra: (() => {
-                        const 新extra = { ...(entry.extra ?? {}) };
-                        delete 新extra.bifangRole;
-                        新extra.bifang = true;
-                        return 新extra;
-                    })(),
-                    recursion: { prevent_incoming: true, prevent_outgoing: true, delay_until: null },
-                }
-                : entry)));
+        // ⚠ P21：这里从 `取条目角色(e) === 角色` 换成新谓词 —— 否则真机那批
+        //   `extra: null` 的孤儿一条都判不成"role 正确"，会退化成"保第一"。
+        const 留下 = 同类.find(e => (角色 === '头' ? 是明细头(e) && 取条目角色(e) === '头'
+            : 角色 === '尾' ? 是明细尾(e) && 取条目角色(e) === '尾'
+                : 取条目角色(e) === 角色)) ?? 同类[0];
+        console.warn(`[彼方] 世界书「${wbName}」里有 ${同类.length} 条彼方「${角色}」条目，已归一为 1 条（保留「${留下?.name}」，删除其余）: ${同类.map(e => e.name).join('、')}`);
+        const 留下uid = 留下?.uid;
+        await host.worldbook.remove(wbName, (e: any) => {
+            // ⚠ P21：谓词换成"彼方条目 **或** 明细头/尾" —— 真机孤儿 `isBifangEntry` 认不出
+            if (!isBifangEntry(e) && !是明细头或尾(e))
+                return false;
+            // 只删**同一角色**的多余条目 —— 别的角色不碰
+            //
+            // ⚠ P21：判定也要用新谓词（`是明细头` / `是明细尾`），不能只判 `取条目角色`。
+            const 这条角色 = 角色 === '概要'
+                ? (是概要条(e) ? '概要' : undefined)
+                : 角色 === '头'
+                    ? (是明细头(e) ? '头' : undefined)
+                    : (是明细尾(e) ? '尾' : undefined);
+            if (这条角色 !== 角色)
+                return false;
+            // ⚠ 排除保留的那条。**先按 uid 比；uid 缺失时退回"是不是同一个对象"** ——
+            //   假宿主/某些实现里条目没有 uid，只比 uid 会让"排除"整个失效
+            //   （第一版就是这样：`!(undefined !== undefined && ...)` 恒为 true，
+            //    于是**连保留的那条也被删了** —— 归一之后头/尾直接消失）。
+            if (留下uid !== undefined)
+                return e.uid !== 留下uid;
+            return e !== 留下;
+        });
     }
-    else {
-        // 条目被删除/改名后找不到, 重新创建
-        await host.worldbook.create(wbName, [
-            {
-                name: BIFANG_WORLDBOOK_ENTRY_NAME,
-                content,
-                enabled: true,
-                probability: 100,
-                strategy: {
-                    type: 'constant',
-                    keys: [],
-                    keys_secondary: { logic: 'not_any', keys: [] },
-                    scan_depth: 'same_as_global',
-                },
-                position: { type: 'after_character_definition', role: 'system', depth: 0, order: 100 },
-                recursion: { prevent_incoming: true, prevent_outgoing: true, delay_until: null },
-                extra: { bifang: true },
-            },
-        ]);
-    }
-    // ── P2b §3: N 条明细（每人一条绿灯）──
+
+    // ── 写入：按 role 分派（**一次 update 处理三条**，每条写自己的内容与 role）──
     //
-    //   ⚠ **旧条照旧保留**（本批有意双付）。理由见任务单文首：先抽掉旧条会让主 AI
-    //     在"概要还没做"的窗口里只剩绿灯，而绿灯只在那人被正文提到时才激活 —— 功能会倒退。
-    await 同步明细条(host, wbName, npcEntries, 上下文);
+    //  ⚠ **`role === undefined` 的彼方 constant 照改**（判据 H15 的向后兼容）：
+    //    存量概要没有 role，若这里要求"必须有 role"，存量卡会被当成旧条跳过
+    //    → 概要永久冻结 → 表头/明细都停在旧内容上。
+    //
+    //  ⚠ 但这意味着"玩家手建的、恰好被 `isBifangEntry` 认成彼方的 constant 条目"
+    //    也会被改写。**这是有意的取舍**（与 P2b 以来的行为一致）。
+    //    **不要**改成"检查 `extra.bifang === false` 表示玩家接管" ——
+    //    那是被驳回的「形状 D」的翻版：真机孤儿连 `extra` 都是 **null**
+    //    （既不是 true 也不是 false），玩家手建的条目也不会有这个字段。
+    //    照它实现等于把孤儿放回来（见下面 `同步明细条` 里那段同名说明）。
+    await host.worldbook.update(wbName, wb => wb.map((entry: any) => {
+        // ⚠ P21：条件从 `isBifangEntry(entry)` 扩成"彼方条目 **或** 明细头/尾" ——
+        //   否则真机那批 `extra: null` 的孤儿**永远走不到这里**，也就永远补不上 extra（Z7）。
+        if ((!isBifangEntry(entry) && !是明细头或尾(entry)) || entry.strategy?.type !== 'constant')
+            return entry;   // 明细是 selective，不在这里处理
+        // 角色判定：`取条目角色` 优先，读不到就靠名字/正文标记（P21）
+        const 角色 = 取条目角色(entry)
+            ?? (是明细头(entry) ? '头' : 是明细尾(entry) ? '尾' : undefined);
+        // undefined = 存量概要（向后兼容）；其余按 role 找对应那一条
+        const 目标 = 角色 === undefined
+            ? 本轮条目.find(项 => 项.角色 === '概要')
+            : 本轮条目.find(项 => 项.角色 === 角色);
+        if (!目标)
+            return entry;   // 认不出的 role → 不动（留给人看，不静默改）
+        // role 与"它应该是"不一致 → info 说明修正了什么（判据 H16 的可见性）
+        if (角色 !== 目标.角色)
+            console.info(`[彼方] 世界书条目「${entry.name}」的角色标记由 ${角色 ?? '（无）'} 修正为「${目标.角色}」`);
+        return {
+            ...entry,
+            name: sanitizeBifangEntryName(目标.名),
+            content: 目标.内容,
+            position: { ...(entry.position ?? {}), order: 目标.序号 },
+            // ⚠ P21 Z7：`extra` 无条件写正 —— 这就是"保留那一条也必须补正"的落点。
+            //   去重之后留下的条目若本来没有 extra，这里补上；有则覆盖成正确值。
+            extra: { ...(entry.extra ?? {}), bifang: true, [BIFANG_ROLE_KEY]: 目标.角色 },
+            recursion: { prevent_incoming: true, prevent_outgoing: true, delay_until: null },
+        };
+    }));
+
+    // 缺哪条就补建哪条（改名/被删后走这条）
+    //
+    //  ⚠ 判据必须用 **update 之前**的 `已有角色`，不能用 `按角色()` ——
+    //    后者读的是 `现有`（update 之前的快照），而 update 已经把三条都写进去了；
+    //    用 `按角色().length === 0` 会在"本来就有"的轮次里**重复 create**（条目翻倍）。
+    const 建 = 本轮条目
+        .filter(项 => !已有角色.has(项.角色))
+        .map(项 => ({
+            角色: 项.角色,   // ⚠ P21：把角色带进 `建`，Z6 补写 extra 时要用（不能从条目上猜）
+            name: 项.名,
+            content: 项.内容,
+            enabled: true,
+            probability: 100,
+            strategy: {
+                type: 'constant' as const,
+                keys: [] as string[],
+                keys_secondary: { logic: 'not_any' as const, keys: [] as string[] },
+                scan_depth: 'same_as_global' as const,
+            },
+            position: {
+                type: 'after_character_definition' as const,
+                role: 'system' as const,
+                // ⚠ depth 从**现有条目**复制（源码默认 0，真机是 4）—— 硬编码 0 会让
+                //    "建了头之后，下一轮明细的 depth 跟着变成 0"（P2b 的教训在这里又出现一次：
+                //    第一版我在这里写死 0，用例的「depth 复制旧条（4）」当场红）。
+                depth: Number(位置模板?.depth ?? 0),
+                order: 项.序号,
+            },
+            recursion: { prevent_incoming: true, prevent_outgoing: true, delay_until: null },
+            extra: { bifang: true, [BIFANG_ROLE_KEY]: 项.角色 },
+        }));
+    if (建.length > 0)
+        await host.worldbook.create(wbName, 建);
+
+    // ── Z6（P21）：**创建后回读**，确认 extra 真的落盘了 ──
+    //
+    // ⚠ **这是防御，不是根因修复。** 已实测 `create` 不丢 `extra`
+    //   （需求位 2026-11-26 在临时世界书验过），所以真机那 28 条孤儿
+    //   **不是**"某次 create 后被宿主丢了" —— 它们更可能是更早的构建 / 别的写入路径
+    //   建的，**建的时候就没写 extra**。
+    //
+    // ⇒ 这条挡的是"**将来某条路径又建出无 extra 的条目**"：
+    //   建完立刻读回来验，发现丢了就补写 + warn 一条（这一定是宿主或别的写入路径的问题，值得知道）。
+    //
+    // ⚠ 为什么值得 warn 而不是静默补：**"补成功了"和"根本没丢"在日志上看起来一样** ——
+    //   不 warn 的话，这个信号永远沉在水下，下一个遇到同样问题的人还得重新查一遍。
+    if (建.length > 0) {
+        const 回读 = (await host.worldbook.entries(wbName))
+            .filter((e: any) => 建.some(项 => e?.name === 项.name));
+        const 缺extra = 回读.filter((e: any) => e?.extra?.bifang !== true || !取条目角色(e));
+        if (缺extra.length > 0) {
+            console.warn(`[彼方] 世界书「${wbName}」刚建的 ${回读.length} 条里有 ${缺extra.length} 条丢了 extra.bifang 标记`
+                + `（${缺extra.map((e: any) => e?.name).join('、')}）—— 已补写。`
+                + '这通常不是本插件的问题（create 本身会保留 extra），值得查一下是不是别的工具/导入流程改写了条目');
+            // 按名字补写（不按 uid：刚建的那批在回读里可能还没有 uid）
+            const 补写名 = new Set(缺extra.map((e: any) => e?.name));
+            await host.worldbook.update(wbName, wb => wb.map((entry: any) => {
+                if (!补写名.has(entry?.name))
+                    return entry;
+                const 项 = 建.find(x => x.name === entry.name);
+                if (!项)
+                    return entry;
+                return {
+                    ...entry,
+                    extra: { ...(entry.extra ?? {}), bifang: true, [BIFANG_ROLE_KEY]: 项.角色 },
+                };
+            }));
+        }
+    }
+
+    // ── 零列时：把**残留的头/尾**删掉（判据 H14 的另一半）──
+    //
+    //  上一轮有明细（有头有尾），这一轮数据坏到零列 → 本轮条目不包含头/尾 →
+    //  若不显式删，它们会**留在世界里**：一个表头 + 一段读法，指向**不存在的行**。
+    //  那正是需求位驳回 C 方案的理由（"读法指向不存在的东西"）—— 所以这里必须删干净。
+    //
+    // ── ⚠ 这里**故意没有** `try/finally`（复查 2026-11-26 指出，写下来防后来人"修"）──
+    //
+    //  这一段清理与下面的明细同步都在 `create` 之后，而整个主体**没有 `finally`**。
+    //  也就是说：**`create` 抛错时，上面那批残留不会被清理。这是正确的失败语义。**
+    //
+    //  为什么"不清"才是对的：
+    //    ① 写入本身已经失败了 —— 此刻去清理，会把世界书改成"一半新一半没动"的
+    //       中间态，而调用方拿到的只是一个错误，**没人知道清理发生过**；
+    //    ② 更糟的是它制造**"清理成功"的假象**：下一轮如果 `create` 又成功，
+    //       看上去一切正常，而中间那轮的注入内容无从复原（已经没人能说出它长什么样）。
+    //    ③ 残留是**可见的**（头/尾还在，下一轮同步会覆盖或删掉它们），
+    //       而"清理成功但写盘失败"是**不可见的** —— 两者都坏时，选可见的那个（规矩 ㉑）。
+    //
+    //  ⇒ 后来人若照着"资源清理要 finally"把这两段包进去，请先读上面三条。
+    //    **这不是遗漏，是取舍。**
+    if (!明细表) {
+        await host.worldbook.remove(wbName, (e: any) => {
+            // ⚠ P21：用新谓词 —— `取条目角色` 对真机孤儿返回 undefined，会漏删
+            return 是明细头或尾(e);
+        });
+        // 明细条也要清（否则行还在、表头没了 = 更坏）
+        await host.worldbook.remove(wbName, (e: any) => String(e?.name ?? '').startsWith(明细条名前缀));
+    }
+
+    // ── N 条明细（每人一条绿灯，按 NPC 名字激活）──
+    //
+    //  ⚠ **per-NPC 条目必须保留** —— 合并成一条大表会丢「按 NPC 名字激活」（P6 的成果）。
+    //    本批只把每条明细的"列名"换成头条目里那一行表头，条目结构不动。
+    //
+    //  ⚠ **零列时不建明细**（H14）：上面已经把头/尾/明细清干净了，
+    //    这里再建一遍就等于"清完又造回来"—— 那是本批最容易写错的一处顺序。
+    if (明细表)
+        await 同步明细条(host, wbName, npcEntries, 本轮上下文, 明细表);
+
 }
 
 /** 明细条的条目名前缀。**从角色名派生**（P2b 打回后改，见下面 `明细条目名`）。 */
@@ -300,11 +502,25 @@ async function 同步明细条(
     wbName: string,
     卡们: Array<[string, any]>,
     上下文: 逐轮上下文,
+    明细表: { 表头: string; 行们: string[] },
 ) {
-    const 旧条 = (await host.worldbook.entries(wbName)).find(isLegacyBifangEntry);
-    // 旧条的 position 是"运行时真相"（源码默认 depth 0，真机是 4）。取不到就退回源码默认。
-    const 位置 = 旧条?.position ?? { type: 'after_character_definition', role: 'system', depth: 0, order: 100 };
-    const 基准序 = Number(位置.order ?? 100);
+    // ── 明细的 order 基准：**固定 100000**，不再从"旧条"的 position 推（P14）──
+    //
+    //  ⚠ 旧写法是 `find(isLegacyBifangEntry)` 取"旧条 position"，那是**碰巧对**：
+    //    加头/尾之前世界里只有"概要（无 role）+ 明细"，所以它恰好只命中概要。
+    //    加了头/尾之后它们也是 constant，`find` 可能先命中头（order 100000）
+    //    → 明细的基准被污染 → **明细排到尾巴后面**。
+    //
+    //  ⇒ P14 起明细的基准是**常量**（头占 100000，明细从 100001 起，尾在最后）。
+    //    这样"明细的 order 基准"不再依赖任何一次 `find` 的结果 —— 结构保证，不是碰巧。
+    //
+    //  ⚠ position 的**其它字段**（type/role/depth）仍要从现有条目读：源码默认 depth 0，
+    //    真机是 4，硬编码会在某个用户环境判错（P2b 的教训）。
+    const 现有 = await host.worldbook.entries(wbName);
+    const 位置模板: Record<string, any> = 现有.find(e => 取条目角色(e) === '头')?.position
+        ?? 现有.find(是概要条)?.position
+        ?? { type: 'after_character_definition', role: 'system', depth: 0, order: 100000 };
+    const 基准序 = 100000;
 
     // 先清掉上一轮的明细条（**按名字前缀清**，不依赖 extra 标记）
     //
@@ -364,7 +580,9 @@ async function 同步明细条(
     //   而且会让同一角色在不同聊天里名字不同（跨聊天改名，比撞车更难查）。
     const 明细们 = 卡们.map(([名, 卡], i) => ({
         name: 明细条目名(名),
-        content: 渲染明细正文(名, 卡 ?? {}, 上下文),
+        // P14：明细行改用**预渲染的管道行**（`渲染明细表` 里已按并集 + `—` 占位算好）。
+        // 行数与 `卡们` 一一对应（同一份 `npcEntries` 算出来的），所以 `i` 能对上。
+        content: 明细表.行们[i] ?? 渲染明细正文(名, 卡 ?? {}, 上下文),
         enabled: true,
         probability: 100,
         strategy: {
@@ -387,7 +605,8 @@ async function 同步明细条(
             //    所以别把这条改动说成"修复了丢明细"，那是另一件事，且是 ST 的行为不是我们的逻辑。
             scan_depth: 'same_as_global' as const,
         },
-        position: { ...位置, order: 基准序 + 1 + i },
+        // 明细占 100001…100000+N（头占 100000，尾在 100000+N+1）—— 判据 H1
+        position: { ...位置模板, order: 基准序 + 1 + i },
         recursion: { prevent_incoming: true, prevent_outgoing: true, delay_until: null },
         extra: { bifang: true, bifangRole: '明细', bifangName: 名 },
     }));

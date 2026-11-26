@@ -39,6 +39,14 @@
         <h3 id="bf-tracked-title">正在追踪</h3>
         <span class="bf-aside">{{ npcList.length }} 人</span>
       </header>
+      <!--
+        ⚠ P15：这句是**必须**的，不是装饰。
+        拖到第一位，面板看着"他是最重要的人"，而注入给主 AI 的顺序**一点没变** ——
+        这条漂移是静默的（看不见、不报错、刷新也不会变），一句话省将来半天排查。
+      -->
+      <p v-if="可拖动" class="bf-drag-hint">
+        拖动可调整显示顺序 —— 此顺序只影响面板显示，不改变注入给 AI 的顺序。
+      </p>
 
       <div v-if="npcList.length === 0" class="bf-empty">
 
@@ -53,7 +61,7 @@
         </p>
       </div>
 
-      <ul v-else class="bf-people">
+      <ul v-else ref="名单列表" class="bf-people">
         <li v-for="name in npcList" :key="name" class="bf-person" :class="{ 'is-changed': 本轮有变化(name) }">
           <button class="bf-person-open" @click="openNpc(name)">
             <span class="bf-avatar" :class="'bf-avatar-tone-' + 头像色号(name)" aria-hidden="true">{{
@@ -67,13 +75,25 @@
               <span class="bf-person-doing">{{
                 data.NPC?.[name]?.['当前在做'] || data.NPC?.[name]?.['当前状态'] || '还没有记录此刻的动向。'
               }}</span>
+              <!--
+                P19：对主角立场。
+                ⚠ 三条硬要求（都在 `渲染立场_面板` 里，这里只负责"有就画"）：
+                  ① 恋爱对象不显示（那个闸由 `立场提示` 传进同一个 `是恋爱对象` 判断）
+                  ② 没有档名不显示 —— **连"未定"都不写**（写它是噪音：每轮占位置、零信息）
+                  ③ 数字只在 title 里，不进可见文本
+              -->
+              <span
+                v-if="立场提示(name)"
+                class="bf-person-stand"
+                :title="立场提示(name)!.title"
+              >立场：{{ 立场提示(name)!.文本 }}</span>
             </span>
             <!-- 胶囊只按需出现, 不堆空标签 -->
             <span class="bf-person-tags">
               <span v-if="本轮有变化(name)" class="bf-chip bf-chip-changed">本轮有变化</span>
               <span v-if="过期数(name)" class="bf-chip bf-chip-late">过期 {{ 过期数(name) }}</span>
               <span v-if="进行中数(name)" class="bf-chip">待续 {{ 进行中数(name) }}</span>
-              <span v-if="data.NPC?.[name]?.['恋爱对象'] === '是'" class="bf-chip bf-chip-love">
+              <span v-if="是恋爱(name)" class="bf-chip bf-chip-love">
                 ♥ {{ data.NPC[name]['好感阶段'] || data.NPC[name]['名分'] || '恋爱对象' }}
               </span>
               <span v-if="是孕期(name)" class="bf-chip bf-chip-body">孕期</span>
@@ -113,18 +133,78 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import { useSortable } from '@vueuse/integrations/useSortable';
 import { PhArrowsClockwise, PhTrash, PhX } from '@phosphor-icons/vue';
 import { 位置简写表 } from './位置简写';
 import { use仪表盘面板 } from './仪表盘面板';
 import { 读取台账 } from './事务台账';
 import { 事实档案 } from './一致性面板';
+// ⚠ P10（2026-11-26）：恋爱对象判据走唯一构造点（原来是第六份内联判据）
+import { 是恋爱对象 } from './卡字段';
+// ⚠ P19（2026-11-26）：立场显示走 `立场规则.渲染立场_面板` —— 它内部复用注入侧的
+//    `渲染立场`，所以面板看到的档名与主 AI 看到的**逐字相同**（不会一边"相熟"一边带陈旧标记）
+import { 渲染立场_面板 } from './立场规则';
 
 const {
   npcList, newNpcName, openAddDialog, autoTrackEnabled, data, removeNpc, openNpc,
   updating, reload, clearAll, clearing, stats, npcEntries, 待续事务数, 过期事务数, 头像色号,
   本轮有变化人数,
+  拖动排序, 可拖动,
 } = use仪表盘面板();
+
+// ── 拖动排序（P15，2026-11-26）───────────────────────────────────────────────
+//
+//  ── 为什么用 sortablejs（经 `@vueuse/integrations`）而不是原生 HTML5 draggable ──
+//
+//  面板跑在**酒馆的 iframe 里**，真机上大量用户在**手机**上用（触摸）。
+//  原生 `draggable` 在移动端浏览器基本不工作（`dragstart` 要长按 + 系统拖拽手势，
+//  而且 iframe 内还会和页面滚动打架）。sortablejs 用 pointer 事件，触摸端可用、
+//  自带落位动画、还有 `delay`/`delayOnTouchOnly` 这类移动端必需的手势判定。
+//
+//  代价是一个新依赖（`sortablejs`，无传递依赖）。判据 S1–S7 全部不依赖它的内部，
+//  所以将来若换掉它，只改这一处。
+//
+//  ⚠ **`onEnd` 而不是 `onUpdate`**：`useSortable` 的默认 `onUpdate` 会自己
+//    改数组（`moveArrayElement`）—— 而我们**不能让数组就地变**：
+//    列表是 computed（由 `面板顺序` 派生），就地改它会被下一次渲染覆盖回去，
+//    且"拖动后立刻落盘"这条链会读到已被改乱的中间态。
+//    用 `onEnd` 拿 `oldIndex/newIndex`，交给 `拖动排序` 去算新全序 + 落盘。
+const 名单列表 = ref<HTMLElement | null>(null);
+let sortable: ReturnType<typeof useSortable> | null = null;
+
+function 装拖动() {
+  sortable?.stop();
+  sortable = null;
+  if (!可拖动.value || !名单列表.value)
+    return;
+  sortable = useSortable(名单列表.value, npcList, {
+    // ⚠ 默认 onUpdate 会就地改数组 —— 这里换成 onEnd（见上面那段说明）
+    onUpdate: undefined,
+    onEnd: (事件: any) => {
+      const 从 = Number(事件?.oldIndex);
+      const 到 = Number(事件?.newIndex);
+      if (!Number.isInteger(从) || !Number.isInteger(到) || 从 === 到)
+        return;
+      拖动排序(从, 到);
+    },
+    // 移动端：长按 180ms 才开始拖，避免"想滚动列表却拖动了人"
+    delay: 180,
+    delayOnTouchOnly: true,
+    animation: 150,
+    // 拖动手柄：整行可拖（这一列每一行本来就是个按钮，没有别的可点区域）
+    ghostClass: 'bf-person-ghost',
+    chosenClass: 'bf-person-chosen',
+  });
+}
+
+// 名单长度变化时要重装（0→1 个人时不必挂实例；1→2 时要挂上）
+watch(可拖动, 装拖动, { flush: 'post' });
+watch(名单列表, 装拖动, { flush: 'post' });
+onBeforeUnmount(() => {
+  sortable?.stop();
+  sortable = null;
+});
 
 /** 位置去掉所有人共有的开头(完整位置在悬停提示里), 与人物页索引同一口径 */
 const 简写位置 = computed(() => 位置简写表(Object.fromEntries(npcList.value.map(名 => [名, data.value.NPC?.[名]?.['位置']]))));
@@ -146,5 +226,24 @@ function 过期数(name: string): number {
 function 是孕期(name: string): boolean {
   const 卡 = data.value.NPC?.[name];
   return 卡?.['是否怀孕'] === '是' || String(卡?.['生理周期'] ?? '').includes('孕期');
+}
+/** 恋爱对象: 走 `卡字段.是恋爱对象` 唯一构造点（P10；原来这里是模板里的内联判据） */
+function 是恋爱(name: string): boolean {
+  return 是恋爱对象(data.value.NPC?.[name]);
+}
+
+/**
+ * P19：对主角立场的显示内容（`null` = 不显示）。
+ *
+ * ⚠ **三件事都在 `渲染立场_面板` 里做，这里只负责把闸传进去**：
+ *   ① 恋爱对象 → 不显示（用 `是恋爱(name)`，即 `卡字段.是恋爱对象` 唯一构造点）
+ *   ② 没有 `立场档` → 不显示（**连"未定"都不写**）
+ *   ③ 数字只进 `title`，可见文本只有档名
+ *
+ * ⚠ `剧情时间` 取 `data.value.剧情时间`（与注入侧同源）—— **不用 `Date.now()`**：
+ *   那是现实时间，而立场衰减算的是**剧情时间**，用错了会让"已 N 天没来往"完全失真。
+ */
+function 立场提示(name: string): { 文本: string; title: string } | null {
+  return 渲染立场_面板(data.value.NPC?.[name], String(data.value.剧情时间 ?? ''), 是恋爱(name));
 }
 </script>

@@ -4,10 +4,11 @@
 //   以及一件只服务于它们的小工具(接口地址脱敏; 剧情时间提示已随取料搬进 聊天取料.ts)。
 // 它们不碰平台(不需要宿主), 只做纯数据变换 —— 所以能单独读、单独验证。
 
-import { 合并 } from './卡合并';
+import { 合并, 回写人际近况 } from './卡合并';
 import { parseStoryTimeRange } from './剧情时间';
 import { 认出NPC } from './模型请求';
 import { 读取台账, 未回票编号, 新建台账诊断, 待核对事务 } from './事务台账';
+import type { 幕后事务 } from './事务台账';
 import type { 彼方数据 } from './快照';
 // 2026-11-14: lodash 是 webpack externals 注入的全局（webpack.config.ts:4），不在 auto-imports 里 ——
 // 一旦把 no-undef 开成 error 就会报悬空，所以显式写出来（default 形式，与 设置.ts 一致）。
@@ -98,6 +99,9 @@ function applyUpdate(data: 彼方数据, parsed: Record<string, any> | null, pla
     const isTrackedNpc = (name: string) => newData.名单.includes(name) || !!newData.NPC[name];
     const skippedNewNpcs: string[] = [];
     const updatedNames: string[] = [];
+    /** 本轮每个被合并 NPC 的**旧卡**(改名后按新名索引) —— 后置遍要用它判断"这条是不是本轮才办完的"。
+     *  不能在后置遍里现查 `data.NPC[名]`: 改名的 NPC 在旧数据里是**旧名**那个键, 现查会查不到。 */
+    const 旧卡表: Record<string, Record<string, any> | undefined> = {};
     /** 本轮每个 NPC 的未回票编号(逐轮临时, 只进摘要, 不落库) */
     const 未回票记录: Record<string, string[]> = {};
     /**
@@ -161,6 +165,7 @@ function applyUpdate(data: 彼方数据, parsed: Record<string, any> | null, pla
         }
         const resolved = resolveRenamedNpc(newData, name, card, playerName);
         newData.NPC[resolved.name] = 合并一张卡(resolved.name, resolved.oldCard, card);
+        旧卡表[resolved.name] = resolved.oldCard;
         updatedNames.push(resolved.name);
         if (!newData.名单.includes(resolved.name))
             newData.名单.push(resolved.name);
@@ -175,6 +180,61 @@ function applyUpdate(data: 彼方数据, parsed: Record<string, any> | null, pla
     if (removedNpcs.length > 0) {
         newData.名单 = newData.名单.filter((name: string) => !removedNpcs.includes(name));
     }
+    // ── 后置遍（2026-11-26, P11）：A 的事**幕后办完** → 回写 B 的「人际关系」 ──
+    //
+    // ⚠ **必须放在逐卡合并的循环之外。**
+    //   `合并()` 是**单卡**函数, 它看不到 `newData` —— B 这一轮有没有被 AI 返回、
+    //   B 卡叫什么名字, 它一概不知道。放进循环里就只能在"B 恰好也在本轮返回"时生效,
+    //   而那正是最自然、最容易写出来的版本（N3 的变异就是它）。
+    //
+    // ⚠ **只认本轮新变成「已完成 + 幕后」的条目。**
+    //   每轮重扫全部历史已办, 会把 B 的近况反复覆盖成同一句话 —— 看似幂等,
+    //   但玩家手改过的近况会被下一轮悄悄冲掉（那是"我裁决过一次"被无声推翻）。
+    //
+    // ⚠ **回写只碰 `人际关系`。** 代码里没有"给 B 写 `未完成事项`"这条路（N1 的结构保证）:
+    //   B 侧的计划不该由 A 的账本生成 —— 那是"生成", 本批明确不做。
+    const 回写记录: string[] = [];
+    for (const 名 of updatedNames) {
+        const 新卡 = newData.NPC[名];
+        if (!新卡)
+            continue;
+        const 旧已办 = new Set(读取台账(旧卡表[名]?.['未完成事项'])
+            .filter((事务: 幕后事务) => 事务.状态 === '已完成' && 事务.完成方式 === '幕后')
+            .map((事务: 幕后事务) => 事务.编号));
+        for (const 事务 of 读取台账(新卡['未完成事项'])) {
+            if (事务.状态 !== '已完成' || 事务.完成方式 !== '幕后')
+                continue;
+            if (旧已办.has(事务.编号))
+                continue; // 上一轮就已经是幕后完成 → 不重复回写
+            const 对方 = String(事务.对方 ?? '').trim();
+            if (!对方 || 对方 === 名)
+                continue;
+            const 目标卡 = newData.NPC[对方];
+            // B 本轮没被返回 / 已被移除 / 根本不在名单 → 静默跳过。
+            // A 的关闭**照常生效**(它已经在上面合并完了), 这里只是少了一次派生。
+            if (!目标卡)
+                continue;
+            const 原关系 = 目标卡['人际关系'];
+            // 近况 = 结果（没有结果就用内容）+ "（和X一起）"。
+            // ⚠ 用 `事务.结果 || 事务.内容`: 与 渲染台账 的 `结果 || 内容` 同一口径 ——
+            //   幕后完成一般都有结果, 但缺结果时用内容也比写"已完成（未记结果）"更像人话。
+            const 近况 = `${事务.结果 || 事务.内容}（和${名}一起）`;
+            let 新关系 = 回写人际近况(原关系, 名, 近况);
+            // 本轮 A 改过名时, B 的 `人际关系` 里很可能还是**旧名**那条
+            // （`曾用名` 正是这个桥, 见 resolveRenamedNpc）。用旧名再试一次 ——
+            // 否则改名那一轮的派生会静默丢掉, 而 B 卡上的旧名要等它自己下一轮才改。
+            const 曾用名 = String(新卡['曾用名'] ?? '').trim();
+            if (新关系 === String(原关系 ?? '') && 曾用名 && 曾用名 !== 名)
+                新关系 = 回写人际近况(原关系, 曾用名, 近况);
+            // 逐字没变 = 没有这一条 / 这一条没有「，」/ 已经写过同样的近况 → 一个字节都不写
+            if (新关系 === String(原关系 ?? ''))
+                continue;
+            目标卡['人际关系'] = 新关系;
+            回写记录.push(`${名} → ${对方}`);
+        }
+    }
+    if (回写记录.length > 0)
+        console.info(`[彼方] 幕后完成回写「人际关系」: ${回写记录.join('、')}`);
     // 自动建档关闭时, 提示本次被跳过的新角色(仅提示, 不影响其他更新)
     if (skippedNewNpcs.length > 0) {
         console.info(`[彼方] 「自动建档」已关闭, 本次跳过新角色(未建档): ${skippedNewNpcs.join('、')}`);

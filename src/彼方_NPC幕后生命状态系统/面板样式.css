@@ -880,6 +880,36 @@
   font-size: 14px;
   color: var(--bf-secondary);
 }
+/* ---------- P19：对主角立场 ---------- */
+/**
+ * ⚠ 立场用**中性色**，不用强调色。
+ *
+ *  理由：它是"背景事实"（她离主角多远），不是"待办/警报"。
+ *  用 accent（琥珀）会和「本轮有变化」抢注意力 —— 而后者才是需要玩家看的。
+ *  这里的价值是**可读**，不是**显眼**。
+ */
+.bf-person-stand {
+  font-size: 12.5px;
+  color: var(--bf-muted);
+  /* 悬停时给个下划线暗示"有 title 可看"（数字在那里） */
+  cursor: help;
+}
+.bf-person-stand:hover {
+  text-decoration: underline dotted;
+}
+/* 人物页那个与「位置」同一行，用分隔点隔开，不与身份锚点粘连 */
+.bf-stand {
+  color: var(--bf-muted);
+  cursor: help;
+}
+.bf-stand::before {
+  content: '·';
+  margin: 0 5px;
+  color: var(--bf-line);
+}
+.bf-stand:hover {
+  text-decoration: underline dotted;
+}
 /* 行尾 × 移除: 桌面悬停显现, 触屏常显(否则手机上永远点不到) */
 .bf-person-del {
   flex: none;
@@ -1068,6 +1098,59 @@
   margin: 8px 12px;
   padding: 20px 12px;
   border: 0;
+}
+
+/* ---------- 拖动排序（P15，2026-11-26） ---------- */
+/**
+ * ⚠ 拖动态**必须**有视觉反馈：没有它，玩家松手后不知道"到底挪成了没有"，
+ * 而这一步是**会落盘**的（刷新后顺序真的变了）。所以三件事都要：
+ *   ① 正在拖的那一行变淡 + 抬起（`sortable-chosen` / `.bf-*-chosen`）
+ *   ② 占位处留一个虚框（`sortable-ghost` / `.bf-*-ghost`）
+ *   ③ 其余行有过渡动画（sortablejs 的 `animation` 只管位置，不管颜色）
+ *
+ * ⚠ 类名是**成对**的：`ghostClass` / `chosenClass` 在页面里传给 sortablejs，
+ *   而 `.sortable-*` 是它的默认类名（我们改名后那对默认类不再生效）。
+ *   两套都写，是为了"有人把传参删掉"时仍有反馈，而不是彻底静默。
+ */
+.bf-person-ghost,
+.bf-dir-item-ghost,
+.sortable-ghost {
+  opacity: 0.35;
+  border: 1px dashed var(--bf-control-line);
+  border-radius: var(--bf-radius);
+  background: transparent;
+}
+.bf-person-chosen,
+.bf-dir-item-chosen,
+.sortable-chosen {
+  background: var(--bf-paper);
+  box-shadow: 0 2px 10px rgb(0 0 0 / 12%);
+}
+/* 拖动中禁掉文字选中（否则手机上会连带选中整行文字） */
+.bf-people .sortable-fallback,
+.bf-directory-list .sortable-fallback {
+  user-select: none;
+}
+/* 提示语：小字、次要色，不与「正在追踪」抢注意力 */
+.bf-drag-hint {
+  margin: 0 0 10px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--bf-muted);
+}
+.bf-drag-hint-sm {
+  margin: 0 8px 8px;
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+/* 可拖的行给个抓手光标（桌面）；触摸端看不出光标，靠 delay 长按判定 */
+.bf-people .bf-person,
+.bf-directory-list .bf-dir-item {
+  cursor: grab;
+}
+.bf-people .bf-person:active,
+.bf-directory-list .bf-dir-item:active {
+  cursor: grabbing;
 }
 .bf-profile {
   min-width: 0;
@@ -1397,6 +1480,18 @@
 /* R14: 亮色下孕期条加深(原 #8fc3c0 在浅纸面上几乎看不出) */
 .bf-root[data-theme='light'] .bf-preg-bar i { background: #5f9a95; }
 .bf-body-note { margin: 8px 0 0; color: var(--bf-secondary); font-size: 14px; }
+/* 2026-11-26（P12）：受孕事件「防护」缺失/认不出 → 标黄。
+   只做告知，不阻止任何操作；标记由代码在合规轮清掉，所以它不会恒亮。
+   配色复用 `--bf-warning`（与规模行超线、控制台 warn 同一套语义：亮黄 = 该看一眼，不是错误）。 */
+.bf-body-warn {
+  margin: 8px 0 0;
+  padding: 6px 10px;
+  border-left: 3px solid var(--bf-warning);
+  background: color-mix(in srgb, var(--bf-warning) 12%, transparent);
+  color: var(--bf-warning);
+  font-size: 13px;
+  line-height: 1.5;
+}
 
 /* 人物侧记: 两栏定义列表 */
 .bf-notes {

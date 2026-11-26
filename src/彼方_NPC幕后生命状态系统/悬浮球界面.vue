@@ -1818,6 +1818,7 @@ provide(仪表盘面板键, 建仪表盘面板({
   reload,
   clearAll,
   clearing,
+  建变更: () => 建变更环境(host),
 }));
 
 provide(日志面板键, 建日志面板({

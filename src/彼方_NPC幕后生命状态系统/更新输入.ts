@@ -9,6 +9,8 @@ import { 名字出现, 上下文, 最近回复, 正文过滤, 时间提示, 时�
 import { 剧情跨度 } from './剧情时间';
 import { getPersonaTextForNpc, 建世界书索引, 读取世界书段 } from './worldbook';
 import { 压缩记忆回溯 } from './记忆回溯';
+// ⚠ P10（2026-11-26）：恋爱对象判据走唯一构造点（原来是第五份内联判据）
+import { 是恋爱对象 } from './卡字段';
 import { updateClearLayer, 读取快照序列 } from './快照';
 import { 从存储重读 } from './当前状态';
 import { 生成近期轨迹, 轨迹上限 } from './轨迹';
@@ -269,7 +271,7 @@ export async function 收集本轮输入(参数: 取料参数) {
         physioEnabled: settings.更新.生理监测,
         // 恋爱子系统: 标记即开关——只有被玩家标记为恋爱对象的 NPC 才进恋爱说明段。
         // 没有任何标记时是空数组, 恋爱段输出空串, 提示词与改动前逐字节相同(零成本、零回归)。
-        恋爱对象名单: tracked.filter((name: string) => String(currentCards[name]?.['恋爱对象'] ?? '').trim() === '是'),
+        恋爱对象名单: tracked.filter((name: string) => 是恋爱对象(currentCards[name])),
         自定义段: settings.提示词?.自定义段 ?? [], // 用户自定义段: 只插锚点, 不改内置提示词
         预填充: !!settings.更新.预填充,
         worldbook,

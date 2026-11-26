@@ -16,10 +16,10 @@
 
 import { computed, inject, ref } from 'vue';
 import type { ComputedRef, InjectionKey, Ref } from 'vue';
-import { 字段分组表, 字段说明表, 已锁字段, CARD_FIELDS, 合并方式表, 上限条数表 } from './卡字段';
+import { 字段分组表, 字段说明表, 已锁字段, CARD_FIELDS, 合并方式表, 上限条数表, 是恋爱对象 as 是恋爱对象判定 } from './卡字段';
 import { 拆列表条目 } from './卡合并';
 import { 知情展示 } from './知情';
-import { 更新状态卡, 改事务状态, 新增事务, 处理变更结果, 切换字段锁 } from './数据变更';
+import { 更新状态卡, 改事务状态, 新增事务, 处理变更结果, 切换字段锁, 设置面板顺序 } from './数据变更';
 import type { 变更环境 } from './数据变更';
 import type { 彼方数据 } from './快照';
 import { toastSuccess, toastWarning } from './toast';
@@ -27,6 +27,7 @@ import { 显示台账, 台账字段, 台账状态表, 状态类 } from './事务
 import type { 幕后事务, 事务状态 } from './事务台账';
 import { 名分词表, 情感倾向表, 好感阶段表, 情欲阶段表, 标签词表, 标签上限 } from './恋爱规则';
 import { GESTATION_WEEKS_RANGE, LACTATION_MONTHS_RANGE, PREGNANCY_KNOWN_VALUES, CYCLE_STAGE_VALUES, CYCLE_STAGE_PREFIX_RE } from './生理规则';
+import { 排列卡片, 重排子集, 基准顺序 } from './面板顺序';
 import type { NpcStateCard } from './卡字段';
 
 /** 详情页的字段分组(与 卡字段.ts 的 组 一一对应; 这里是展示顺序与标题, 那是"谁属于哪组") */
@@ -126,6 +127,10 @@ export type NPC面板 = {
   /** 数据与选中 */
   data: Ref<彼方数据>;
   npcEntries: ComputedRef<Array<[string, NpcStateCard]>>;
+  /** 拖动排序（P15）：把索引里的第 `从` 项挪到第 `到` 位 */
+  拖动排序: (从: number, 到: number) => void;
+  /** 少于 2 个人时不必挂 Sortable */
+  可拖动: ComputedRef<boolean>;
   selectedNpc: Ref<string | null>;
   selectedNpcCard: ComputedRef<NpcStateCard | null>;
   autoTrackEnabled: ComputedRef<boolean>;
@@ -210,7 +215,27 @@ export function 建NPC面板(源: {
   const 选中的人 = 源.选中的人;
   const 选中卡 = 源.选中卡;
 
-  const npcEntries = computed(() => Object.entries(数据.value.NPC ?? {}) as Array<[string, NpcStateCard]>);
+  const npcEntries = computed(() => 排列卡片(数据.value) as Array<[string, NpcStateCard]>);
+
+  /**
+   * 拖动排序（P15）：把索引里第 `从` 项挪到第 `到` 位，然后落盘。
+   *
+   * ⚠ 与仪表盘那份是**同一条规则**（`面板顺序.重排子集`），只是这一列是
+   *   "有卡的人"。两列可能不等长，所以不能各自把"自己这一列"写成全序。
+   *
+   * ⚠ 只写 `面板顺序`，不动 `名单` / `NPC` / 不重同步世界书 —— 见 `数据变更.设置面板顺序`。
+   */
+  function 拖动排序(从: number, 到: number) {
+    const 当前 = npcEntries.value.map(([名]) => 名);
+    const 全序 = 基准顺序(数据.value);
+    const 新全序 = 重排子集(全序, 当前, 从, 到);
+    const 结果 = 设置面板顺序(数据.value, 新全序, 源.建变更());
+    if (结果.kind !== '提交')
+      处理变更结果(结果);
+  }
+
+  /** 少于 2 个人时拖了也没意义 */
+  const 可拖动 = computed(() => npcEntries.value.length >= 2);
 
   // ---- 编辑会话 ----
   const editingNpc = ref(false);
@@ -325,7 +350,7 @@ export function 建NPC面板(源: {
   }
 
   /** 当前详情页的 NPC 是否已被标记为恋爱对象(标记即开关, 没有全局设置项) */
-  const 是恋爱对象 = computed(() => String(选中卡.value?.['恋爱对象'] ?? '').trim() === '是');
+  const 是恋爱对象 = computed(() => 是恋爱对象判定(选中卡.value));
   /** 取消标记后数值/名分留在卡上(只是暂停), 详情页要看得见这件事 */
   const 有恋爱数据 = computed(() => {
     const 卡 = 选中卡.value;
@@ -437,6 +462,8 @@ export function 建NPC面板(源: {
   return {
     data: 数据,
     npcEntries,
+    拖动排序,
+    可拖动,
     selectedNpc: 选中的人,
     selectedNpcCard: 选中卡,
     autoTrackEnabled: 源.自动建档,

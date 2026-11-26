@@ -48,6 +48,12 @@
       </div>
       <p class="bf-cycle-legend"><span class="bf-lg-men">月经</span><span class="bf-lg-fol">卵泡</span><span class="bf-lg-ovu">排卵</span><span class="bf-lg-lut">黄体</span></p>
       <p class="bf-body-note">{{ [card['周期影响'], 迹象, card['当前防护'] && `防护：${card['当前防护']}`].filter(Boolean).join('　') }}</p>
+      <!-- ── 2026-11-26（P12）：受孕事件「防护」缺失/认不出 → 标黄 ──
+           为什么标在"身体"块：那是玩家唯一会看到生理字段的地方，而缺陷本身是生理判定的。
+           ⚠ 标黄只是**告知**，不阻止任何操作；合规轮会由代码把标记清掉，所以它不会恒亮。 -->
+      <p v-if="card['__受孕判定_防护缺失已警告']" class="bf-body-warn">
+        上一次受孕事件的「防护」缺失或认不出，那一项**跳过了判定**。请让模型按枚举填防护（无/外射/避孕套/避孕药）—— 空 ≠ 无。
+      </p>
     </template>
   </section>
 </template>
@@ -56,6 +62,8 @@
 import { computed } from 'vue';
 import { 身体迹象 } from './身体迹象';
 import { 好感阶段表, 情欲阶段表, 标签词表, 标签上限, 今日还能涨 } from './恋爱规则';
+// ⚠ P10（2026-11-26）：恋爱对象判据走唯一构造点（原来是第七份内联判据）
+import { 是恋爱对象 } from './卡字段';
 
 const props = defineProps<{
   card: Record<string, any>;
@@ -70,7 +78,7 @@ const 情欲档 = 情欲阶段表.map(阶段 => 阶段.名);
 // 返回 null = 算不出来（剧情时间缺失/不认识）→ 模板里 v-if 不显示。
 const 今日额度 = computed(() => 今日还能涨(props.card, props.剧情时间 ?? ''));
 const 有恋爱 = computed(() =>
-  props.card['恋爱对象'] === '是'
+  是恋爱对象(props.card)
   || ['好感值', '情欲值', '恋爱标签', '名分', '恋爱态度'].some(f => String(props.card[f] ?? '').trim() !== ''),
 );
 const 标签 = computed(() => {
