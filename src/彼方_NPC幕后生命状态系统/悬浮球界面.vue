@@ -938,61 +938,46 @@ function 面板矩形(): { x: number; y: number; w: number; h: number } {
   return { x: (vw - w) / 2, y: (vh - h) / 2, w, h };
 }
 
-/** 面板打开时球的停靠位: 两侧还有边距就贴边, 没有就隐藏(避免压住内容) */
-const 打开态球位 = computed<{ left: number; top: number } | null>(() => {
+/** 面板打开瞬间记录的真实球矩形（若正被收纳在收纳栏中，记住槽位坐标与缩放比，原地停留不跳回旧位） */
+const 打开态真实球 = ref<{ left: number; top: number; w: number; h: number; scale: number } | null>(null);
+
+/** 面板打开时球的停靠位：原地不动（不飞到右边），若与面板重叠则隐藏，避免压在面板内容上方 */
+const 打开态球位 = computed<{ left: number; top: number; scale: number } | null>(() => {
   if (!panelOpen.value) return null;
   const { w: vw, h: vh } = 视口尺寸.value;
   const p = 面板矩形();
-  const 边距 = CLOSED_SIZE + 16;
-  const 右余 = vw - (p.x + p.w);
-  const 左余 = p.x;
-  const top = clamp(
-    (anchorY.value ?? vh - 110) - CLOSED_HEIGHT / 2,
-    8,
-    Math.max(8, vh - CLOSED_HEIGHT - 8),
-  );
-  if (右余 >= 边距) return { left: vw - 边距, top };
-  if (左余 >= 边距) return { left: 8, top };
-  return null;
+  const 实 = 打开态真实球.value;
+  const scale = 实 ? 实.scale : 1;
+  const visW = 实 ? 实.w : CLOSED_SIZE;
+  const visH = 实 ? 实.h : CLOSED_HEIGHT;
+  // 球的视觉矩形（带 4px 安全间距）
+  const visL = 实 ? 实.left : clamp(currentX() - halfOrb(), 0, Math.max(0, vw - CLOSED_SIZE));
+  const visT = 实 ? 实.top : clamp(currentY() - halfOrbHeight(), 0, Math.max(0, vh - CLOSED_HEIGHT));
+  const visR = visL + visW;
+  const visB = visT + visH;
+  const 与面板重叠 = visR + 4 > p.x && visL - 4 < p.x + p.w && visB + 4 > p.y && visT - 4 < p.y + p.h;
+  if (与面板重叠) return null;
+  // css scale 以中心缩放：让缩放后视觉中心精确落在 visL + visW/2, visT + visH/2
+  const left = visL + (visW - CLOSED_SIZE) / 2;
+  const top = visT + (visH - CLOSED_HEIGHT) / 2;
+  return { left, top, scale };
 });
 
 /**
  * 球的显示样式。
- *
- * ── 2026-11-20 C7：**先不接内核**（原因见下）──
- *
- *  内核的 `打开态球: '贴边书签'` 语义与这里一致，几何也对齐了（capped 布局
- *  与 `面板矩形()` 逐值相同，见 `共用-面板机制几何` 的五个视口判据）。
- *
- *  ⚠ **但内核没暴露 `anchorX/anchorY` 的写入口。**
- *    它的 `orbStyle` 读的是**内核自己的**锚点（初值 `-100`），
- *    而彼方的球位置在**彼方自己的** `anchorX/anchorY` 里。
- *
- *    要接管就得：
- *      · 要么扩内核暴露锚点 setter（第 5 次扩内核，且会牵动 `兜底球心`/`球位有效` 的一串不变量）
- *      · 要么把彼方的锚点搬进内核（但内核的偏好层是 no-op，运行时改了不同步）
- *
- *    需求方 #555 的原则："为了整齐去扩内核，成本大于收益"。
- *    → **本批不接管 `orbStyle`**，保留彼方自己这份（它已经对了）。
- *
- *  ⚠ 所以 `打开态球: '贴边书签'` 这个配置**目前对彼方是未使用的**。
- *    它留着是因为"内核能表达这个行为"已经验证过（几何判据），
- *    将来若内核暴露锚点，接上去只改这一处。
  */
 const orbStyle = computed<Record<string, string>>(() => {
-  // ⚠ 每个分支都返回**完整形状**（三个键都在），别让某个分支缺 `display`
-  //
-  //  原来是 `if (!pos) return { left, top, display: 'none' }` —— 那个分支多一个键，
-  //  于是联合类型里出现 `display?: undefined`，`Record<string, string>` 装不下
-  //  （`undefined` 不是 `string`）。`vue-tsc` 一进 typecheck 门就报了 TS2769。
-  //
-  //  改成"缺省值 + 覆盖"：三个键永远在，`display` 用 `''`（= 不设置）而不是 `undefined`。
   if (!panelOpen.value)
-    return { left: '0px', top: '0px', display: '' };
+    return { left: '0px', top: '0px', display: '', scale: '' };
   const pos = 打开态球位.value;
   if (!pos)
-    return { left: '0px', top: '0px', display: 'none' };
-  return { left: `${Math.round(pos.left)}px`, top: `${Math.round(pos.top)}px`, display: '' };
+    return { left: '0px', top: '0px', display: 'none', scale: '' };
+  return {
+    left: `${Math.round(pos.left)}px`,
+    top: `${Math.round(pos.top)}px`,
+    display: '',
+    scale: pos.scale < 0.99 ? pos.scale.toFixed(4) : '',
+  };
 });
 
 /** iframe 被放大后个别机器不会重新光栅化(整块空白但命中测试正常): 逼一次重绘 */
@@ -1014,6 +999,19 @@ function applyFrame() {
   const x = currentX();
   const y = currentY();
   if (panelOpen.value) {
+    // 刚从关闭切到打开、iframe 尚未撑大时，记下球的真实矩形（若正被收纳在收纳栏里，记住槽位与缩放比）
+    if (!打开态真实球.value) {
+      const r = target.getBoundingClientRect();
+      if (r.width > 4 && r.width <= CLOSED_SIZE + 8 && r.height > 4 && r.height <= CLOSED_HEIGHT + 8) {
+        打开态真实球.value = {
+          left: r.left,
+          top: r.top,
+          w: r.width,
+          h: r.height,
+          scale: Math.min(1, r.width / CLOSED_SIZE, r.height / CLOSED_HEIGHT),
+        };
+      }
+    }
     target.style.width = `${viewportW()}px`;
     target.style.height = `${viewportH()}px`;
     target.style.left = '0px';
@@ -1026,6 +1024,7 @@ function applyFrame() {
     target.style.clipPath = 'none';
     强制重绘(target);
   } else {
+    打开态真实球.value = null;
     target.style.width = `${CLOSED_SIZE}px`;
     target.style.height = `${CLOSED_HEIGHT}px`;
     target.style.left = `${clamp(x - halfOrb(), -EDGE_GAP, viewportW() - CLOSED_SIZE + EDGE_GAP)}px`;
