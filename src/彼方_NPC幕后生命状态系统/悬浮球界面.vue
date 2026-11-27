@@ -226,7 +226,6 @@ import { setToastAnchor, setToastColors, setToastSuppressed, toastError, toastSu
 import { 取弹窗配色, 弹窗兜底配色, 弹窗变量, 悬浮球圆角, 悬浮球直径, 悬浮球高, 主题表 } from './theme';
 import type { 弹窗配色 } from './theme';
 import type { Host } from './host';
-import { 取收纳坞, 取收纳坞入口 } from '../共用/收纳坞';
 // 列表类设置的文本 → 名单: 三家统一按换行切(逗号/顿号不再当分隔符)
 import { 解析名单 } from '../共用/世界书排除';
 import LogsPage from './页面-日志.vue';
@@ -398,18 +397,12 @@ let 量球观察器: MutationObserver | null = null;
  *  那样摘的就是另一个对象, 原监听永久残留(每重挂一次多一条)。 */
 let 挂了resize的窗口: Window | null = null;
 
-/** 贴球定位的取点: 收纳坞入口 → 球 iframe 真实矩形 → 逻辑锚点 */
+/** 贴球定位的取点: 球 iframe 真实矩形 → 逻辑锚点 */
 function 球锚点(): { x: number; y: number; r: number } {
   // 面板打开时 iframe 被撑成整屏(见 applyFrame 的 panelOpen 分支), 球矩形 = 整个视口 ——
   // 拿它当锚点会把提示条甩到屏幕正中、正好压在面板上(用户反馈的"提示条弹在面板中间")。
   // 这时一律用球的**逻辑位置**(用户把球拖到哪儿就是哪儿, 通常某个角), 提示条仍旧贴着角出来。
   if (!panelOpen.value) {
-    const 入口 = 取收纳坞入口(parentWin.value?.document, frame.value);
-    if (入口) {
-      const r = 入口.getBoundingClientRect();
-      if (r.width || r.height)
-        return { x: r.left + r.width / 2, y: r.top + r.height / 2, r: Math.max(r.width, r.height) / 2 };
-    }
     const 实 = 球矩形.value;
     if (实) return { x: 实.cx, y: 实.cy, r: Math.max(实.w, 实.h) / 2 };
   }
@@ -419,20 +412,8 @@ function 球锚点(): { x: number; y: number; r: number } {
 /** 贴球锚点的响应式快照 */
 const 贴球锚点 = ref<{ x: number; y: number; r: number }>({ x: -100, y: -100, r: CLOSED_SIZE / 2 });
 
-/** 坞被拖动/折叠时不改变球 iframe, 所以单独盯坞 */
-let 坞观察器: MutationObserver | null = null;
-function 盯住收纳坞(): void {
-  if (坞观察器 || typeof MutationObserver === 'undefined') return;
-  const 坞 = 取收纳坞(parentWin.value?.document);
-  if (!坞) return;
-  坞观察器 = new MutationObserver(() => 同步贴球锚点());
-  坞观察器.observe(坞, { attributes: true, attributeFilter: ['style', 'class'], childList: true, subtree: true });
-}
-
 /** 同步"贴球锚点"到 toast 与更新弹条 */
 function 同步贴球锚点(强制 = false): void {
-  盯住收纳坞();
-  同步球指针();
   量球();
   const 锚 = 球锚点();
   const 旧 = 贴球锚点.value;
@@ -939,14 +920,6 @@ function currentY(): number {
   return anchorY.value ?? viewportH() - 110;
 }
 
-/** 被收纳且面板未开时, 关掉本插件 iframe 的指针事件 */
-function 同步球指针(): void {
-  const target = frame.value;
-  if (!target) return;
-  const 被收纳 = !!取收纳坞入口(parentWin.value?.document, target);
-  target.style.pointerEvents = 被收纳 && !panelOpen.value ? 'none' : 'auto';
-}
-
 /**
  * 右侧书签栏宽: 与 面板样式.css `.bf-panel` 的 grid-template-columns 第二列(46px)同值。
  * 纸面只占左边那一列; 书签栏那一列除了几枚书签都是透明的。遮罩的洞按整个面板开, 圆角补丁若也补在
@@ -1038,7 +1011,6 @@ function 球圆角样式(): string {
 function applyFrame() {
   const target = frame.value;
   if (!target) return;
-  同步球指针();
   const x = currentX();
   const y = currentY();
   if (panelOpen.value) {
@@ -1123,8 +1095,6 @@ onUnmounted(() => {
   量球定时器 = null;
   量球观察器?.disconnect();
   量球观察器 = null;
-  坞观察器?.disconnect();
-  坞观察器 = null;
   // 二次确认窗口与位置保存都是短定时器: 卸载后不该再回写组件状态或平台变量(定时器残留)
   if (clearConfirmTimer) clearTimeout(clearConfirmTimer);
   if (orbSaveTimer !== null) window.clearTimeout(orbSaveTimer);

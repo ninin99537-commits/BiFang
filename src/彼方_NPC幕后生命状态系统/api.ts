@@ -17,10 +17,16 @@ type 接口宿主 = Pick<Host, 'model' | 'vars'>;
 const 直连超时 = 300_000;
 
 function normalizeBaseUrl(url: string) {
-    const trimmed = (url ?? '').trim().replace(/\/+$/, '');
+    const raw = (url ?? '').trim();
+    if (!raw)
+        return '';
+    if (raw.endsWith('#'))
+        return raw.slice(0, -1).trim().replace(/\/+$/, '');
+    const trimmed = raw.replace(/\/+$/, '');
     if (!trimmed)
         return '';
-    return /\/v\d+$/.test(trimmed) ? trimmed : `${trimmed}/v1`;
+    // 路径中已包含版本段（如 /v1、/v2/tokenplan/personal、/v1beta/openai、/api/v3）时不再强行补 /v1
+    return /\/v\d+(?:[a-z]+\d*)?(?:\/|$)/i.test(trimmed) ? trimmed : `${trimmed}/v1`;
 }
 /** 请求上下文(脱敏), 附加到错误信息方便排查 */
 function requestContext(host: 接口宿主) {
