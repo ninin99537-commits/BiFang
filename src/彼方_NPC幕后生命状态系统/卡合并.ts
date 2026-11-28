@@ -10,7 +10,7 @@
 // 不进表的东西不在这里硬塞: 受孕事件 / 恋爱事件 是"一张卡"级的事件载荷, 曾用名是改名的桥,
 // 种族时间尺度是带校验的窄字段 —— 它们是下面 合并() 的固定尾部, 不是某个字段的合并方式。
 
-import { CARD_FIELDS, 字段分组表, 废弃键, 改名字段, 合并方式表, 不进快照的键, 上限条数表, 条目校验表, 挤出归档字段, 待归档键, 待归档上限, 已锁字段, 补日期字段, 是恋爱对象 } from './卡字段';
+import { CARD_FIELDS, 字段分组表, 废弃键, 改名字段, 合并方式表, 不进快照的键, 上限条数表, 条目校验表, 挤出归档字段, 待归档键, 待归档上限, 已锁字段, 补日期字段, 是恋爱对象, 允许AI清空字段 } from './卡字段';
 import { 解析知情条目 } from './知情';
 import type { NpcStateCard } from './卡字段';
 import { RACE_SCALE_FIELDS, normalizeRaceScale, 一致化生理 } from './生理规则';
@@ -60,7 +60,7 @@ const EVENT_SEPARATORS = '；;\n';
  * 模型用顿号串多条事件的写法("2025-09-07 甲事、2025-09-08 乙事")后面跟着日期, 照旧切开。
  * 恋爱态度不带时间戳, 所以它里面的「、」永远不切(以前也会被劈碎)。
  */
-const EVENT_WEAK_SEPARATORS = '、';
+const EVENT_WEAK_SEPARATORS = '、,，';
 /** 弱分隔符后面"紧跟日期"的判据 —— 与补日期 / 去重 / 往事归档同一处认日期(剧情日期.ts)。
  *  用 以日期开头 而不是 开头日期: 切分发生在补日期之前, 这时条目还可能是没年份的「9月17日」,
  *  而「要不要在这里切」只需要知道后面是不是日期, 不需要知道是哪一年 */
@@ -482,6 +482,88 @@ function 归一标签(旧值: unknown, 新值: string): string | undefined {
     return 校验标签(String(旧值 ?? '')) || undefined;
 }
 
+/** 从一条「往事」里认出开头的「对象名：」；日期开头或纯数字前缀（如 2019-09-21 原始兜底行）返回空串 */
+function 往事对象键(条: string): string {
+    if (以日期开头(条))
+        return '';
+    const m = 条.match(/^([^：:；;\n]{1,16})[：:]/);
+    if (!m)
+        return '';
+    const 键 = m[1].trim();
+    return /^\d+$/.test(键) ? '' : 键;
+}
+
+/** 往事「对象：无/删除/空」判定：模型增量写入时显式删除某对象的往事 */
+function 是往事删除体(条: string): boolean {
+    const 冒号 = 条.search(/[：:]/);
+    if (冒号 < 0)
+        return false;
+    const 正文 = 条.slice(冒号 + 1).trim().replace(/[。！!.]+$/u, '');
+    return !正文 || /^(?:无|暂无|删除|已删除|清空)$/.test(正文);
+}
+
+/**
+ * 「往事」按对象增量覆盖（upsert）：
+ * - 玩家整份写入：以表单为准，直接截断到上限；
+ * - 模型增量写入：按「对象：」前缀精准替换旧卡里对应对象的那一条，未提及的对象原样保留；
+ *   若本轮返回了带对象前缀的条目，顺手清掉同日期的无前缀原始兜底行（避免溢出原文与归档结论重复占坑）。
+ */
+function 合并往事(旧值: unknown, 新值: string, 写入: 写入语义, 上限?: number): string {
+    const 文本 = String(新值 ?? '').trim();
+    if (写入 === '整份')
+        return 上限 ? 截断条目(文本, 上限) : 文本;
+    const 旧条们 = splitListItems(String(旧值 ?? ''), EVENT_SEPARATORS);
+    const 新条们 = splitListItems(文本, EVENT_SEPARATORS);
+    if (新条们.length === 0)
+        return String(旧值 ?? '');
+    if (旧条们.length === 0)
+        return 上限 ? 截断条目(文本, 上限) : 文本;
+    const 结果 = [...旧条们];
+    let 有对象条 = false;
+    for (const 新条 of 新条们) {
+        const 键 = 往事对象键(新条);
+        if (键) {
+            有对象条 = true;
+            const 索引 = 结果.findIndex(x => 往事对象键(x) === 键);
+            if (是往事删除体(新条)) {
+                if (索引 >= 0)
+                    结果.splice(索引, 1);
+                continue;
+            }
+            if (索引 >= 0)
+                结果[索引] = 新条;
+            else
+                结果.push(新条);
+        }
+        else if (!结果.includes(新条)) {
+            结果.push(新条);
+        }
+    }
+    if (有对象条) {
+        const 新日期集 = new Set(全部日期文本(文本));
+        if (新日期集.size > 0) {
+            for (let i = 结果.length - 1; i >= 0; i--) {
+                if (往事对象键(结果[i]))
+                    continue;
+                const 头 = 开头日期(结果[i]);
+                if (头 && 新日期集.has(头.日期))
+                    结果.splice(i, 1);
+            }
+        }
+    }
+    if (上限 && 结果.length > 上限) {
+        // 优先从最早开始淘汰无「对象：」前缀的旧溢出原始行，绝不让旧兜底行把新写入的「对象：」或最新条目挤掉（彻底阻断归档死循环）
+        for (let i = 0; i < 结果.length && 结果.length > 上限;) {
+            if (!往事对象键(结果[i]))
+                结果.splice(i, 1);
+            else
+                i++;
+        }
+    }
+    const 截断 = 上限 && 结果.length > 上限 ? 结果.slice(0, 上限) : 结果;
+    return 截断.join('；');
+}
+
 /** 非空新值按字段声明的 合并方式 算出落库值；返回 undefined = 这一格不动（保留旧值） */
 function 按方式合(名: string, 旧值: unknown, 新值: unknown, 语境: 合并语境, 诊断?: 台账诊断): unknown {
     switch (合并方式表[名]) {
@@ -506,6 +588,8 @@ function 按方式合(名: string, 旧值: unknown, 新值: unknown, 语境: 合
             return 规范化生活状态(语境.写入 === '整份'
                 ? withStoryDate(String(新值).trim(), 语境.剧情时间)
                 : 合并生活状态(旧值, withStoryDate(String(新值).trim(), 语境.剧情时间)));
+        case '按对象':
+            return 合并往事(旧值, String(新值).trim(), 语境.写入, 上限条数表[名]);
         case '覆盖':
         default: {
             let 文本 = String(新值).trim();
@@ -630,9 +714,9 @@ export function 合并(
                 merged[名] = 合并台账(读取台账(merged[名]), undefined, 语境.剧情时间, 诊断);
             continue;
         }
-        // 这一格"给了但是空的": 按 空值 语义删掉或当没给
+        // 这一格"给了但是空的": 按 空值 语义删掉或当没给（声明了 允许AI清空 的字段在模型显式返回空串时同样删掉旧值）
         if (是显式空(名, 新值)) {
-            if (语境.空值 === '删除')
+            if (语境.空值 === '删除' || 允许AI清空字段.includes(名))
                 delete merged[名];
             continue;
         }

@@ -165,11 +165,24 @@ export function 时间提示(_worldbook: string, reply: string, context: string)
     const extractFrom = (text: string): 时间提示形状 => {
         if (!text)
             return { 形: '无' };
-        // 1. 明确的"当前时间"标签(时间表列), 取最后一次出现 —— **完整**
-        for (const pattern of [/当前时间[^\d]*(\d{3,6}[-/.]\d{1,2}[-/.]\d{1,2}(?:[ T]?\d{1,2}:\d{1,2})?)/g, /现在(?:是|为)?[^\d]*(\d{3,6}[-/.]\d{1,2}[-/.]\d{1,2}(?:[ T]?\d{1,2}:\d{1,2})?)/g]) {
+        // 1. 明确的"当前时间"标签(时间表列), 支持时间段(如 2026-09-22 14:56-15:02 取结束时刻 15:02), 取最后一次出现 —— **完整**
+        const 拼数字时间 = (datePart: string, hm1?: string, hm2?: string) => {
+            const 日 = datePart.replace(/[/.]/g, '-');
+            const 时分 = hm2 || hm1;
+            if (!时分)
+                return 日;
+            const [h, m] = 时分.split(':');
+            return `${日} ${pad(h)}:${pad(m)}`;
+        };
+        for (const pattern of [
+            /当前时间[^\d]*(\d{3,6}[-/.]\d{1,2}[-/.]\d{1,2})(?:[ T]?(\d{1,2}:\d{1,2})(?:\s*[-~～至到—－–]\s*(\d{1,2}:\d{1,2}))?)?/g,
+            /现在(?:是|为)?[^\d]*(\d{3,6}[-/.]\d{1,2}[-/.]\d{1,2})(?:[ T]?(\d{1,2}:\d{1,2})(?:\s*[-~～至到—－–]\s*(\d{1,2}:\d{1,2}))?)?/g,
+        ]) {
             const matches = [...text.matchAll(pattern)];
-            if (matches.length > 0)
-                return { 形: '完整', 文本: matches[matches.length - 1][1].replace(/[/.]/g, '-') };
+            if (matches.length > 0) {
+                const [, datePart, hm1, hm2] = matches[matches.length - 1];
+                return { 形: '完整', 文本: 拼数字时间(datePart, hm1, hm2) };
+            }
         }
         // 2. 中文格式: 2025年11月15日 ... 19:20-19:25 (时间段取结束时刻), 取最后一次 —— **完整**
         const cnRe = /(\d{3,6})年(\d{1,2})月(\d{1,2})日[^\n]*?(\d{1,2}):(\d{1,2})(?:-(\d{1,2}):(\d{1,2}))?/g;
@@ -180,11 +193,13 @@ export function 时间提示(_worldbook: string, reply: string, context: string)
             const m = m2 ?? m1;
             return { 形: '完整', 文本: `${y}-${pad(mo)}-${pad(d)} ${pad(h)}:${pad(m)}` };
         }
-        // 3. 数字格式(日期+时间), 取最后一次 —— **完整**
-        const numericRe = /(\d{3,6}[-/.]\d{1,2}[-/.]\d{1,2}(?:[ T]?\d{1,2}:\d{1,2})?)/g;
+        // 3. 数字格式(日期+时间, 支持时间段取结束时刻), 取最后一次 —— **完整**
+        const numericRe = /(\d{3,6}[-/.]\d{1,2}[-/.]\d{1,2})(?:[ T]?(\d{1,2}:\d{1,2})(?:\s*[-~～至到—－–]\s*(\d{1,2}:\d{1,2}))?)?/g;
         const numericMatches = [...text.matchAll(numericRe)];
-        if (numericMatches.length > 0)
-            return { 形: '完整', 文本: numericMatches[numericMatches.length - 1][1].replace(/[/.]/g, '-') };
+        if (numericMatches.length > 0) {
+            const [, datePart, hm1, hm2] = numericMatches[numericMatches.length - 1];
+            return { 形: '完整', 文本: 拼数字时间(datePart, hm1, hm2) };
+        }
         // 4. 特殊纪年/无标准日期的时间标注: "time:" 行取最后一行, 时间段取结束时刻 —— **仅时分**
         //
         //    ⚠ 这是**有意设计**：那类卡片用特殊纪年（如"天启三年"），没有标准日期。

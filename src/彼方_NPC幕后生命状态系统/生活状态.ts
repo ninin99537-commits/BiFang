@@ -102,11 +102,19 @@ export function 生活状态待更新(文本: unknown, 剧情时间: string): st
     if (!原文 || 今 === null) return [];
     const 结果: string[] = [];
     const 间隔: Record<string, number | null> = { 吃饭: null, 洗漱: null, 睡眠: null };
+    /** 正在睡眠中(只有起点、没有醒来时刻)的入睡时间戳 */
+    let 正在入睡起点: number | null = null;
     for (const m of 原文.matchAll(条目正则)) {
         const 类 = m[1];
         const 时刻 = m[2].match(时刻正则);
-        if (类 === '睡眠') 间隔[类] = 醒来时刻(m[2]);
-        else 间隔[类] = 时刻 ? parseStoryTime(`${时刻[1]} ${时刻[2]}`) : null;
+        if (类 === '睡眠') {
+            const 醒 = 醒来时刻(m[2]);
+            间隔[类] = 醒;
+            正在入睡起点 = 醒 === null && 时刻 ? parseStoryTime(`${时刻[1]} ${时刻[2]}`) : null;
+        }
+        else {
+            间隔[类] = 时刻 ? parseStoryTime(`${时刻[1]} ${时刻[2]}`) : null;
+        }
     }
     const 饭点已到 = 饭点(new Date(今 - 2 * 时).getHours());
     if (饭点已到 && (间隔.吃饭 === null || 今 - 间隔.吃饭 >= 5 * 时))
@@ -115,6 +123,8 @@ export function 生活状态待更新(文本: unknown, 剧情时间: string): st
         结果.push('洗漱已超过一天, 请返回洗漱的时刻');
     if (间隔.睡眠 !== null && 今 - 间隔.睡眠 >= 16 * 时)
         结果.push('已醒较久, 请返回当前睡眠安排(还在睡就只写起点)');
+    else if (正在入睡起点 !== null && 今 - 正在入睡起点 >= 10 * 时)
+        结果.push('入睡已超过 10 小时, 若已醒来请补全醒来时刻(如 起点-醒来时刻)');
     return 结果;
 }
 

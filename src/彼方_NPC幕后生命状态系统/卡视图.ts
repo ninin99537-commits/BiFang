@@ -35,9 +35,163 @@
 //     以前这两层是混在一起的：一个 `for` 循环里既删键又回写 `oldCard`。
 //     **混着的时候你没法回答"这行改了副本还是原卡"** —— 而这正是最容易出错的地方。
 
-import { 不发模型的键, 字段分组表, 是恋爱对象 } from './卡字段';
+import { 不发模型的键, 字段分组表, 是恋爱对象, 待归档键, 待归档攒批门槛 } from './卡字段';
 import { 读取台账 } from './事务台账';
-import { 生活状态待更新 } from './生活状态';
+import { parseStoryTimeRange } from './剧情时间';
+import { 区间末, 开头日期, 日差, 读日期文本 } from './剧情日期';
+
+/** 解析中文/阿拉伯数字(0~59), 供「接下来想做」里的时刻识别用 */
+function 解析时刻数(文本: string): number | null {
+    const 净 = String(文本 ?? '').replace(/分/g, '').trim();
+    if (!净)
+        return null;
+    if (/^\d+$/.test(净)) {
+        const n = Number(净);
+        return Number.isFinite(n) ? n : null;
+    }
+    const 位表: Record<string, number> = { 零: 0, 〇: 0, 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9 };
+    const 含十 = 净.indexOf('十');
+    if (含十 === -1) {
+        if (净.length === 1 && 净 in 位表)
+            return 位表[净];
+        if (净.length === 2 && (净[0] === '零' || 净[0] === '〇') && 净[1] in 位表)
+            return 位表[净[1]];
+        return null;
+    }
+    const 左 = 净.slice(0, 含十);
+    const 右 = 净.slice(含十 + 1);
+    const 十位 = 左 === '' ? 1 : (左 in 位表 ? 位表[左] : -1);
+    const 个位 = 右 === '' ? 0 : (右 in 位表 ? 位表[右] : -1);
+    if (十位 < 0 || 个位 < 0)
+        return null;
+    return 十位 * 10 + 个位;
+}
+
+const 补二 = (n: number) => String(n).padStart(2, '0');
+const 格式化分钟 = (总分: number) => `${补二(Math.floor(总分 / 60))}:${补二(总分 % 60)}`;
+
+/**
+ * 识别旧卡「接下来想做」里写明的具体时刻（如「两点半」「14:30」「下午三点」），
+ * 对照本轮剧情时刻：若该时刻已到或已过（且非明天/未来日期的计划），返回催更提示；否则返回空串。
+ */
+export function 接下来想做已过期提示(接下来想做: unknown, 剧情时间: string): string {
+    const 文本 = String(接下来想做 ?? '').trim();
+    if (!文本)
+        return '';
+    const 今 = parseStoryTimeRange(剧情时间 ?? '').endTs;
+    if (今 === null)
+        return '';
+    // 明确指向次日或未来日期的计划，不当成本日过期
+    if (/(明天|明早|明晚|次日|后天|大后天|下周|周末|改天|过几天)/.test(文本))
+        return '';
+    const 今天 = 读日期文本(区间末(剧情时间));
+    const 计划日 = 读日期文本(文本);
+    if (今天 && 计划日) {
+        const 差 = 日差(计划日, 今天);
+        if (差 !== null && 差 > 0)
+            return '';
+    }
+    const 现 = new Date(今);
+    const 现分 = 现.getHours() * 60 + 现.getMinutes();
+    const 现文 = 格式化分钟(现分);
+
+    // ① 数字时刻或时间段（如 14:30 / 14:00-15:00；时间段取结束时刻以免进行中误报）
+    for (const m of 文本.matchAll(/(?:^|[^\d-])(\d{1,2})[:：](\d{2})(?:\s*[-~～至到—－–]\s*(\d{1,2})[:：](\d{2}))?(?!\d)/g)) {
+        const h = Number(m[3] ?? m[1]);
+        const min = Number(m[4] ?? m[2]);
+        if (h < 0 || h > 23 || min < 0 || min > 59)
+            continue;
+        const 目标分 = h * 60 + min;
+        if (现分 >= 目标分 && 现分 - 目标分 <= 720)
+            return `旧计划提到的 ${格式化分钟(目标分)} 已到或已过(当前 ${现文}), 请按已执行或已错过推进状态并更新「接下来想做」`;
+    }
+
+    // ② 中文时刻（如 两点半 / 下午三点 / 晚上八点一刻 / 早上7点半）
+    const 中文时刻正则 = /(凌晨|清晨|早上|早间|上午|中午|正午|午后|下午|傍晚|晚上|晚间|夜里|深夜|今晚)?\s*([零〇一二两三四五六七八九十]{1,3}|\d{1,2})\s*点(?:\s*(半|一刻|三刻|[零〇]?[一二三四五六七八九十]{1,3}\s*分?|\d{1,2}\s*分?))?/g;
+    for (const m of 文本.matchAll(中文时刻正则)) {
+        const 时段 = m[1] ?? '';
+        let h = 解析时刻数(m[2]);
+        if (h === null || h < 0 || h > 24)
+            continue;
+        let min = 0;
+        if (m[3]) {
+            if (m[3] === '半')
+                min = 30;
+            else if (m[3] === '一刻')
+                min = 15;
+            else if (m[3] === '三刻')
+                min = 45;
+            else {
+                const parsedMin = 解析时刻数(m[3]);
+                if (parsedMin === null || parsedMin < 0 || parsedMin > 59)
+                    continue;
+                min = parsedMin;
+            }
+        }
+        let 目标分: number;
+        let 允许回看 = 720;
+        if (时段) {
+            if (/下午|午后|傍晚|晚上|晚间|夜里|今晚/.test(时段)) {
+                if (h >= 1 && h <= 11)
+                    h += 12;
+            }
+            else if (/中午|正午/.test(时段)) {
+                if (h >= 1 && h <= 3)
+                    h += 12;
+            }
+            else if (/凌晨|深夜/.test(时段)) {
+                if (h === 12)
+                    h = 0;
+            }
+            if (h === 24)
+                h = 0;
+            if (h > 23)
+                continue;
+            目标分 = h * 60 + min;
+        }
+        else if (h >= 13 && h <= 23) {
+            目标分 = h * 60 + min;
+        }
+        else if (h === 0 || h === 12 || h === 24) {
+            目标分 = (h === 24 ? 0 : h) * 60 + min;
+        }
+        else {
+            // 无时段前缀的 1~11 点（如「两点半」）：取距当前时刻更近的上下午候选，避免白天误把早 2:30 当过期或把晚 9 点算成早 9 点
+            const 候1 = h * 60 + min;
+            const 候2 = (h + 12) * 60 + min;
+            目标分 = Math.abs(现分 - 候2) <= Math.abs(现分 - 候1) ? 候2 : 候1;
+            允许回看 = 360;
+        }
+        if (现分 >= 目标分 && 现分 - 目标分 <= 允许回看)
+            return `旧计划提到的 ${格式化分钟(目标分)} 已到或已过(当前 ${现文}), 请按已执行或已错过推进状态并更新「接下来想做」`;
+    }
+    return '';
+}
+
+/**
+ * 「待归档事件」攒批门槛判定：攒够 待归档攒批门槛(3) 条，或出现早于今天的跨天旧事时，
+ * 才把「待归档事件」随卡视图发给模型做一次批量归档；避免每挤出 1 条当天事件就逼模型重写往事。
+ */
+export function 是否触发归档(待归档值: unknown, 剧情时间 = ''): boolean {
+    const 条们 = String(待归档值 ?? '')
+        .split(/[；;\n]/)
+        .map(s => s.trim())
+        .filter(Boolean);
+    if (条们.length === 0)
+        return false;
+    if (条们.length >= 待归档攒批门槛)
+        return true;
+    const 今天 = 读日期文本(区间末(剧情时间));
+    if (!今天)
+        return false;
+    return 条们.some(条 => {
+        const 头 = 开头日期(条);
+        if (!头)
+            return false;
+        const 差 = 日差(今天, 头.日期);
+        return 差 !== null && 差 > 0;
+    });
+}
 
 /** 一张卡（字段表是动态的，所以是宽松类型） */
 export type 卡 = Record<string, any>;
@@ -117,10 +271,12 @@ export function 卡视图(卡: 卡, 选项: 卡视图选项 = {}): 卡 {
             delete 出[键];
     }
 
-    // ④ 催更标记：只进副本
-    const 生活催更 = 生活状态待更新(出['生活状态'], 选项.剧情时间 ?? '');
-    if (生活催更.length > 0)
-        出['生活状态待更新'] = 生活催更.join('、');
+    // ④ 待归档事件攒批隐藏：未达到门槛且无跨天旧事时，仅从发模型副本隐藏（原卡照常持久化积压）
+    // ⚠ 2026-11-29：生活状态催更 / 接下来想做过期催更 已统一挪到 prompts.ts 的卡外【本轮催更】段，
+    //   不再作为假字段塞进 NPC 卡 JSON（实测模型会把 "生活状态待更新" 原样照抄回 9 个 NPC 的输出 JSON）。
+    const 视图时间 = 选项.剧情时间 ?? '';
+    if (出[待归档键] !== undefined && !是否触发归档(出[待归档键], 视图时间))
+        delete 出[待归档键];
 
     return 出;
 }

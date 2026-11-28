@@ -11,6 +11,7 @@ import { getPersonaTextForNpc, 建世界书索引, 读取世界书段 } from './
 import { 压缩记忆回溯 } from './记忆回溯';
 // ⚠ P10（2026-11-26）：恋爱对象判据走唯一构造点（原来是第五份内联判据）
 import { 是恋爱对象 } from './卡字段';
+import { 立场值键, 立场待重判键 } from './立场规则';
 import { updateClearLayer, 读取快照序列 } from './快照';
 import { 从存储重读 } from './当前状态';
 import { 生成近期轨迹, 轨迹上限 } from './轨迹';
@@ -198,7 +199,8 @@ export async function 收集本轮输入(参数: 取料参数) {
             确保周期长度,
         });
         currentCards[name] = 卡视图(oldCard, {
-            剧情时间: data.剧情时间,
+            // 优先用本轮从正文提取的时刻做催更/攒批判定，没有才退回上一轮剧情时间（避免跨饭点/跨天时催更慢一轮）
+            剧情时间: 本轮剧情时刻 || data.剧情时间,
         });
     }
     // 人设注入: 对每个已追踪 NPC, 收集**该 NPC 名字能触发的绿灯(关键词)条目**作为"人设参考"附在卡旁。
@@ -282,6 +284,14 @@ export async function 收集本轮输入(参数: 取料参数) {
         // 恋爱子系统: 标记即开关——只有被玩家标记为恋爱对象的 NPC 才进恋爱说明段。
         // 没有任何标记时是空数组, 恋爱段输出空串, 提示词与改动前逐字节相同(零成本、零回归)。
         恋爱对象名单: tracked.filter((name: string) => 是恋爱对象(currentCards[name])),
+        // 2026-11-29: `立场值` 设了 发模型: false, 模型看不到卡上已有立场值 —— 必须由代码从原卡算出真正未初始化的名单点名催报,
+        // 否则所有已初始化的非恋爱 NPC 都会在每轮被迫重复报「开局」。
+        立场待开局名单: tracked.filter((name: string) => {
+            const 原卡 = data.NPC[name];
+            if (!原卡 || 是恋爱对象(原卡))
+                return false;
+            return !String(原卡[立场值键] ?? '').trim() || String(原卡[立场待重判键] ?? '').trim() === '是';
+        }),
         自定义段: settings.提示词?.自定义段 ?? [], // 用户自定义段: 只插锚点, 不改内置提示词
         预填充: !!settings.更新.预填充,
         worldbook,

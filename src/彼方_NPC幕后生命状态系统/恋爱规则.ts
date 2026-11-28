@@ -315,13 +315,15 @@ function 舍入1位(value: number): number {
 function 舍入2位(value: number): number {
     return Math.round(value * 100) / 100;
 }
-/** 找数值所属的档(表已按区间升序, 不重不漏) */
+/** 找数值所属的档(按 下界 从高到低匹配, 消除整数上界与下界之间的 1 位小数缝隙——如 15.5 归「陌生」而非兜底末档「挚爱」) */
 function 落档阶段(表: { 名: string; 下界: number; 上界: number }[], 值: number): string {
-    for (const 档 of 表) {
-        if (值 >= 档.下界 && 值 <= 档.上界)
-            return 档.名;
+    if (!Number.isFinite(值))
+        return 表[0].名;
+    for (let i = 表.length - 1; i >= 0; i--) {
+        if (值 >= 表[i].下界)
+            return 表[i].名;
     }
-    return 值 < 0 ? 表[0].名 : 表[表.length - 1].名;
+    return 表[0].名;
 }
 
 /**

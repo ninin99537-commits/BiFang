@@ -7,7 +7,7 @@
 // 依赖按实际用到的符号具名导入/默认导入(形态守卫见 tests/no-bundle-artifacts.test.ts)。
 // json5 走默认导入: 原先是从命名空间取 ["default"], 默认导入编译出的取值路径与它完全一致。
 import JSON5 from 'json5';
-import { 建档必填字段, 每次必返字段, 值形态表, 顶层保留键 } from './卡字段';
+import { 建档必填字段, 每次必返字段, 允许AI清空字段, 值形态表, 顶层保留键 } from './卡字段';
 import { PHYSIO_FIELDS } from './生理规则';
 import { parseStoryTime } from './剧情时间';
 import { 去信封 } from '../共用/去信封';
@@ -290,13 +290,18 @@ function validateParsedFormat(parsed: unknown, existingCards: Record<string, any
         storyEndTs = endStr ? parseStoryTime(endStr) : null;
     }
     const checkCard = (npcName: string, card: Record<string, any>, isNew = false) => {
-        // 增量更新: 新建 NPC 要求全字段(建档补全); 已有 NPC 只要求核心三字段——
-        // 其余字段未返回=沿用旧值, 属于合法行为, 不警告
+        // 增量更新: 新建 NPC 要求全字段(建档补全); 已有 NPC 只要求核心四字段——
+        // 其余字段未返回=沿用旧值, 属于合法行为, 不警告; 声明了 允许AI清空 的字段显式返回空串 "" 视为合法清空
         const requiredFields = isNew ? REQUIRED_CARD_FIELDS : CORE_CARD_FIELDS;
-        // 普通字符串字段按"非空字符串"判; 台账数组字段(值形态='台账数组')按"数组或旧格式非空字符串"判——
+        // 普通字符串字段按"非空字符串"判(允许AI清空字段只要显式给了字符串即可); 台账数组字段(值形态='台账数组')按"数组或旧格式非空字符串"判——
         // 空数组也合法, 不按非空字符串口径判缺字段, 否则合法的新卡会被误警告。
-        const missingNormal = requiredFields.filter(field => 值形态表[field] !== '台账数组'
-            && (typeof card?.[field] !== 'string' || !String(card?.[field] ?? '').trim()));
+        const missingNormal = requiredFields.filter(field => {
+            if (值形态表[field] === '台账数组')
+                return false;
+            if (允许AI清空字段.includes(field))
+                return typeof card?.[field] !== 'string';
+            return typeof card?.[field] !== 'string' || !String(card?.[field] ?? '').trim();
+        });
         for (const field of requiredFields) {
             if (值形态表[field] !== '台账数组')
                 continue;
@@ -313,7 +318,7 @@ function validateParsedFormat(parsed: unknown, existingCards: Record<string, any
             const hour = new Date(storyEndTs).getHours();
             if (hour >= 7 && hour <= 21) {
                 const sleepText = `${String(card?.['当前在做'] ?? '')} ${String(card?.['当前状态'] ?? '')}`;
-                if (/睡觉|就寝|入睡|睡着|赖床|睡觉中|仍在睡/.test(sleepText) && !/午休|打盹|小憩|补觉|夜班|熬夜|守夜|病床|卧床/.test(sleepText)) {
+                if (/睡觉|熟睡|就寝|入睡|睡着|赖床|睡觉中|仍在睡/.test(sleepText) && !/午休|打盹|小憩|补觉|夜班|熬夜|守夜|病床|卧床/.test(sleepText)) {
                     console.warn(`[彼方] NPC「${npcName}」剧情已到 ${String(hour).padStart(2, '0')}:00 仍在过夜睡眠状态, 应按时间推进(起床/洗漱/做事等), 除非剧情明确其在补觉/值夜班/卧床`);
                 }
             }
