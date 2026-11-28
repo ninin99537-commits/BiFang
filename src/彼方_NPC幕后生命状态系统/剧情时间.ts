@@ -28,9 +28,9 @@ function withStoryDate(text: string | null | undefined, storyTimeText: string): 
     昨.setUTCDate(昨.getUTCDate() - 1);
     const yesterday = `${String(昨.getUTCFullYear()).padStart(4, '0')}-${String(昨.getUTCMonth() + 1).padStart(2, '0')}-${String(昨.getUTCDate()).padStart(2, '0')}`;
     return String(text)
-        .replace(/今天\s*(\d{1,2})\s*[:：]\s*(\d{1,2})/g, `${today} $1:$2`)
+        .replace(/今天\s*(\d{1,2})\s*[:：]\s*(\d{1,2})/g, (_, h, m) => `${today} ${h}:${m.padStart(2, '0')}`)
         .replace(/今天\s*(\d{1,2})\s*点\s*(\d{1,2})?\s*分?/g, (_, h, m) => `${today} ${h}:${m ? m.padStart(2, '0') : '00'}`)
-        .replace(/昨天\s*(\d{1,2})\s*[:：]\s*(\d{1,2})/g, `${yesterday} $1:$2`)
+        .replace(/昨天\s*(\d{1,2})\s*[:：]\s*(\d{1,2})/g, (_, h, m) => `${yesterday} ${h}:${m.padStart(2, '0')}`)
         .replace(/昨天\s*(\d{1,2})\s*点\s*(\d{1,2})?\s*分?/g, (_, h, m) => `${yesterday} ${h}:${m ? m.padStart(2, '0') : '00'}`);
 }
 /** 解析剧情时间为时间戳（支持 YYYY-MM-DD HH:mm、YYYY.MM.DD、YYYY/MM/DD、YYYY年M月D日 HH:mm 等，分钟可省略）。

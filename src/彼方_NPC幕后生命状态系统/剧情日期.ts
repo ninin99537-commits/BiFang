@@ -101,22 +101,23 @@ export function 以日期开头(文本: unknown): boolean {
 }
 
 /** 文本里出现的所有完整日期(任意写法), 统一成 "YYYY-MM-DD"。没年份的月日不算(没法确定是哪一年)。
- *  支持紧凑日期区间(如 "2019-09-20~21" / "2019-09-20~09-22"), 按日历展开(最多 31 天), 供往事归档与旧行清理对得上。 */
+ *  支持完整/紧凑日期区间(如 "2019-09-20~2019-09-22" / "2019-09-20~21" / "2019-09-20~09-22"), 按日历展开(最多 31 天), 供往事归档与旧行清理对得上。 */
 export function 全部日期文本(文本: unknown): string[] {
     const 结果: string[] = [];
     const 区间日期模式 = new RegExp(
-        `${日期模式.source}(?:\\s*(?:~|～|至|到|—|－|–|-)\\s*(?:(\\d{1,2})\\s*[-/.月]\\s*)?(\\d{1,2})\\s*日?(?!\\s*[:：\\d-]))?`,
+        `${日期模式.source}(?:\\s*(?:~|～|至|到|—|－|–|-)\\s*(?:(?:(\\d{3,6})\\s*[-/.年]\\s*)?(?:(\\d{1,2})\\s*[-/.月]\\s*)?(\\d{1,2})\\s*日?(?!\\s*[:：\\d-])))?`,
         'g',
     );
     for (const m of String(文本 ?? '').matchAll(区间日期模式)) {
         const 起 = 写日期({ 年: m[1], 月: m[2].padStart(2, '0'), 日: m[3].padStart(2, '0') });
         结果.push(起);
-        const 止日文本 = m[5];
+        const 止日文本 = m[6];
         if (!止日文本)
             continue;
-        const 止月 = (m[4] ?? m[2]).padStart(2, '0');
+        const 止年 = m[4] ?? m[1];
+        const 止月 = (m[5] ?? m[2]).padStart(2, '0');
         const 止日 = 止日文本.padStart(2, '0');
-        const 止 = 写日期({ 年: m[1], 月: 止月, 日: 止日 });
+        const 止 = 写日期({ 年: 止年, 月: 止月, 日: 止日 });
         const 跨 = 日差(止, 起);
         const 起序 = 日序(起);
         if (跨 !== null && 跨 > 0 && 跨 <= 31 && 起序 !== null) {
@@ -125,6 +126,10 @@ export function 全部日期文本(文本: unknown): string[] {
                 const 年文 = String(d.getUTCFullYear()).padStart(m[1].length, '0');
                 结果.push(`${年文}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`);
             }
+        }
+        else if (m[4]) {
+            // 跨度超过 31 天或倒序的完整年份终点，至少保留终点日期本身
+            结果.push(止);
         }
     }
     return 结果;
