@@ -74,6 +74,8 @@ interface HostEvents {
     onGenerationAfterCommands(listener: () => void): EventOnReturn;
     /** 切换聊天 */
     onChatChanged(listener: (chatId: string) => void): EventOnReturn;
+    /** 广播跨插件轻量通知事件（供星晷状态栏等毫秒级刷新；假宿主可省略） */
+    emit?(eventName: string, payload?: unknown): void;
 }
 
 /** 当前角色卡 */
@@ -199,6 +201,14 @@ function createTavernHost(): Host {
             onMessageSwiped: listener => eventOn(tavern_events.MESSAGE_SWIPED, listener),
             onGenerationAfterCommands: listener => eventOn(tavern_events.GENERATION_AFTER_COMMANDS, listener),
             onChatChanged: listener => eventOn(tavern_events.CHAT_CHANGED, listener),
+            emit: (eventName, payload) => {
+                try {
+                    void eventEmit(eventName as EventType, payload);
+                }
+                catch {
+                    // 广播失败不影响主流程
+                }
+            },
         },
         character: {
             name: () => {

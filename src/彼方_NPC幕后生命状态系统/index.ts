@@ -70,6 +70,11 @@ async function handleMessageReceived(host: Host, message_id: number) {
         return; // 幕后总开关: 关闭时不调用 API 不更新
     if (!settings.更新.自动更新)
         return;
+    // 楼层 #0 是角色卡开场白：进入新聊天或切换/重滑开场白时酒馆也会触发 MESSAGE_RECEIVED(0)，不自动更新
+    if (!Number.isFinite(message_id) || message_id <= 0) {
+        console.info('[彼方] 跳过开场白楼层(#0)的自动更新（如需从开场白初始化，可手动点击更新）');
+        return;
+    }
     let latest;
     try {
         const messages = host.chat.messages(message_id);
@@ -78,7 +83,7 @@ async function handleMessageReceived(host: Host, message_id: number) {
     catch {
         return;
     }
-    if (!latest || latest.role !== 'assistant' || latest.is_hidden)
+    if (!latest || latest.message_id <= 0 || latest.role !== 'assistant' || latest.is_hidden)
         return;
     const filter = 正文过滤(settings.标签);
     const replyText = filter(String(latest.message || '')).replace(/[\r\n\t]+/g, '').trim();

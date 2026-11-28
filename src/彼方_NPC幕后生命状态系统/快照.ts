@@ -25,8 +25,8 @@ import { 不进快照的键 } from './卡字段';
 import { 取最新有效 } from '../共用/楼层快照';
 import type { 快照存储, 快照索引 } from '../共用/楼层快照';
 
-/** 本层真正需要的平台能力: 只读/写变量表与楼层。用 Pick 写在签名上, 依赖一目了然。 */
-type 快照宿主 = Pick<Host, 'vars' | 'chat'>;
+/** 本层真正需要的平台能力: 只读/写变量表与楼层（可选广播事件，不影响假宿主单测）。 */
+type 快照宿主 = Pick<Host, 'vars' | 'chat'> & { events?: Pick<Host['events'], 'emit'> };
 
 const STORAGE_KEY = '彼方';
 const DATA_VERSION = 3;
@@ -660,6 +660,7 @@ function writeStateSnapshot(host: 快照宿主, data: 彼方数据, anchorFloor:
     }
     console.info(`[彼方] 快照写入楼层 #${anchorFloor} (NPC=${Object.keys(payload.NPC).length}个: ${Object.keys(payload.NPC).join('、') || '(空)'}; 更新次数=${payload.统计?.更新次数}; 保留快照楼层=[${meta.快照楼层.join(',')}]${consumeClearLayer ? ', 清空层已生效清零' : ''})`);
     console.info(`[彼方] 本轮更新前名单: [${(data.名单 ?? []).join('、') || '(空)'}] → 更新后名单: [${(payload.名单 ?? []).join('、') || '(空)'}]`);
+    host.events?.emit?.('bifang:updated', { floor: anchorFloor });
     return true;
 }
 /**
