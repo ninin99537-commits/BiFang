@@ -14,7 +14,7 @@ import { 请求并校验 } from './模型请求';
 import { applyUpdate, maskBaseUrl } from './应用更新';
 import { 收集本轮输入 } from './更新输入';
 import { 正文过滤 } from './聊天取料';
-import { 记录提及 } from './提及';
+import { 记录提及, 自动沉寂休眠NPC } from './提及';
 import { 写入日志 } from './日志落盘';
 import type { Host } from './host';
 
@@ -53,6 +53,7 @@ async function updateNpcStates(host: Host, force = false) {
     };
     let parsed = null;
     let parseError = null;
+    let logAnchorFloor: number | undefined;
     try {
         const settings = getSettings(host);
         const { 地址, 模型 } = settings.接口;
@@ -64,6 +65,7 @@ async function updateNpcStates(host: Host, force = false) {
         if (!输入) return; // 前置条件不满足(如没有可用的 AI 回复): 上面已经提示过用户
         检查有效();
         const { data, messages, playerName, recent } = 输入;
+        logAnchorFloor = recent[recent.length - 1]?.message_id;
         let 请求结果;
         try {
             // 取模型输出这一段已独立成模块(模型请求.ts): 发请求 → 解析 → 校验, 不合格就原样重试
@@ -119,6 +121,14 @@ async function updateNpcStates(host: Host, force = false) {
         // 代码按名字匹配本轮分析的那几条回复(与 更新输入.ts 同一个正文过滤, 认曾用名), 不问模型。
         // 放在 applyUpdate 之后: 本轮新建的 NPC 也能记上。
         newData.NPC = 记录提及(newData.NPC ?? {}, recent, 正文过滤(settings.标签)).NPC;
+        const 沉寂阈值 = settings.更新.自动休眠楼层 ?? 0;
+        if (沉寂阈值 > 0) {
+            const 休眠结果 = 自动沉寂休眠NPC(newData.NPC, anchorFloor, 沉寂阈值);
+            if (休眠结果.休眠.length > 0) {
+                newData.NPC = 休眠结果.NPC;
+                console.info(`[彼方] 连续超过 ${沉寂阈值} 楼未提及（无待续承诺且非恋爱对象），已自动沉寂休眠: ${休眠结果.休眠.join('、')}`);
+            }
+        }
         检查有效();
         const 提交结果 = 提交下一份(
             host,
@@ -202,6 +212,7 @@ async function updateNpcStates(host: Host, force = false) {
                     请求: 当前日志.request,
                     响应: 当前日志.response,
                     错误: 当前日志.error,
+                    ...(logAnchorFloor !== undefined ? { 楼层: logAnchorFloor } : {}),
                 });
                 if (!写成)
                     host.toast.warn('彼方: 日志没能存进聊天变量, 重载后这一轮的记录会消失', '彼方');

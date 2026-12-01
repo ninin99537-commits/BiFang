@@ -83,7 +83,7 @@ function 报告世界书失败(host: Pick<Host, 'toast'>, error: unknown): void 
  *   原来它们是三个位置参数（其中两个可选、穿五层），加字段极易错位 ——
  *   现在收成一个具名对象，调用点不会再因为"少传一个"而整体左移。
  */
-async function syncNpcStatesWorldbook(host: Pick<Host, 'worldbook'>, data: 彼方数据, 目标: 世界书写入目标, 上下文: 逐轮上下文 = {}) {
+async function syncNpcStatesWorldbook(host: Pick<Host, 'worldbook'> & { persona?: Pick<Host['persona'], 'name'> }, data: 彼方数据, 目标: 世界书写入目标, 上下文: 逐轮上下文 = {}) {
     if (目标 === '关闭') {
         for (const name of 已有世界书(host))
             await 串行写世界书(name, () => host.worldbook.remove(name, isBifangEntry));
@@ -114,6 +114,7 @@ async function syncNpcStatesWorldbook(host: Pick<Host, 'worldbook'>, data: 彼�
     const 本轮上下文: 逐轮上下文 = {
         ...上下文,
         剧情时间: 上下文.剧情时间 ?? String(data?.剧情时间 ?? ''),
+        主角名: 上下文.主角名 ?? host.persona?.name?.() ?? '',
     };
     const content = buildInjectionPrompt(npcEntries, 本轮上下文);
 

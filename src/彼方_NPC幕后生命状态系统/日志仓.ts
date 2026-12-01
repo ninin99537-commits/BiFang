@@ -7,7 +7,7 @@
 import { defineStore } from 'pinia';
 import { ref } from 'vue';
 import type { 规模数据 } from './规模';
-import { 读取日志 } from './日志落盘';
+import { 读取日志, 清空日志 } from './日志落盘';
 import type { 日志宿主 } from './日志落盘';
 
 /** 规模行文本: **格式是需求钉死的契约**(日志页顶部固定一行), 改这里等于改契约。 */
@@ -135,6 +135,17 @@ const useDebugStore = defineStore('bifang-debug', () => {
         const 落盘 = 读取日志(host);
         if (!落盘)
             return false;
+        if (host.chat && typeof 落盘.楼层 === 'number' && Number.isFinite(落盘.楼层)) {
+            try {
+                if (落盘.楼层 > host.chat.lastMessageId()) {
+                    清空日志(host);
+                    return false;
+                }
+            }
+            catch {
+                // 读不到楼层时不误删
+            }
+        }
         record({ time: 落盘.时间, request: 落盘.请求, response: 落盘.响应, error: 落盘.错误 ?? '' });
         return true;
     }

@@ -34,6 +34,53 @@
       </div>
     </dl>
 
+    <!-- 卡片体检（可折叠）：无异常项时完全不占高度 -->
+    <details v-if="体检.总数 > 0" class="bf-health-bar">
+      <summary class="bf-health-head">
+        <span class="bf-health-title">卡片体检</span>
+        <span class="bf-health-badges">
+          <span v-if="体检.沉寂名单.length" class="bf-chip">可休眠 {{ 体检.沉寂名单.length }}</span>
+          <span v-if="体检.待归档名单.length" class="bf-chip bf-chip-changed">待归档 {{ 体检.待归档名单.length }}</span>
+          <span v-if="体检.过期词名单.length" class="bf-chip bf-chip-late">相对词 {{ 体检.过期词名单.length }}</span>
+        </span>
+      </summary>
+      <div class="bf-health-body">
+        <div v-if="体检.沉寂名单.length" class="bf-health-group">
+          <span class="bf-health-label">长期沉寂（可设为休眠以节省上下文）</span>
+          <ul class="bf-health-list">
+            <li v-for="项 in 体检.沉寂名单" :key="'silent-' + 项.名" class="bf-health-item">
+              <button type="button" class="bf-text-btn" @click="openNpc(项.名)">{{ 项.名 }}</button>
+              <span class="bf-health-meta">已 {{ 项.距今楼层 }} 楼未提及</span>
+              <button type="button" class="bf-btn bf-btn-sm" @click="切换休眠(项.名)">休眠</button>
+            </li>
+          </ul>
+        </div>
+        <div v-if="体检.待归档名单.length" class="bf-health-group">
+          <span class="bf-health-label">待归档事件已达门槛（下次更新将自动并入往事）</span>
+          <div class="bf-health-chips">
+            <button
+              v-for="名 in 体检.待归档名单"
+              :key="'arch-' + 名"
+              type="button"
+              class="bf-chip bf-health-chip-btn"
+              @click="openNpc(名)"
+            >
+              {{ 名 }}
+            </button>
+          </div>
+        </div>
+        <div v-if="体检.过期词名单.length" class="bf-health-group">
+          <span class="bf-health-label">含可能已过期的相对时间词（点名查看或等下次更新自动核对）</span>
+          <ul class="bf-health-list">
+            <li v-for="项 in 体检.过期词名单" :key="'stale-' + 项.名" class="bf-health-item">
+              <button type="button" class="bf-text-btn" @click="openNpc(项.名)">{{ 项.名 }}</button>
+              <span class="bf-health-meta">{{ 项.字段们.join('、') }}</span>
+            </li>
+          </ul>
+        </div>
+      </div>
+    </details>
+
     <section class="bf-section" aria-labelledby="bf-tracked-title">
       <header class="bf-section-head">
         <h3 id="bf-tracked-title">正在追踪</h3>
@@ -90,7 +137,12 @@
             </span>
             <!-- 胶囊只按需出现, 不堆空标签 -->
             <span class="bf-person-tags">
-              <span v-if="是休眠(data.NPC?.[name])" class="bf-chip bf-chip-sleep">休眠中</span>
+              <span
+                v-if="是休眠(data.NPC?.[name])"
+                class="bf-chip bf-chip-sleep"
+                :class="{ 'bf-chip-sleep-auto': 是自动休眠(data.NPC?.[name]) }"
+                :title="是自动休眠(data.NPC?.[name]) ? '因长期沉寂自动休眠；正文再次提及会自动唤醒' : '已手动设为休眠；不会自动唤醒'"
+              >{{ 是自动休眠(data.NPC?.[name]) ? '自动休眠' : '休眠中' }}</span>
               <span v-if="本轮有变化(name)" class="bf-chip bf-chip-changed">本轮有变化</span>
               <span v-if="过期数(name)" class="bf-chip bf-chip-late">过期 {{ 过期数(name) }}</span>
               <span v-if="进行中数(name)" class="bf-chip">待续 {{ 进行中数(name) }}</span>
@@ -142,7 +194,7 @@ import { use仪表盘面板 } from './仪表盘面板';
 import { 读取台账 } from './事务台账';
 import { 事实档案 } from './一致性面板';
 // ⚠ P10（2026-11-26）：恋爱对象判据走唯一构造点（原来是第六份内联判据）
-import { 是恋爱对象, 是休眠 } from './卡字段';
+import { 是恋爱对象, 是休眠, 是自动休眠 } from './卡字段';
 // ⚠ P19（2026-11-26）：立场显示走 `立场规则.渲染立场_面板` —— 它内部复用注入侧的
 //    `渲染立场`，所以面板看到的档名与主 AI 看到的**逐字相同**（不会一边"相熟"一边带陈旧标记）
 import { 渲染立场_面板 } from './立场规则';
@@ -152,6 +204,7 @@ const {
   updating, reload, clearAll, clearing, stats, npcEntries, 待续事务数, 过期事务数, 头像色号,
   本轮有变化人数,
   拖动排序, 可拖动,
+  体检, 切换休眠,
 } = use仪表盘面板();
 
 // ── 拖动排序（P15，2026-11-26）───────────────────────────────────────────────

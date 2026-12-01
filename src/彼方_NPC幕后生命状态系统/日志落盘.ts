@@ -9,16 +9,17 @@ import type { Host } from './host';
 /** 聊天变量里的键名(需求钉死; 只留 1 份, 每轮整体覆盖) */
 const 日志键 = '彼方_日志';
 
-/** 落盘的那一份。字段与需求一致: 时间 / 请求 / 响应 / 错误(可选)。 */
+/** 落盘的那一份。字段与需求一致: 时间 / 请求 / 响应 / 错误(可选) / 楼层(可选, 删楼回滚校准用)。 */
 interface 落盘日志 {
     时间: number;
     请求: string;
     响应: string;
     错误?: string;
+    楼层?: number;
 }
 
-/** 只读写变量表的宿主(快照层与日志仓都拿得到这一项) */
-type 日志宿主 = Pick<Host, 'vars'>;
+/** 只读写变量表的宿主(快照层与日志仓都拿得到这一项)；提供 chat 时支持删楼/切分支后的幽灵日志校准 */
+type 日志宿主 = Pick<Host, 'vars'> & { chat?: Pick<Host['chat'], 'lastMessageId'> };
 
 /** 读回上一次落盘的日志; 没有/形状不对/读失败都返回 null(不抛) */
 function 读取日志(host: 日志宿主): 落盘日志 | null {
@@ -26,11 +27,13 @@ function 读取日志(host: 日志宿主): 落盘日志 | null {
         const 份 = host.vars.get({ type: 'chat' })?.[日志键];
         if (!份 || typeof 份 !== 'object' || Array.isArray(份))
             return null;
+        const 楼层 = typeof 份.楼层 === 'number' && Number.isFinite(份.楼层) ? 份.楼层 : undefined;
         return {
             时间: Number(份.时间) || 0,
             请求: String(份.请求 ?? ''),
             响应: String(份.响应 ?? ''),
             ...(份.错误 ? { 错误: String(份.错误) } : {}),
+            ...(楼层 !== undefined ? { 楼层 } : {}),
         };
     }
     catch (error) {
@@ -51,6 +54,7 @@ function 写入日志(host: 日志宿主, 份: 落盘日志): boolean {
                 请求: 份.请求,
                 响应: 份.响应,
                 ...(份.错误 ? { 错误: 份.错误 } : {}),
+                ...(typeof 份.楼层 === 'number' && Number.isFinite(份.楼层) ? { 楼层: 份.楼层 } : {}),
             };
             return variables;
         }, { type: 'chat' });
@@ -72,5 +76,33 @@ function 清空日志(host: 日志宿主): void {
     }
 }
 
-export { 日志键, 读取日志, 写入日志, 清空日志 };
+/**
+ * 删楼 / 切分支 / 切聊天恢复后校准落盘日志，避免保留指向已删除楼层或已回退分支的“幽灵日志”：
+ * - 日志锚定的楼层已不存在（`楼层 > lastMessageId()`）：无论成败都清掉；
+ * - 无报错的成功日志对应的快照已回退（`最新有效楼层 < 0 || 楼层 > 最新有效楼层`）：清掉；
+ * - 报错日志只要其楼层还在就保留（方便用户排查该楼层为什么失败）；旧日志缺 `楼层` 字段时不动。
+ * 返回 true 表示已清理过期日志。
+ */
+function 楼层变动后校准日志(host: 日志宿主, 最新有效楼层: number): boolean {
+    const 份 = 读取日志(host);
+    if (!份 || typeof 份.楼层 !== 'number' || !Number.isFinite(份.楼层))
+        return false;
+    let 最后楼层 = -1;
+    if (host.chat) {
+        try {
+            最后楼层 = host.chat.lastMessageId();
+        }
+        catch {
+            最后楼层 = -1;
+        }
+    }
+    const 楼层已删 = host.chat !== undefined && 份.楼层 > 最后楼层;
+    const 快照已退 = !份.错误 && (最新有效楼层 < 0 || 份.楼层 > 最新有效楼层);
+    if (!楼层已删 && !快照已退)
+        return false;
+    清空日志(host);
+    return true;
+}
+
+export { 日志键, 读取日志, 写入日志, 清空日志, 楼层变动后校准日志 };
 export type { 落盘日志, 日志宿主 };

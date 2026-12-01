@@ -728,6 +728,81 @@
 .bf-chip-late { background: var(--bf-danger-soft); border-color: rgba(228, 134, 121, 0.3); color: var(--bf-danger); }
 .bf-chip-body { background: var(--bf-body-teal-soft); border-color: rgba(125, 189, 184, 0.26); color: var(--bf-body-teal); }
 .bf-chip-secret { background: var(--bf-secret-bg); border-color: var(--bf-secret-border); color: var(--bf-secret-ink); }
+.bf-chip-sleep-auto { border-style: dashed; }
+
+/* 卡片体检条（仪表盘，可折叠） */
+.bf-health-bar {
+  margin: 0 0 18px;
+  border: 1px solid var(--bf-line);
+  border-radius: var(--bf-radius-sm);
+  background: var(--bf-paper);
+}
+.bf-health-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+.bf-health-head::-webkit-details-marker { display: none; }
+.bf-health-title {
+  font-size: var(--bf-t-sm);
+  font-weight: 600;
+  color: var(--bf-ink);
+}
+.bf-health-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.bf-health-body {
+  display: grid;
+  gap: 12px;
+  padding: 0 12px 12px;
+  border-top: 1px solid var(--bf-line-soft);
+}
+.bf-health-group {
+  display: grid;
+  gap: 6px;
+  padding-top: 10px;
+}
+.bf-health-label {
+  font-size: var(--bf-t-xs);
+  color: var(--bf-muted);
+}
+.bf-health-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+.bf-health-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.bf-health-meta {
+  font-size: var(--bf-t-xs);
+  color: var(--bf-muted);
+  margin-right: auto;
+}
+.bf-health-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.bf-health-chip-btn {
+  cursor: pointer;
+}
+.bf-health-chip-btn:hover {
+  border-color: var(--bf-accent);
+  color: var(--bf-accent-text);
+}
 
 .bf-empty {
   display: flex;

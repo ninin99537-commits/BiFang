@@ -294,11 +294,16 @@ export const 补日期字段: string[] = 字段表.filter(字段 => 字段.条�
 export const 可锁字段: string[] = 字段表.filter(字段 => 字段.可锁 === true).map(字段 => 字段.名);
 /** 卡上存锁状态的隐藏键(值是字段名数组; 角色见 角色例外) */
 export const 锁定键 = '锁定字段';
-/** 单人手动休眠标记（玩家手动点「休眠」写入 '是'，唤醒时删键；休眠期间不进幕后请求与主 AI 注入） */
+/** 单人休眠标记：玩家手动点「休眠」写入 '是'（永不自动唤醒），长期未提及自动沉寂写入 '自动'（正文再次提及自动唤醒）；唤醒时删键 */
 export const 休眠键 = '休眠';
-/** 这张卡是否被玩家手动设为休眠 */
+/** 这张卡是否处于休眠态（手动休眠或自动沉寂休眠；休眠期间不进幕后请求与主 AI 注入） */
 export function 是休眠(卡: Record<string, any> | null | undefined): boolean {
-    return String(卡?.[休眠键] ?? '').trim() === '是';
+    const 值 = String(卡?.[休眠键] ?? '').trim();
+    return 值 === '是' || 值 === '自动';
+}
+/** 这张卡是否为「自动沉寂休眠」（区别于玩家手动休眠：正文再次提及它时会自动唤醒） */
+export function 是自动休眠(卡: Record<string, any> | null | undefined): boolean {
+    return String(卡?.[休眠键] ?? '').trim() === '自动';
 }
 /** 这张卡锁住了哪些字段(只认 可锁字段 里的; 值形态不对就当没锁) */
 export function 已锁字段(卡: Record<string, any> | null | undefined): string[] {

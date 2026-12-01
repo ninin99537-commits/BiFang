@@ -3,6 +3,7 @@ import { pinia } from './pinia';
 import { getSettings } from './settings';
 import { useStateStore } from './数据仓';
 import { captureConsole, restoreConsole, useDebugStore } from './日志仓';
+import { 楼层变动后校准日志 } from './日志落盘';
 import { updateNpcStates, 取消幕后更新 } from './update';
 import { 全部AI楼层, 正文过滤 } from './聊天取料';
 import { resetWorldbookCaches } from './worldbook';
@@ -56,10 +57,12 @@ function handleChatChanged(host: Host) {
     invalidateWork();
     // 切聊天只刷新数据与注入，不再整页重载，避免悬浮球闪烁消失
     resetWorldbookCaches();
-    useStateStore().reload(host);
-    // 日志跟着聊天走: 先清掉上一场的, 再从这场聊天的聊天变量里恢复落盘的那一份。
+    const stateStore = useStateStore();
+    stateStore.reload(host);
+    // 日志跟着聊天走: 先清掉上一场的, 校准掉已删楼层的幽灵日志, 再从这场聊天的聊天变量里恢复落盘的那一份。
     // 以前这里只有 clear() —— 切回一场老聊天时日志页永远是空的(它其实一直存着)。
     useDebugStore().clear();
+    楼层变动后校准日志(host, stateStore.data.锚点楼层);
     useDebugStore().恢复(host);
     // 关着也要走一趟: 换到的这场聊天可能还留着上一个开关状态写下的条目
     maybeInjectNpcStates(host);
@@ -116,7 +119,10 @@ $(function () {
         }
     }
     function refreshAfterFloorChange(host: Host) {
-        useStateStore().reload(host);
+        const stateStore = useStateStore();
+        stateStore.reload(host);
+        if (楼层变动后校准日志(host, stateStore.data.锚点楼层))
+            useDebugStore().clear();
         // 与切聊天同理: 关着也要走一趟(该删的条目还在)
         maybeInjectNpcStates(host);
     }

@@ -47,6 +47,8 @@
 //  代价是：它的值在第一次真正被提到之前，表示的是"开始记录的楼层"，不是"被提到的楼层"。
 
 import { 名字出现 } from './聊天取料';
+import { 休眠键, 是休眠, 是自动休眠, 是恋爱对象 } from './卡字段';
+import { 读取台账 } from './事务台账';
 
 /** 卡上的隐藏键名（角色见 卡字段.ts 的 角色例外：持久化、不进轨迹、不发模型） */
 export const 提及键 = '最后提及楼层';
@@ -178,4 +180,66 @@ export function 记录提及(
             出[名] = { ...卡, [提及键]: 新值 };
     }
     return { NPC: 出, 提及 };
+}
+
+/**
+ * 正文提及自动唤醒：扫描处于「自动休眠」('自动') 的 NPC，只要最新过滤后正文中出现其姓名或曾用名，
+ * 即清除休眠标记使其在本轮恢复活跃并按跨度补演。**玩家手动休眠('是')永不自动唤醒**。
+ * 纯函数，不改入参。
+ */
+export function 自动唤醒休眠NPC(
+    NPC: Record<string, any>,
+    正文: string,
+): { NPC: Record<string, any>; 唤醒: string[] } {
+    if (!正文 || !NPC || typeof NPC !== 'object')
+        return { NPC, 唤醒: [] };
+    const 出: Record<string, any> = { ...NPC };
+    const 唤醒: string[] = [];
+    for (const [名, 卡] of Object.entries(NPC)) {
+        if (!卡 || typeof 卡 !== 'object' || !是自动休眠(卡))
+            continue;
+        const 名们 = 别名们(名, 卡);
+        if (名们.some(n => 名字出现(正文, n))) {
+            const 新卡 = { ...卡 };
+            delete 新卡[休眠键];
+            出[名] = 新卡;
+            唤醒.push(名);
+        }
+    }
+    return { NPC: 出, 唤醒 };
+}
+
+/**
+ * 自动沉寂休眠：在每轮 `记录提及` 之后执行，把长期未在正文出现的边缘角色自动转入 `'自动'` 休眠，
+ * 为多角色大世界保住主 AI 与彼方的有效上下文。
+ * 三重豁免（满足任一条绝不自动休眠）：
+ *   ① 恋爱对象；
+ *   ② 存在「进行中」的未完成事项（防遗忘约定）；
+ *   ③ 已处于休眠态或缺少合法 `最后提及楼层`。
+ * 阈值 <= 0 时视为关闭，原样返回。纯函数，不改入参。
+ */
+export function 自动沉寂休眠NPC(
+    NPC: Record<string, any>,
+    锚点楼层: number,
+    阈值楼层: number,
+): { NPC: Record<string, any>; 休眠: string[] } {
+    if (!NPC || typeof NPC !== 'object' || !Number.isFinite(锚点楼层) || !Number.isFinite(阈值楼层) || 阈值楼层 <= 0)
+        return { NPC, 休眠: [] };
+    const 出: Record<string, any> = { ...NPC };
+    const 休眠: string[] = [];
+    for (const [名, 卡] of Object.entries(NPC)) {
+        if (!卡 || typeof 卡 !== 'object' || 是休眠(卡) || 是恋爱对象(卡))
+            continue;
+        const 最后提及 = Number(卡[提及键]);
+        if (!Number.isFinite(最后提及) || 最后提及 < 0)
+            continue;
+        if (锚点楼层 - 最后提及 < 阈值楼层)
+            continue;
+        const 有进行中 = 读取台账(卡['未完成事项']).some(项 => 项.状态 === '进行中');
+        if (有进行中)
+            continue;
+        出[名] = { ...卡, [休眠键]: '自动' };
+        休眠.push(名);
+    }
+    return { NPC: 出, 休眠 };
 }

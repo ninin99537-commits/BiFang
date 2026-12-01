@@ -20,6 +20,7 @@ import { 确保周期长度 } from './生理规则';
 import { 卡视图, 播种回写 } from './卡视图';
 import { 计算规模 } from './规模';
 import { 格式化烟火保密切片, 读取烟火保密切片 } from './烟火联动';
+import { 自动唤醒休眠NPC } from './提及';
 
 type 取料参数 = { host: any; settings: any; force: any; timing: any; debugStore: any };
 export async function 收集本轮输入(参数: 取料参数) {
@@ -55,7 +56,6 @@ export async function 收集本轮输入(参数: 取料参数) {
     // 手动更新不再撤销当前快照(旧行为"先回退再重填"会把本轮自动更新积累的其他 NPC
     // 一起退回旧快照, 频繁手动更新时表现为角色/更新次数反复消失)——直接以现有状态为基底
     // 增量重填, 更新次数照常累加。
-    const tracked = 追踪NPC(host, settings, data);
     const recentCount = Math.max(1, settings.更新.读取最近回复数 ?? 3);
     let clearLayer = data.清空层 ?? 0;
     // 清空层自适应: 清空后楼层被删到清空层以下时, 现有楼层号永远追不上清空层,
@@ -116,6 +116,15 @@ export async function 收集本轮输入(参数: 取料参数) {
     const reply = recent
         .map((message: any, index: number) => `【${index === recent.length - 1 ? '最新回复' : `较早回复 ${index + 1}`}】\n${filter(message.message)}`)
         .join('\n\n');
+    // 正文提及自动唤醒：此前因长期沉寂进入「自动休眠」的角色，一旦正文再次提及即在本轮唤醒纳入追踪并按跨度补演
+    const 唤醒结果 = 自动唤醒休眠NPC(data.NPC ?? {}, reply);
+    const 本轮唤醒名单 = 唤醒结果.唤醒;
+    const 本轮唤醒集合 = new Set(本轮唤醒名单);
+    if (本轮唤醒名单.length > 0) {
+        data = { ...data, NPC: 唤醒结果.NPC };
+        console.info(`[彼方] 正文重新提及，已自动唤醒沉寂角色: ${本轮唤醒名单.join('、')}`);
+    }
+    const tracked = 追踪NPC(host, settings, data);
     const timeJump = 时间跳跃(reply);
     // 名字提示用**过滤后**的正文判断(思维链/隐藏标签里提到的名字不算"出现过")
     const inSceneHint = tracked.filter((name: string) => 名字出现(reply, name));
@@ -201,6 +210,8 @@ export async function 收集本轮输入(参数: 取料参数) {
         currentCards[name] = 卡视图(oldCard, {
             // 优先用本轮从正文提取的时刻做催更/攒批判定，没有才退回上一轮剧情时间（避免跨饭点/跨天时催更慢一轮）
             剧情时间: 本轮剧情时刻 || data.剧情时间,
+            // 非出场、非刚唤醒且全局跨度为短档(≤6h)时省略未触发归档的「往事」，保住更新 AI 有效上下文
+            精简往事: !inSceneHint.includes(name) && !本轮唤醒集合.has(name) && spanResult?.档 === '短',
         });
     }
     // 人设注入: 对每个已追踪 NPC, 收集**该 NPC 名字能触发的绿灯(关键词)条目**作为"人设参考"附在卡旁。
@@ -302,6 +313,7 @@ export async function 收集本轮输入(参数: 取料参数) {
         storyTimeHint仅时分: 仅时分提示,
         storySpan,
         久未更新,
+        本轮唤醒名单,
         recentTrace,
         playerName,
         playerDescription,

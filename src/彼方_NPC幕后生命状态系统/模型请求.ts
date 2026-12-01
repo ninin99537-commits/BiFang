@@ -318,8 +318,8 @@ function validateParsedFormat(parsed: unknown, existingCards: Record<string, any
             const hour = new Date(storyEndTs).getHours();
             if (hour >= 7 && hour <= 21) {
                 const sleepText = `${String(card?.['当前在做'] ?? '')} ${String(card?.['当前状态'] ?? '')}`;
-                if (/睡觉|熟睡|就寝|入睡|睡着|赖床|睡觉中|仍在睡/.test(sleepText) && !/午休|打盹|小憩|补觉|夜班|熬夜|守夜|病床|卧床/.test(sleepText)) {
-                    console.warn(`[彼方] NPC「${npcName}」剧情已到 ${String(hour).padStart(2, '0')}:00 仍在过夜睡眠状态, 应按时间推进(起床/洗漱/做事等), 除非剧情明确其在补觉/值夜班/卧床`);
+                if (/睡觉|熟睡|就寝|入睡|睡着|赖床|睡觉中|仍在睡|入梦|酣睡|梦乡/.test(sleepText) && !/午休|打盹|小憩|补觉|夜班|熬夜|守夜|病床|卧床/.test(sleepText)) {
+                    console.warn(`[彼方] NPC「${npcName}」剧情已到 ${String(hour).padStart(2, '0')}:00 仍在过夜睡眠状态, 应按时间推进(起床/洗漱/做事等; 若为傍晚18:00~20:30则不应过早宽衣入睡), 除非剧情明确其在补觉/值夜班/卧床`);
                 }
             }
         }

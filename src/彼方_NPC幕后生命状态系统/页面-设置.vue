@@ -294,18 +294,31 @@
         </label>
         <p class="bf-hint">报错时先关掉它。</p>
 
-        <div class="bf-set-row">
-          <label class="bf-form-label" for="bf-update-retry">失败重试次数</label>
-          <input
-            id="bf-update-retry"
-            v-model.number="settings.更新.重试次数"
-            class="bf-input bf-set-num"
-            type="number"
-            min="0"
-            max="10"
-          />
+        <div class="bf-set-pairs">
+          <div class="bf-set-row">
+            <label class="bf-form-label" for="bf-update-retry">失败重试次数</label>
+            <input
+              id="bf-update-retry"
+              v-model.number="settings.更新.重试次数"
+              class="bf-input bf-set-num"
+              type="number"
+              min="0"
+              max="10"
+            />
+          </div>
+          <div class="bf-set-row">
+            <label class="bf-form-label" for="bf-auto-sleep">沉寂自动休眠</label>
+            <input
+              id="bf-auto-sleep"
+              v-model.number="settings.更新.自动休眠楼层"
+              class="bf-input bf-set-num"
+              type="number"
+              min="0"
+              max="200"
+            />
+          </div>
         </div>
-        <p class="bf-hint">接口报错或格式不合格时自动重试的次数（0 = 不重试，默认 2 次）。</p>
+        <p class="bf-hint">失败重试默认 2 次（0 = 不重试）。沉寂自动休眠：连续超过 N 楼未在正文提及、非恋爱对象且无进行中承诺的角色自动休眠省上下文（默认 30 楼，0 = 关闭；正文再次提及会自动唤醒并按跨度补演）。</p>
       </section>
 
       <!-- 03 世界书 -->

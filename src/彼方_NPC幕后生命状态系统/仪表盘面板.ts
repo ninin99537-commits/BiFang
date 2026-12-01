@@ -6,13 +6,64 @@
 
 import { computed, inject } from 'vue';
 import type { ComputedRef, InjectionKey, Ref } from 'vue';
-import { 显示台账, 台账字段 } from './事务台账';
+import { 显示台账, 读取台账, 台账字段 } from './事务台账';
 import { 事实档案 } from './一致性面板';
 import { 排列名单, 重排子集, 基准顺序 } from './面板顺序';
-import { 设置面板顺序, 处理变更结果 } from './数据变更';
+import { 设置面板顺序, 切换休眠 as 变更切换休眠, 处理变更结果 } from './数据变更';
 import type { 变更环境 } from './数据变更';
 import type { 彼方数据 } from './快照';
+import { 待归档键, 是休眠, 是恋爱对象 } from './卡字段';
 import type { NpcStateCard } from './卡字段';
+import { 提及键 } from './提及';
+import { 是否触发归档, 陈旧相对时间字段 } from './卡视图';
+
+export type 卡片体检结果 = {
+  沉寂名单: Array<{ 名: string; 距今楼层: number }>;
+  待归档名单: string[];
+  过期词名单: Array<{ 名: string; 字段们: string[] }>;
+  总数: number;
+};
+
+/**
+ * 纯函数：扫描全部非休眠 NPC，挑出三类值得玩家顺手整理的卡片健康项：
+ * ① 长期沉寂（距今楼层 ≥ 沉寂阈值、非恋爱对象、无进行中事务）—— 可一键设为休眠省上下文
+ * ② 已达归档门槛但仍积压「待归档事件」
+ * ③ 旧字段里残留可能已跨天的相对时间词（今天/明天/今晚/稍后等）
+ */
+export function 计算卡片体检(数据: 彼方数据, 沉寂阈值 = 30): 卡片体检结果 {
+  const 沉寂名单: Array<{ 名: string; 距今楼层: number }> = [];
+  const 待归档名单: string[] = [];
+  const 过期词名单: Array<{ 名: string; 字段们: string[] }> = [];
+  const 剧情时间 = String(数据?.剧情时间 ?? '');
+  const 当前楼层 = Number(数据?.处理到楼层 ?? 0);
+  const 有效阈值 = Number.isFinite(沉寂阈值) && 沉寂阈值 > 0 ? Math.floor(沉寂阈值) : 0;
+
+  for (const [名, 卡] of Object.entries(数据?.NPC ?? {})) {
+    if (!卡 || 是休眠(卡))
+      continue;
+    if (有效阈值 > 0 && 当前楼层 > 0 && !是恋爱对象(卡)) {
+      const 有进行中 = 读取台账(卡[台账字段]).some(事务 => 事务.状态 === '进行中');
+      const 上次提及 = 卡[提及键];
+      if (!有进行中 && typeof 上次提及 === 'number' && Number.isFinite(上次提及)) {
+        const 距今 = 当前楼层 - 上次提及;
+        if (距今 >= 有效阈值)
+          沉寂名单.push({ 名, 距今楼层: 距今 });
+      }
+    }
+    if (卡[待归档键] !== undefined && 是否触发归档(卡[待归档键], 剧情时间))
+      待归档名单.push(名);
+    const 相对字段 = 陈旧相对时间字段(卡, 剧情时间);
+    if (相对字段.length > 0)
+      过期词名单.push({ 名, 字段们: 相对字段 });
+  }
+  沉寂名单.sort((a, b) => b.距今楼层 - a.距今楼层);
+  return {
+    沉寂名单,
+    待归档名单,
+    过期词名单,
+    总数: 沉寂名单.length + 待归档名单.length + 过期词名单.length,
+  };
+}
 
 export type 仪表盘面板 = {
   data: Ref<彼方数据>;
@@ -59,11 +110,14 @@ export type 仪表盘面板 = {
   reload: () => void;
   clearAll: () => void;
   clearing: Ref<boolean>;
+  体检: ComputedRef<卡片体检结果>;
+  切换休眠: (名: string) => void;
 };
 export function 建仪表盘面板(源: {
   数据: Ref<彼方数据>;
   更新中: ComputedRef<boolean>;
   自动建档: ComputedRef<boolean>;
+  自动休眠楼层?: ComputedRef<number>;
   头像色号: (名?: string | null) => number;
   newNpcName: Ref<string>;
   openAddDialog: () => void;
@@ -136,6 +190,15 @@ export function 建仪表盘面板(源: {
 
   /** 少于 2 个人时拖了也没意义：界面据此决定要不要挂 Sortable（省一个实例） */
   const 可拖动 = computed(() => npcList.value.length >= 2);
+  const 体检 = computed(() => {
+    const 阈值 = 源.自动休眠楼层?.value;
+    // 玩家把自动休眠设为 0 时，体检条仍默认用 30 层作为“可手动休眠”建议线
+    return 计算卡片体检(数据.value, 阈值 && 阈值 > 0 ? 阈值 : 30);
+  });
+  function 切换休眠(名: string) {
+    const 结果 = 变更切换休眠(数据.value, 名, 源.建变更());
+    处理变更结果(结果);
+  }
 
   return {
     data: 数据,
@@ -157,6 +220,8 @@ export function 建仪表盘面板(源: {
     reload: 源.reload,
     clearAll: 源.clearAll,
     clearing: 源.clearing,
+    体检,
+    切换休眠,
   };
 }
 
