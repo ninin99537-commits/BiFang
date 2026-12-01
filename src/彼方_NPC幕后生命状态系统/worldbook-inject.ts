@@ -71,6 +71,51 @@ function 世界书失败文案(error: unknown): string {
  * 同步世界书失败的**唯一上报出口**: 四个调用方(启动/切聊天、AI 更新、界面改设置、数据变更)
  * 都走它, 于是同一件事只弹一条 —— 以前注入层自己弹一条、调用方再弹一条, 玩家看到两条。
  */
+/** 比较两个字符串数组是否逐项一致 */
+function 字符串数组等价(a: unknown, b: unknown): boolean {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length)
+        return false;
+    for (let i = 0; i < a.length; i++) {
+        if (a[i] !== b[i])
+            return false;
+    }
+    return true;
+}
+
+/** 防递归标记是否已经落齐 */
+function 防递归已齐(entry: any): boolean {
+    return entry?.recursion?.prevent_incoming === true
+        && entry?.recursion?.prevent_outgoing === true
+        && (entry?.recursion?.delay_until ?? null) === null;
+}
+
+/**
+ * 校验条目的 extra 标记是否已满足期望。
+ * ⚠ 真实酒馆的 `TavernHelper.getWorldbook()` 返回的标准化条目对象**不含 `extra` 键**
+ * （`'extra' in entry === false`），而单测/原始结构中会显式带 `extra: null` 或 `{ bifang: true, ... }`：
+ * - 宿主不返回 `extra` 键时按“无法观测不判脏”，避免每次点发送都白白整书重写；
+ * - 宿主显式返回了 `extra`（含 `extra: null` 孤儿）时严格比对，确保孤儿仍被识别并修复。
+ */
+function 扩展标记已齐(entry: any, 期望: Record<string, any>): boolean {
+    if (!entry || typeof entry !== 'object')
+        return false;
+    if (!('extra' in entry))
+        return true;
+    const 实 = entry.extra;
+    if (!实 || typeof 实 !== 'object')
+        return false;
+    for (const [k, v] of Object.entries(期望)) {
+        if (typeof v === 'boolean') {
+            if (Boolean(实[k]) !== v)
+                return false;
+        }
+        else if (实[k] !== v) {
+            return false;
+        }
+    }
+    return true;
+}
+
 function 报告世界书失败(host: Pick<Host, 'toast'>, error: unknown): void {
     console.error('[彼方] 同步世界书条目失败:', error);
     host.toast.warn(世界书失败文案(error), '彼方');
@@ -108,7 +153,9 @@ async function syncNpcStatesWorldbook(host: Pick<Host, 'worldbook'> & { persona?
         //
         // ⚠ P14：这里**必须**是"全删"，而不是"只删明细" —— 否则空名单之后会残留
         //   一对**没有行的头尾**（新形状独有的孤儿）。判据 H10。
-        await host.worldbook.remove(wbName, isBifangEntry);
+        const 全部空检 = await host.worldbook.entries(wbName);
+        if (全部空检.some(isBifangEntry))
+            await host.worldbook.remove(wbName, isBifangEntry);
         return;
     }
     // 剧情时间从 data 取（它是卡外的事实），逐轮上下文里那一份只作覆盖用
@@ -261,34 +308,52 @@ async function syncNpcStatesWorldbook(host: Pick<Host, 'worldbook'> & { persona?
     //    那是被驳回的「形状 D」的翻版：真机孤儿连 `extra` 都是 **null**
     //    （既不是 true 也不是 false），玩家手建的条目也不会有这个字段。
     //    照它实现等于把孤儿放回来（见下面 `同步明细条` 里那段同名说明）。
-    await host.worldbook.update(wbName, wb => wb.map((entry: any) => {
-        // ⚠ P21：条件从 `isBifangEntry(entry)` 扩成"彼方条目 **或** 明细头/尾" ——
-        //   否则真机那批 `extra: null` 的孤儿**永远走不到这里**，也就永远补不上 extra（Z7）。
-        if ((!isBifangEntry(entry) && !是明细头或尾(entry)) || entry.strategy?.type !== 'constant')
-            return entry;   // 明细是 selective，不在这里处理
-        // 角色判定：`取条目角色` 优先，读不到就靠名字/正文标记（P21）
+    const 需更新常驻 = 现有.some((entry: any) => {
+        if (entry?.strategy?.type !== 'constant')
+            return false;
         const 角色 = 取条目角色(entry)
             ?? (是明细头(entry) ? '头' : 是明细尾(entry) ? '尾' : undefined);
-        // undefined = 存量概要（向后兼容）；其余按 role 找对应那一条
         const 目标 = 角色 === undefined
             ? 本轮条目.find(项 => 项.角色 === '概要')
             : 本轮条目.find(项 => 项.角色 === 角色);
         if (!目标)
-            return entry;   // 认不出的 role → 不动（留给人看，不静默改）
-        // role 与"它应该是"不一致 → info 说明修正了什么（判据 H16 的可见性）
-        if (角色 !== 目标.角色)
-            console.info(`[彼方] 世界书条目「${entry.name}」的角色标记由 ${角色 ?? '（无）'} 修正为「${目标.角色}」`);
-        return {
-            ...entry,
-            name: sanitizeBifangEntryName(目标.名),
-            content: 目标.内容,
-            position: { ...(entry.position ?? {}), order: 目标.序号 },
-            // ⚠ P21 Z7：`extra` 无条件写正 —— 这就是"保留那一条也必须补正"的落点。
-            //   去重之后留下的条目若本来没有 extra，这里补上；有则覆盖成正确值。
-            extra: { ...(entry.extra ?? {}), bifang: true, [BIFANG_ROLE_KEY]: 目标.角色 },
-            recursion: { prevent_incoming: true, prevent_outgoing: true, delay_until: null },
-        };
-    }));
+            return false;
+        return entry.name !== sanitizeBifangEntryName(目标.名)
+            || entry.content !== 目标.内容
+            || Number(entry.position?.order) !== 目标.序号
+            || !防递归已齐(entry)
+            || !扩展标记已齐(entry, { bifang: true, [BIFANG_ROLE_KEY]: 目标.角色 });
+    });
+    if (需更新常驻) {
+        await host.worldbook.update(wbName, wb => wb.map((entry: any) => {
+            // ⚠ P21：条件从 `isBifangEntry(entry)` 扩成"彼方条目 **或** 明细头/尾" ——
+            //   否则真机那批 `extra: null` 的孤儿**永远走不到这里**，也就永远补不上 extra（Z7）。
+            if ((!isBifangEntry(entry) && !是明细头或尾(entry)) || entry.strategy?.type !== 'constant')
+                return entry;   // 明细是 selective，不在这里处理
+            // 角色判定：`取条目角色` 优先，读不到就靠名字/正文标记（P21）
+            const 角色 = 取条目角色(entry)
+                ?? (是明细头(entry) ? '头' : 是明细尾(entry) ? '尾' : undefined);
+            // undefined = 存量概要（向后兼容）；其余按 role 找对应那一条
+            const 目标 = 角色 === undefined
+                ? 本轮条目.find(项 => 项.角色 === '概要')
+                : 本轮条目.find(项 => 项.角色 === 角色);
+            if (!目标)
+                return entry;   // 认不出的 role → 不动（留给人看，不静默改）
+            // role 与"它应该是"不一致 → info 说明修正了什么（判据 H16 的可见性；仅在宿主暴露 extra 时打印，避免 getWorldbook 省略 extra 导致每轮刷屏）
+            if ('extra' in entry && 角色 !== 目标.角色)
+                console.info(`[彼方] 世界书条目「${entry.name}」的角色标记由 ${角色 ?? '（无）'} 修正为「${目标.角色}」`);
+            return {
+                ...entry,
+                name: sanitizeBifangEntryName(目标.名),
+                content: 目标.内容,
+                position: { ...(entry.position ?? {}), order: 目标.序号 },
+                // ⚠ P21 Z7：`extra` 无条件写正 —— 这就是"保留那一条也必须补正"的落点。
+                //   去重之后留下的条目若本来没有 extra，这里补上；有则覆盖成正确值。
+                extra: { ...(entry.extra ?? {}), bifang: true, [BIFANG_ROLE_KEY]: 目标.角色 },
+                recursion: { prevent_incoming: true, prevent_outgoing: true, delay_until: null },
+            };
+        }));
+    }
 
     // 缺哪条就补建哪条（改名/被删后走这条）
     //
@@ -339,7 +404,7 @@ async function syncNpcStatesWorldbook(host: Pick<Host, 'worldbook'> & { persona?
     if (建.length > 0) {
         const 回读 = (await host.worldbook.entries(wbName))
             .filter((e: any) => 建.some(项 => e?.name === 项.name));
-        const 缺extra = 回读.filter((e: any) => e?.extra?.bifang !== true || !取条目角色(e));
+        const 缺extra = 回读.filter((e: any) => e && typeof e === 'object' && 'extra' in e && (e?.extra?.bifang !== true || !取条目角色(e)));
         if (缺extra.length > 0) {
             console.warn(`[彼方] 世界书「${wbName}」刚建的 ${回读.length} 条里有 ${缺extra.length} 条丢了 extra.bifang 标记`
                 + `（${缺extra.map((e: any) => e?.name).join('、')}）—— 已补写。`
@@ -382,18 +447,20 @@ async function syncNpcStatesWorldbook(host: Pick<Host, 'worldbook'> & { persona?
     //  ⇒ 后来人若照着"资源清理要 finally"把这两段包进去，请先读上面三条。
     //    **这不是遗漏，是取舍。**
     if (!明细表) {
-        await host.worldbook.remove(wbName, (e: any) => {
-            // ⚠ P21：用新谓词 —— `取条目角色` 对真机孤儿返回 undefined，会漏删
-            return 是明细头或尾(e);
-        });
+        if (全部.some(是明细头或尾)) {
+            await host.worldbook.remove(wbName, (e: any) => {
+                // ⚠ P21：用新谓词 —— `取条目角色` 对真机孤儿返回 undefined，会漏删
+                return 是明细头或尾(e);
+            });
+        }
         // 无活跃明细且无自动休眠冷档案时，一并清掉所有明细条；若还有冷档案，交给下方 同步明细条 统一先删后建
-        if (自动休眠条目.length === 0)
+        if (自动休眠条目.length === 0 && 全部.some((e: any) => String(e?.name ?? '').startsWith(明细条名前缀)))
             await host.worldbook.remove(wbName, (e: any) => String(e?.name ?? '').startsWith(明细条名前缀));
     }
 
     // ── N 条活跃明细 + M 条自动休眠绿灯冷档案（每人一条绿灯，按 NPC 名字激活）──
     if (明细表 || 自动休眠条目.length > 0)
-        await 同步明细条(host, wbName, npcEntries, 本轮上下文, 明细表, 自动休眠条目, 冷档案内容们);
+        await 同步明细条(host, wbName, npcEntries, 本轮上下文, 明细表, 自动休眠条目, 冷档案内容们, 建.length === 0 ? 全部 : undefined);
     });
 }
 
@@ -500,6 +567,7 @@ async function 同步明细条(
     明细表: { 表头: string; 行们: string[] } | null,
     自动休眠卡们: Array<[string, any]> = [],
     冷档案内容们: string[] = [],
+    预读全部?: any[],
 ) {
     // ── 明细的 order 基准：**固定 100000**，不再从"旧条"的 position 推（P14）──
     //
@@ -513,7 +581,7 @@ async function 同步明细条(
     //
     //  ⚠ position 的**其它字段**（type/role/depth）仍要从现有条目读：源码默认 depth 0，
     //    真机是 4，硬编码会在某个用户环境判错（P2b 的教训）。
-    const 现有 = await host.worldbook.entries(wbName);
+    const 现有 = 预读全部 ?? await host.worldbook.entries(wbName);
     const 位置模板: Record<string, any> = 现有.find(e => 取条目角色(e) === '头')?.position
         ?? 现有.find(是概要条)?.position
         ?? { type: 'after_character_definition', role: 'system', depth: 0, order: 100000 };
@@ -568,7 +636,7 @@ async function 同步明细条(
     //      "形状 D（前缀 && extra.bifang）"的翻版：真机孤儿连 `extra` 都是 **null**
     //      （既不是 true 也不是 false），玩家手建的条目也不会有这个字段。
     //      **照它实现等于把孤儿放回来。**（复查位 P5 抓到，我原来这句就写在下面）
-    await host.worldbook.remove(wbName, entry => String(entry?.name ?? '').startsWith(明细条名前缀));
+    // （下方先比对现有明细与本轮目标：完全一致则 0 写盘，同名非孤儿则单次原位更新，否则先按前缀 remove 再 create）
 
     // ⚠ 这里**没有**"同一批内去重"了（需求位 #96/#99 裁定）：
     //   名字是**角色名的纯函数** —— 只吃角色名，不看同批还有谁。
@@ -616,6 +684,79 @@ async function 同步明细条(
         extra: { bifang: true, bifangRole: '明细', bifangName: 名, bifangCold: true },
     }));
     const 全部新建 = [...明细们, ...冷档案们];
+    // ── 性能判脏 + 原位更新（避免每次点发送 / 无变化时删建整批明细、连刷两次世界书）──
+    const 现明细 = 现有.filter((e: any) => String(e?.name ?? '').startsWith(明细条名前缀));
+    const 目标按名 = new Map<string, (typeof 全部新建)[number]>();
+    let 目标无重名 = true;
+    for (const 项 of 全部新建) {
+        if (目标按名.has(项.name)) {
+            目标无重名 = false;
+            break;
+        }
+        目标按名.set(项.name, 项);
+    }
+    const 现按名 = new Map<string, any>();
+    let 现无重名 = true;
+    for (const e of 现明细) {
+        const 名 = String(e?.name ?? '');
+        if (现按名.has(名)) {
+            现无重名 = false;
+            break;
+        }
+        现按名.set(名, e);
+    }
+    const 集合对齐 = 目标无重名 && 现无重名 && 现明细.length === 全部新建.length
+        && 全部新建.every(项 => 现按名.has(项.name));
+    if (集合对齐) {
+        const 逐项等价 = (旧: any, 新: (typeof 全部新建)[number]) =>
+            旧.content === 新.content
+            && 旧.enabled !== false
+            && 旧.strategy?.type === 'selective'
+            && 字符串数组等价(旧.strategy?.keys, 新.strategy.keys)
+            && Number(旧.position?.order) === 新.position.order
+            && 防递归已齐(旧)
+            && 扩展标记已齐(旧, {
+                bifang: true,
+                bifangRole: '明细',
+                bifangName: 新.extra.bifangName,
+                bifangCold: Boolean((新.extra as any).bifangCold),
+            });
+        if (全部新建.every(项 => 逐项等价(现按名.get(项.name), 项)))
+            return;
+        const 全部非孤儿 = 现明细.every(旧 => !('extra' in 旧) || (旧.extra?.bifang === true && 取条目角色(旧) === '明细'));
+        if (全部非孤儿 && 全部新建.length > 0) {
+            await host.worldbook.update(wbName, wb => wb.map((entry: any) => {
+                const 名 = String(entry?.name ?? '');
+                if (!名.startsWith(明细条名前缀))
+                    return entry;
+                const 新 = 目标按名.get(名);
+                if (!新)
+                    return entry;
+                return {
+                    ...entry,
+                    name: 新.name,
+                    content: 新.content,
+                    enabled: true,
+                    probability: 100,
+                    strategy: {
+                        ...(entry.strategy ?? {}),
+                        type: 'selective' as const,
+                        keys: 新.strategy.keys,
+                        keys_secondary: entry.strategy?.keys_secondary ?? { logic: 'not_any' as const, keys: [] },
+                        scan_depth: entry.strategy?.scan_depth ?? 'same_as_global' as const,
+                    },
+                    position: { ...(entry.position ?? 位置模板), order: 新.position.order },
+                    recursion: { prevent_incoming: true, prevent_outgoing: true, delay_until: null },
+                    extra: { ...(entry.extra ?? {}), ...新.extra },
+                };
+            }));
+            return;
+        }
+    }
+
+    // 名单有增删、存在重名或存在 extra 缺失的旧孤儿：按名字前缀全删再重建（无旧明细时跳过空删）
+    if (现明细.length > 0)
+        await host.worldbook.remove(wbName, entry => String(entry?.name ?? '').startsWith(明细条名前缀));
     if (全部新建.length === 0)
         return;
     await host.worldbook.create(wbName, 全部新建);

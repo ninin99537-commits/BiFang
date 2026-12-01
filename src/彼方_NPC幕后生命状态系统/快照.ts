@@ -606,6 +606,37 @@ function 锚点之后的快照楼层(host: 快照宿主, anchorFloor: number): n
  *  > 这三条与上面"聊天未就绪不清索引"是一族：**都是"平台给不了原子性，于是靠顺序 + 读侧兜底"**。
  *  > 记在这里而不是 CHANGELOG —— 那是历史，这是给下一个改这段代码的人看的。
  */
+/** 增量孤儿清理水位（同一聊天首次写入全扫 0..anchor，后续仅扫上次水位到当前锚点的新增楼层） */
+let 孤儿清理水位: { 聊天: string; 锚点: number } | null = null;
+
+/** 清理被酒馆/MVU 继承到非索引楼层（尤其是奇数用户楼）上的彼方旧快照副本 */
+function 清理孤儿快照楼层(host: 快照宿主, anchorFloor: number, retained: number[], 强制全扫 = false): void {
+    const retainedSet = new Set(retained);
+    let 聊天: string | null = null;
+    try {
+        聊天 = host.chat.currentChatId?.() ?? null;
+    }
+    catch {
+        聊天 = null;
+    }
+    const 同聊续扫 = !强制全扫 && 聊天 !== null && 孤儿清理水位 !== null && 孤儿清理水位.聊天 === 聊天 && anchorFloor >= 孤儿清理水位.锚点;
+    const 起始 = 同聊续扫 ? Math.max(0, 孤儿清理水位!.锚点) : 0;
+    for (let fid = 起始; fid <= anchorFloor; fid++) {
+        if (retainedSet.has(fid))
+            continue;
+        try {
+            const fv = host.vars.get({ type: 'message', message_id: fid });
+            if (fv && Object.prototype.hasOwnProperty.call(fv, STORAGE_KEY))
+                host.vars.del(STORAGE_KEY, { type: 'message', message_id: fid });
+        }
+        catch {
+            // 楼层不存在或读取失败时忽略
+        }
+    }
+    if (聊天 !== null)
+        孤儿清理水位 = { 聊天, 锚点: anchorFloor };
+}
+
 function writeStateSnapshot(host: 快照宿主, data: 彼方数据, anchorFloor: number, processedFloor: number, consumeClearLayer: boolean, metaInput: 快照元数据 | null = null, 允许覆盖更新快照 = true): boolean {
     const meta = metaInput ?? loadMeta(host);
     if (!允许覆盖更新快照 && 锚点之后有快照(meta, anchorFloor)) {
@@ -658,6 +689,8 @@ function writeStateSnapshot(host: 快照宿主, data: 彼方数据, anchorFloor:
         console.error(`[彼方] 快照已写进楼层 #${anchorFloor}, 但索引没登记成功 —— 下次读回会跳过它`);
         return false;
     }
+    // 索引落盘成功后，顺手清掉被继承到非索引/用户楼层的旧副本（避免聊天文件随楼层线性膨胀）
+    清理孤儿快照楼层(host, anchorFloor, meta.快照楼层);
     console.info(`[彼方] 快照写入楼层 #${anchorFloor} (NPC=${Object.keys(payload.NPC).length}个: ${Object.keys(payload.NPC).join('、') || '(空)'}; 更新次数=${payload.统计?.更新次数}; 保留快照楼层=[${meta.快照楼层.join(',')}]${consumeClearLayer ? ', 清空层已生效清零' : ''})`);
     console.info(`[彼方] 本轮更新前名单: [${(data.名单 ?? []).join('、') || '(空)'}] → 更新后名单: [${(payload.名单 ?? []).join('、') || '(空)'}]`);
     host.events?.emit?.('bifang:updated', { floor: anchorFloor });
@@ -735,6 +768,7 @@ function clearAllData(host: 快照宿主): 清空结果 {
             // 楼层可能已不存在, 忽略
         }
     }
+    清理孤儿快照楼层(host, 当前楼层, [], true);
     const fresh = emptyMeta();
     fresh.清空层 = 当前楼层;
     // 元数据写不进去 = 清空层没生效, 状态会在下一轮被当成"没清过"; 提示由调用方统一出

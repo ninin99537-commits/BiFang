@@ -48,13 +48,25 @@ function 读取日志(host: 日志宿主): 落盘日志 | null {
  */
 function 写入日志(host: 日志宿主, 份: 落盘日志): boolean {
     try {
+        const 现有 = 读取日志(host);
+        const 下一楼层 = typeof 份.楼层 === 'number' && Number.isFinite(份.楼层) ? 份.楼层 : undefined;
+        if (
+            现有
+            && 现有.时间 === 份.时间
+            && 现有.请求 === 份.请求
+            && 现有.响应 === 份.响应
+            && (现有.错误 ?? '') === (份.错误 ?? '')
+            && 现有.楼层 === 下一楼层
+        ) {
+            return true;
+        }
         host.vars.update(variables => {
             variables[日志键] = {
                 时间: 份.时间,
                 请求: 份.请求,
                 响应: 份.响应,
                 ...(份.错误 ? { 错误: 份.错误 } : {}),
-                ...(typeof 份.楼层 === 'number' && Number.isFinite(份.楼层) ? { 楼层: 份.楼层 } : {}),
+                ...(下一楼层 !== undefined ? { 楼层: 下一楼层 } : {}),
             };
             return variables;
         }, { type: 'chat' });

@@ -25,10 +25,19 @@ captureConsole();
 let epoch = 0;
 let busy = false;
 let pendingLatest = false;
+let tickTimer: ReturnType<typeof setTimeout> | null = null;
+
+function clearPendingTick() {
+    if (tickTimer) {
+        clearTimeout(tickTimer);
+        tickTimer = null;
+    }
+}
 
 function invalidateWork() {
     epoch++;
     pendingLatest = false;
+    clearPendingTick();
     取消幕后更新();
 }
 
@@ -129,9 +138,17 @@ $(function () {
     host.events.onMessageReceived(message_id => {
         // 重roll/regenerate 的新消息到达: 取消待处理的删除刷新(更新完成后会自然同步)
         clearPendingRefresh();
-        handleMessageReceived(host, message_id).catch(error => {
-            console.error('[彼方] 消息处理失败:', error);
-        });
+        // 错峰防抖(1000ms，与烟火 1800ms / 剧情导演 2600ms 错开): 避开正文刚渲染完成的瞬间抢占主线程
+        clearPendingTick();
+        const ticket = epoch;
+        tickTimer = setTimeout(() => {
+            tickTimer = null;
+            if (ticket !== epoch)
+                return;
+            handleMessageReceived(host, message_id).catch(error => {
+                console.error('[彼方] 消息处理失败:', error);
+            });
+        }, 1000);
     });
     host.events.onMessageDeleted(() => {
         invalidateWork();

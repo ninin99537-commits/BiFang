@@ -729,14 +729,15 @@ const selectedNpcCard = computed<NpcStateCard | null>(() => {
 });
 
 watch(
-  () => data.value.NPC,
-  npcMap => {
+  () => Object.keys(data.value.NPC ?? {}).join('\0'),
+  () => {
+    const npcMap = data.value.NPC;
     if (!selectedNpc.value || !npcMap?.[selectedNpc.value]) {
       const first = Object.keys(npcMap ?? {})[0];
       selectedNpc.value = first ?? null;
     }
   },
-  { immediate: true, deep: true },
+  { immediate: true },
 );
 
 function openNpc(name: string) {
