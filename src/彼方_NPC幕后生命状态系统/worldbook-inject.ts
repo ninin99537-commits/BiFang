@@ -1,6 +1,6 @@
 import type { Host } from './host';
 // 依赖按实际用到的符号具名导入(形态守卫见 tests/no-bundle-artifacts.test.ts)
-import { buildInjectionPrompt, 渲染明细正文, 渲染明细表, 渲染明细头, 渲染明细尾 } from './prompts';
+import { buildInjectionPrompt, 渲染冷档案正文, 渲染明细正文, 渲染明细表, 渲染明细头, 渲染明细尾 } from './prompts';
 import type { 逐轮上下文 } from './prompts';
 import { ACU_BLOCKED_KEYWORDS, BIFANG_HEAD_ENTRY_NAME, BIFANG_ROLE_KEY, BIFANG_TAIL_ENTRY_NAME, BIFANG_WORLDBOOK_ENTRY_NAME, isBifangEntry, sanitizeBifangEntryName, 取条目角色, 是概要条, 是明细头, 是明细头或尾, 是明细尾 } from './彼方条目';
 import { 世界书关键词们 } from './提及';
@@ -9,7 +9,7 @@ import type { 彼方数据 } from './快照';
 import type { 世界书写入目标 } from './settings';
 import { getSettings } from './settings';
 import { loadData } from './快照';
-import { 是休眠 } from './卡字段';
+import { 是休眠, 是自动休眠 } from './卡字段';
 import { 串行写世界书 } from '../共用/世界书锁';
 
 /**
@@ -102,7 +102,8 @@ async function syncNpcStatesWorldbook(host: Pick<Host, 'worldbook'> & { persona?
     }
     return await 串行写世界书(wbName, async () => {
     const npcEntries = Object.entries(data.NPC ?? {}).filter(([, 卡]) => !是休眠(卡));
-    if (npcEntries.length === 0) {
+    const 自动休眠条目 = Object.entries(data.NPC ?? {}).filter(([, 卡]) => 是自动休眠(卡));
+    if (npcEntries.length === 0 && 自动休眠条目.length === 0) {
         // 空名单 = 一条都不该留。`isBifangEntry` 覆盖全部种类（概要/头/明细/尾）。
         //
         // ⚠ P14：这里**必须**是"全删"，而不是"只删明细" —— 否则空名单之后会残留
@@ -115,33 +116,18 @@ async function syncNpcStatesWorldbook(host: Pick<Host, 'worldbook'> & { persona?
         ...上下文,
         剧情时间: 上下文.剧情时间 ?? String(data?.剧情时间 ?? ''),
         主角名: 上下文.主角名 ?? host.persona?.name?.() ?? '',
+        ...(自动休眠条目.length > 0 ? { 自动休眠: 自动休眠条目 } : {}),
     };
     const content = buildInjectionPrompt(npcEntries, 本轮上下文);
 
-    // ── P14：明细表的表头 + 行（管道化）──
-    //
-    //  ⚠ **零列（表头为空）→ 头/尾/明细全部不产出**（判据 H14）。
-    //    理由：空表头 + 有行 = **列全错位**；零列说明数据已经坏了，
-    //    **不输出比输出一个坏表安全**（规矩 ㉑：宁可不写，也不写错的）。
-    //
-    //  ⚠⚠ **但概要照常写**（这一条是第一版写错的地方）：
-    //    H14 说的是"头/尾/明细不产出"，**不是"整块彼方条目全删"**。
-    //    概要是五项概览（锚点/位置/当前在做/接下来想做），与明细表的列**无关** ——
-    //    一张只有 `位置` 的卡，它**仍然该出现在概要里**（那正是概要存在的意义）。
-    //    第一版这里 `remove(isBifangEntry); return;` 把概要也删了，
-    //    于是"极简卡"连概览都消失 —— 那是比"没有明细"更重的信息丢失。
-    //
-    //  ⚠ 另一个副作用（同一处，测试抓到的真缺陷）：提前 `return` 会**跳过所有写盘**，
-    //    于是 `create` 抛的错再也不会冒到调用方 → `报告世界书失败` 一次都不打 →
-    //    **世界书写入失败被静默吞掉**（`bifang-worldbook-failure-report` 的
-    //    "写入档炸 → 恰好一条" 从 1 变 0，就是这么来的）。
-    //    ⇒ 零列只影响"要不要写头/尾/明细"，**不影响概要那条写盘路径**。
-    const 明细表 = 渲染明细表(npcEntries, 本轮上下文);
+    const 明细表 = npcEntries.length > 0 ? 渲染明细表(npcEntries, 本轮上下文) : null;
+    const 冷档案内容们 = 自动休眠条目.map(([名, 卡]) => 渲染冷档案正文(名, 卡 ?? {}, 本轮上下文));
     // 日志页「彼方写入世界书的内容」记录: 与写入条目的内容完全一致(同一个渲染函数),
-    // 顺带记下概要与明细的体积统计, 方便玩家判断给主 AI 注入了多少字
+    // 顺带记下概要与明细（含自动休眠冷档案）的体积统计, 方便玩家判断给主 AI 注入了多少字
     const 概要字数 = content.length;
-    const 明细条数 = 明细表 ? 明细表.行们.length : 0;
-    const 明细字数 = 明细表 ? 明细表.行们.reduce((总, 行) => 总 + 行.length, 0) : 0;
+    const 明细条数 = (明细表 ? 明细表.行们.length : 0) + 冷档案内容们.length;
+    const 明细字数 = (明细表 ? 明细表.行们.reduce((总, 行) => 总 + 行.length, 0) : 0)
+        + 冷档案内容们.reduce((总, 文) => 总 + 文.length, 0);
     const 头尾字数 = 明细表 ? 渲染明细头(明细表.表头).length + 渲染明细尾().length : 0;
     useMainPromptStore().record(content, {
         概要字数,
@@ -400,19 +386,14 @@ async function syncNpcStatesWorldbook(host: Pick<Host, 'worldbook'> & { persona?
             // ⚠ P21：用新谓词 —— `取条目角色` 对真机孤儿返回 undefined，会漏删
             return 是明细头或尾(e);
         });
-        // 明细条也要清（否则行还在、表头没了 = 更坏）
-        await host.worldbook.remove(wbName, (e: any) => String(e?.name ?? '').startsWith(明细条名前缀));
+        // 无活跃明细且无自动休眠冷档案时，一并清掉所有明细条；若还有冷档案，交给下方 同步明细条 统一先删后建
+        if (自动休眠条目.length === 0)
+            await host.worldbook.remove(wbName, (e: any) => String(e?.name ?? '').startsWith(明细条名前缀));
     }
 
-    // ── N 条明细（每人一条绿灯，按 NPC 名字激活）──
-    //
-    //  ⚠ **per-NPC 条目必须保留** —— 合并成一条大表会丢「按 NPC 名字激活」（P6 的成果）。
-    //    本批只把每条明细的"列名"换成头条目里那一行表头，条目结构不动。
-    //
-    //  ⚠ **零列时不建明细**（H14）：上面已经把头/尾/明细清干净了，
-    //    这里再建一遍就等于"清完又造回来"—— 那是本批最容易写错的一处顺序。
-    if (明细表)
-        await 同步明细条(host, wbName, npcEntries, 本轮上下文, 明细表);
+    // ── N 条活跃明细 + M 条自动休眠绿灯冷档案（每人一条绿灯，按 NPC 名字激活）──
+    if (明细表 || 自动休眠条目.length > 0)
+        await 同步明细条(host, wbName, npcEntries, 本轮上下文, 明细表, 自动休眠条目, 冷档案内容们);
     });
 }
 
@@ -516,7 +497,9 @@ async function 同步明细条(
     wbName: string,
     卡们: Array<[string, any]>,
     上下文: 逐轮上下文,
-    明细表: { 表头: string; 行们: string[] },
+    明细表: { 表头: string; 行们: string[] } | null,
+    自动休眠卡们: Array<[string, any]> = [],
+    冷档案内容们: string[] = [],
 ) {
     // ── 明细的 order 基准：**固定 100000**，不再从"旧条"的 position 推（P14）──
     //
@@ -592,41 +575,50 @@ async function 同步明细条(
     //   撞车概率 8 位 = 3×10⁻⁷（50 人），真撞了就接受同名，不再加长。
     //   理由：任何"看同批状态"的兜底都会让名字随同批别人变化（判据 9'①③ 禁止），
     //   而且会让同一角色在不同聊天里名字不同（跨聊天改名，比撞车更难查）。
-    const 明细们 = 卡们.map(([名, 卡], i) => ({
+    const 明细们 = 明细表
+        ? 卡们.map(([名, 卡], i) => ({
+            name: 明细条目名(名),
+            // P14：明细行改用**预渲染的管道行**（`渲染明细表` 里已按并集 + `—` 占位算好）。
+            // 行数与 `卡们` 一一对应（同一份 `npcEntries` 算出来的），所以 `i` 能对上。
+            content: 明细表.行们[i] ?? 渲染明细正文(名, 卡 ?? {}, 上下文),
+            enabled: true,
+            probability: 100,
+            strategy: {
+                type: 'selective' as const,
+                // ⚠ P6（2026-11-25）：keys 用 `世界书关键词们`（全名 + 曾用名 + **拆出的各段**），
+                //   不是 `别名们` —— 否则「玛丽亚·希尔」只有全名，正文写「希尔」匹配不上、明细永不激活。
+                //   两者并行的理由见 `提及.ts` 里 `世界书关键词们` 的注释（`别名们` 被 `记录提及` 用着，已冻结）。
+                keys: 世界书关键词们(名, 卡),
+                keys_secondary: { logic: 'not_any' as const, keys: [] },
+                scan_depth: 'same_as_global' as const,
+            },
+            // 明细占 100001…100000+N（头占 100000，尾在 100000+N+1）—— 判据 H1
+            position: { ...位置模板, order: 基准序 + 1 + i },
+            recursion: { prevent_incoming: true, prevent_outgoing: true, delay_until: null },
+            extra: { bifang: true, bifangRole: '明细', bifangName: 名 },
+        }))
+        : [];
+    // 自动休眠角色的绿灯冷档案：排在明细尾条目（基准序 + 卡们.length + 1）之后，绝不夹进明细表头尾之间
+    const 冷档案基准序 = 基准序 + 卡们.length + 2;
+    const 冷档案们 = 自动休眠卡们.map(([名, 卡], i) => ({
         name: 明细条目名(名),
-        // P14：明细行改用**预渲染的管道行**（`渲染明细表` 里已按并集 + `—` 占位算好）。
-        // 行数与 `卡们` 一一对应（同一份 `npcEntries` 算出来的），所以 `i` 能对上。
-        content: 明细表.行们[i] ?? 渲染明细正文(名, 卡 ?? {}, 上下文),
+        content: 冷档案内容们[i] ?? 渲染冷档案正文(名, 卡 ?? {}, 上下文),
         enabled: true,
         probability: 100,
         strategy: {
             type: 'selective' as const,
-            // ⚠ P6（2026-11-25）：keys 用 `世界书关键词们`（全名 + 曾用名 + **拆出的各段**），
-            //   不是 `别名们` —— 否则「玛丽亚·希尔」只有全名，正文写「希尔」匹配不上、明细永不激活。
-            //   两者并行的理由见 `提及.ts` 里 `世界书关键词们` 的注释（`别名们` 被 `记录提及` 用着，已冻结）。
             keys: 世界书关键词们(名, 卡),
             keys_secondary: { logic: 'not_any' as const, keys: [] },
-            // ⚠ **跟随 ST 全局扫描深度**（用户 2026-11-25 当面裁定：「扫描深度不要了吧？直接跟随全局就好」）
-            //
-            //  原来写死 `2`（= 只看最近 2 条消息）。改成 `same_as_global` 之后由酒馆的
-            //  世界书全局设置决定 —— 用户在世界书面板里调一处，所有条目一起变。
-            //
-            //  ⚠ **这一改治不了"长聊天丢明细"**（需求位 #166 真机实测）：
-            //    那件事的真因是**世界书预算裁剪** —— selective 的明细先被裁、constant 的概要后掉。
-            //     末1层 / 20万预算 → 120,642 字，7 条明细，概要 ✅
-            //     末1层 / 3.2万预算 →  24,982 字，0 条明细，概要也没了
-            //     全聊39层 / 100万   →  27,001 字，0 条明细，概要 ✅（预算按聊天规模算，100 万也没用）
-            //    所以别把这条改动说成"修复了丢明细"，那是另一件事，且是 ST 的行为不是我们的逻辑。
             scan_depth: 'same_as_global' as const,
         },
-        // 明细占 100001…100000+N（头占 100000，尾在 100000+N+1）—— 判据 H1
-        position: { ...位置模板, order: 基准序 + 1 + i },
+        position: { ...位置模板, order: 冷档案基准序 + i },
         recursion: { prevent_incoming: true, prevent_outgoing: true, delay_until: null },
-        extra: { bifang: true, bifangRole: '明细', bifangName: 名 },
+        extra: { bifang: true, bifangRole: '明细', bifangName: 名, bifangCold: true },
     }));
-    if (明细们.length === 0)
+    const 全部新建 = [...明细们, ...冷档案们];
+    if (全部新建.length === 0)
         return;
-    await host.worldbook.create(wbName, 明细们);
+    await host.worldbook.create(wbName, 全部新建);
 }
 
 /**

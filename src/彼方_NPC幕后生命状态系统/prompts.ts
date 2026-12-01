@@ -1018,6 +1018,8 @@ export type 逐轮上下文 = {
     生理监测?: boolean;
     /** 主角名（用于识别「接下来想做」里明确指向主角的主动联络打算） */
     主角名?: string;
+    /** 因长期沉寂进入自动休眠的 NPC（不在幕后更新，但在主 AI 概要末尾保留极简身份索引，防主 AI 彻底失忆） */
+    自动休眠?: [string, Record<string, any>][];
 };
 
 /**
@@ -1446,8 +1448,61 @@ function 渲染主动交汇提示(npcEntries: [string, Record<string, any>][], �
     return `【可能主动交汇】（以下幕后人物有临近约定或主动联络打算，剧情合适时可自然触发其来访/传信，不必硬凑）：\n${行们.join('\n')}`;
 }
 
+/** 自动休眠 NPC 的冷档案只保留不会随时间过期的持久信息（严禁注入过期的当前在做/位置/生活状态/衣着） */
+const 冷档案列名 = new Set([
+    '锚点',
+    '年龄/生日',
+    '关键事件',
+    '人际',
+    '对主角好感',
+    '对主角情欲',
+    '与主角名分',
+    '关系标签',
+    '对主角态度',
+    '对主角立场',
+]);
+
+/** 去掉身份锚点末尾括号里的常规作息，供主 AI 概要里的自动休眠极简索引使用 */
+function 简写身份锚点(卡: Record<string, any>): string {
+    const 锚点 = 注入取值(卡?.['身份锚点']);
+    if (!锚点)
+        return '';
+    const 去作息 = 锚点.replace(/\s*[（(][^）)]*[）)]\s*$/, '').trim();
+    return 去作息 || 锚点;
+}
+
+/**
+ * 自动休眠 NPC 在主 AI 常驻概要末尾的极简点名块（仅在存在自动休眠角色时产出，空时 0 字符）：
+ * 只给「名字 + 简短身份」，不给过期的动作/位置；让主 AI 仍记得世界里有这些人，需要时可自然写回场。
+ */
+function 渲染自动休眠索引(自动休眠: [string, Record<string, any>][] | undefined): string {
+    if (!Array.isArray(自动休眠) || 自动休眠.length === 0)
+        return '';
+    const 行们 = 自动休眠.map(([名, 卡]) => {
+        const 简 = 简写身份锚点(卡 ?? {});
+        return 简 ? `- ${注入取值(名)}：${简}` : `- ${注入取值(名)}`;
+    });
+    return `【久未露面·已暂停幕后追踪】（以下人物因长期未在正文出现，已暂停幕后状态推演；此处仅记身份简况供保持世界记忆，不代表其当下动作。剧情合适时可自然提及或安排重逢，其当前行踪与近况由正文自然衔接；正文/输入提到其名时会激活旧日冷档案）：\n${行们.join('\n')}`;
+}
+
+/**
+ * 自动休眠 NPC 的绿灯冷档案（按名字/曾用名激活，平时 0 token）：
+ * 仅含持久记忆（身份锚点 / 年龄生日 / 关键事件 / 人际 / 立场或恋爱名分），不含过期的当前在做/位置/生活状态。
+ */
+function 渲染冷档案正文(名: string, 卡: Record<string, any>, 上下文: 逐轮上下文 = {}): string {
+    const 行们 = 注入表列
+        .filter(列 => 冷档案列名.has(列.列))
+        .map(列 => ({ 列: 列.列, 值: 列.取(卡 ?? {}, 名, 上下文) }))
+        .filter(项 => 项.值);
+    const 首 = `【幕后冷档案·${名}】（该人物因久未露面已暂停幕后追踪；以下仅保留不会随时间过期的旧日档案供衔接记忆，其当下位置、衣着与正在做的事由正文自然决定）`;
+    if (行们.length === 0)
+        return 首;
+    return [首, ...行们.map(项 => `${项.列}：${项.值}`)].join('\n');
+}
+
 function buildInjectionPrompt(npcEntries: [string, Record<string, any>][], 上下文: 逐轮上下文 = {}) {
     const 主动交汇 = npcEntries.length > 0 ? 渲染主动交汇提示(npcEntries, 上下文) : '';
+    const 自动休眠索引 = 渲染自动休眠索引(上下文.自动休眠);
     const 注入段: 段[] = [
         {
             名: '世界书条目前缀',
@@ -1471,6 +1526,11 @@ function buildInjectionPrompt(npcEntries: [string, Record<string, any>][], 上�
             当: () => !!主动交汇,
             正文: () => 主动交汇,
         },
+        {
+            名: '自动休眠索引',
+            当: () => !!自动休眠索引,
+            正文: () => 自动休眠索引,
+        },
     ];
     // ⚠ 原来三段用 \n 拼接（`sections.join('\\n')`），段表也必须用 \n ——
     //    不能用 渲染段表 的默认空串拼接（那会把前缀和引导句黏在一起）。
@@ -1481,7 +1541,7 @@ function buildInjectionPrompt(npcEntries: [string, Record<string, any>][], 上�
         .join('\n');
 }
 
-export { BIFANG_ENTRY_CONTENT_PREFIX, buildInjectionPrompt, buildUpdateMessages, 渲染主动交汇提示, 渲染明细正文, 渲染概要正文, 渲染注入表, 渲染明细表, 渲染明细头, 渲染明细尾, 明细开始标记, 明细结束标记, 明细列, 明细不重复列 };
+export { BIFANG_ENTRY_CONTENT_PREFIX, buildInjectionPrompt, buildUpdateMessages, 渲染主动交汇提示, 渲染自动休眠索引, 渲染冷档案正文, 渲染明细正文, 渲染概要正文, 渲染注入表, 渲染明细表, 渲染明细头, 渲染明细尾, 明细开始标记, 明细结束标记, 明细列, 明细不重复列 };
 export type { 提示词段, 提示词形状 };
 
 
