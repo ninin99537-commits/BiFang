@@ -30,7 +30,7 @@ export type 卡片体检结果 = {
  * ② 已达归档门槛但仍积压「待归档事件」
  * ③ 旧字段里残留可能已跨天的相对时间词（今天/明天/今晚/稍后等）
  */
-export function 计算卡片体检(数据: 彼方数据, 沉寂阈值 = 30): 卡片体检结果 {
+export function 计算卡片体检(数据: 彼方数据, 沉寂阈值 = 60): 卡片体检结果 {
   const 沉寂名单: Array<{ 名: string; 距今楼层: number }> = [];
   const 待归档名单: string[] = [];
   const 过期词名单: Array<{ 名: string; 字段们: string[] }> = [];
@@ -192,8 +192,8 @@ export function 建仪表盘面板(源: {
   const 可拖动 = computed(() => npcList.value.length >= 2);
   const 体检 = computed(() => {
     const 阈值 = 源.自动休眠楼层?.value;
-    // 玩家把自动休眠设为 0 时，体检条仍默认用 30 层作为“可手动休眠”建议线
-    return 计算卡片体检(数据.value, 阈值 && 阈值 > 0 ? 阈值 : 30);
+    // 玩家把自动休眠设为 0 时，体检条仍默认用 60 层（约 30 轮对话）作为“可手动休眠”建议线
+    return 计算卡片体检(数据.value, 阈值 && 阈值 > 0 ? 阈值 : 60);
   });
   function 切换休眠(名: string) {
     const 结果 = 变更切换休眠(数据.value, 名, 源.建变更());

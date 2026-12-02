@@ -5,6 +5,7 @@
 // 它们不碰平台(不需要宿主), 只做纯数据变换 —— 所以能单独读、单独验证。
 
 import { 合并, 回写人际近况 } from './卡合并';
+import { 是休眠 } from './卡字段';
 import { parseStoryTimeRange } from './剧情时间';
 import { 认出NPC } from './模型请求';
 import { 读取台账, 未回票编号, 新建台账诊断, 待核对事务 } from './事务台账';
@@ -247,9 +248,9 @@ function applyUpdate(data: 彼方数据, parsed: Record<string, any> | null, pla
     if (skippedNewNpcs.length > 0) {
         console.info(`[彼方] 「自动建档」已关闭, 本次跳过新角色(未建档): ${skippedNewNpcs.join('、')}`);
     }
-    // 已追踪但本次整卡未被 AI 返回的 NPC: 警告(增量更新下核心三字段应每次必返, 整卡省略=状态停留旧值——
-    // 如大幅时间跳跃时 AI 只更新了部分 NPC, 其余卡会停留在上次日期)
-    const notUpdatedNpcs = newData.名单.filter((name: string) => !updatedNames.includes(name) && !removedNpcs.includes(name));
+    // 已追踪且未休眠、但本次整卡未被 AI 返回的 NPC: 警告(增量更新下核心四字段应每次必返, 整卡省略=状态停留旧值——
+    // 休眠中的 NPC 本轮本来就不发给模型, 不算漏更新)
+    const notUpdatedNpcs = newData.名单.filter((name: string) => !updatedNames.includes(name) && !removedNpcs.includes(name) && !是休眠(newData.NPC[name]));
     if (notUpdatedNpcs.length > 0) {
         console.warn(`[彼方] 以下已追踪NPC本次整卡未返回(状态保持旧值, 剧情已推进时可能漏更新): ${notUpdatedNpcs.join('、')}`);
     }

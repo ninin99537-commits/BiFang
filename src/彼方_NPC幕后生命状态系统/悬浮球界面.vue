@@ -1780,7 +1780,7 @@ provide(仪表盘面板键, 建仪表盘面板({
   数据: data,
   更新中: updating,
   自动建档: autoTrackEnabled,
-  自动休眠楼层: computed(() => settings.value.更新.自动休眠楼层 ?? 30),
+  自动休眠楼层: computed(() => settings.value.更新.自动休眠楼层 ?? 60),
   头像色号,
   newNpcName,
   openAddDialog,
