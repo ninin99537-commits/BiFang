@@ -233,3 +233,83 @@ export function 时间提示(_worldbook: string, reply: string, context: string)
         return fromReply;
     return extractFrom(context);
 }
+
+/** 解析中文/阿拉伯月日数字（1~31），供特殊纪年正文（如「开元二十二年·十月二十二日☆05:45-07:10」）沿用上轮年份算跨度用 */
+function 解析中文数(文本: string): number | null {
+    const 净 = String(文本 ?? '').replace(/^初/, '').trim();
+    if (!净)
+        return null;
+    if (/^\d+$/.test(净)) {
+        const n = Number(净);
+        return Number.isFinite(n) ? n : null;
+    }
+    if (净 === '正')
+        return 1;
+    if (净 === '冬')
+        return 11;
+    if (净 === '腊')
+        return 12;
+    if (净 === '廿')
+        return 20;
+    if (净 === '卅')
+        return 30;
+    const 位表: Record<string, number> = { 零: 0, 〇: 0, 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9 };
+    if (净.startsWith('廿')) {
+        const 尾 = 净.slice(1);
+        return 尾 in 位表 ? 20 + 位表[尾] : null;
+    }
+    if (净.startsWith('卅')) {
+        const 尾 = 净.slice(1);
+        return 尾 in 位表 ? 30 + 位表[尾] : null;
+    }
+    const 十位下标 = 净.indexOf('十');
+    if (十位下标 === -1)
+        return 净.length === 1 && 净 in 位表 ? 位表[净] : null;
+    const 左 = 净.slice(0, 十位下标);
+    const 右 = 净.slice(十位下标 + 1);
+    const 十 = 左 === '' ? 1 : (左 in 位表 ? 位表[左] : -1);
+    const 个 = 右 === '' ? 0 : (右 in 位表 ? 位表[右] : -1);
+    if (十 < 0 || 个 < 0)
+        return null;
+    return 十 * 10 + 个;
+}
+
+/**
+ * 当 `时间提示` 只提取到「仅时分」（如古代/奇幻年号写法 `开元二十二年·十月二十二日☆05:45-07:10` 未带数字年份），
+ * 若最新 `time:` 行里写明了中文/数字月日，且上一轮快照已有明确数字年份（如 `0734-10-21`），
+ * 则沿用上轮年份拼出完整时刻供**跨度估算与视图判定**使用（不进权威提示段、不自创年份）。
+ * 纯 `time: 20:30`（无月日）或上轮无年份时一律返回空串。
+ */
+export function 补全中文月日时间(reply: string, 参考剧情时间: string, 仅时分: string): string {
+    if (!reply || !参考剧情时间 || !/^\d{2}:\d{2}$/.test(仅时分))
+        return '';
+    // 从上一轮剧情时间（取结束端）提取已有数字年份与月份
+    const 旧日期们 = [...String(参考剧情时间).matchAll(/(\d{3,6})[-/.](\d{1,2})[-/.](\d{1,2})/g)];
+    if (旧日期们.length === 0)
+        return '';
+    const [, 旧年串, 旧月串] = 旧日期们[旧日期们.length - 1];
+    const 旧年 = Number(旧年串);
+    const 旧月 = Number(旧月串);
+    if (!Number.isFinite(旧年) || !Number.isFinite(旧月))
+        return '';
+
+    // 优先看最后一条 time: 行，避免正文叙事中顺口提到的历史日期干扰
+    const timeLines = [...reply.matchAll(/time:([^\n]*)/gi)].map(m => m[1]);
+    const 扫描串 = timeLines.length > 0 ? timeLines[timeLines.length - 1] : '';
+    if (!扫描串)
+        return '';
+    const 月日匹配 = [...扫描串.matchAll(/([正冬腊一二三四五六七八九十\d]{1,3})月(初?[一二三四五六七八九十廿卅\d]{1,3})(?:日|号)?/g)];
+    if (月日匹配.length === 0)
+        return '';
+    const [, 月词, 日词] = 月日匹配[月日匹配.length - 1];
+    const 月 = 解析中文数(月词);
+    const 日 = 解析中文数(日词);
+    if (月 === null || 日 === null || 月 < 1 || 月 > 12 || 日 < 1 || 日 > 31)
+        return '';
+
+    // 跨年衔接：上轮在 11/12 月且本轮到了 1/2 月 → 年份 +1，保持原年份位数补零
+    const 补年 = 旧月 >= 11 && 月 <= 2 ? 旧年 + 1 : 旧年;
+    const 年串 = String(补年).padStart(旧年串.length, '0');
+    const pad2 = (n: number) => String(n).padStart(2, '0');
+    return `${年串}-${pad2(月)}-${pad2(日)} ${仅时分}`;
+}

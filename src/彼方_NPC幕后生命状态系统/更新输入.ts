@@ -5,7 +5,7 @@
 
 // 依赖按实际用到的符号具名导入(形态守卫见 tests/no-bundle-artifacts.test.ts)
 import { buildUpdateMessages } from './prompts';
-import { 名字出现, 上下文, 最近回复, 正文过滤, 时间提示, 时间跳跃, 追踪NPC } from './聊天取料';
+import { 名字出现, 上下文, 最近回复, 正文过滤, 时间提示, 时间跳跃, 补全中文月日时间, 追踪NPC } from './聊天取料';
 import { 剧情跨度 } from './剧情时间';
 import { getPersonaTextForNpc, 建世界书索引, 读取世界书段 } from './worldbook';
 import { 压缩记忆回溯 } from './记忆回溯';
@@ -169,7 +169,8 @@ export async function 收集本轮输入(参数: 取料参数) {
     // 算不出来时**显式标注跳过**, 绝不当成 0 —— 当成 0 会让模型以为"刚刚才过", 比不算更糟。
     // 空值分支也保留同一个前缀句式("距上次更新已过"), 只是内容写"跳过（无时间）"——
     // 三个分支句式一致, 验收在注入里一眼能看出"这一步走了, 只是没算出时间", 而不是"这行没了"。
-    const spanResult = 剧情跨度(data.剧情时间, storyTimeHint);
+    const 跨度基准时刻 = storyTimeHint || (仅时分提示 ? 补全中文月日时间(reply, data.剧情时间 ?? '', 仅时分提示) : '');
+    const spanResult = 剧情跨度(data.剧情时间, 跨度基准时刻);
     const storySpan = spanResult ? spanResult.文本 : '跳过（无时间）';
     // 批1.5·方案0: 从最近几份楼层快照 diff 出"近期轨迹"。
     // 轨迹是**独立注入段**(不是注入表的一列), 用来告诉模型"过去几层谁变了什么方向" ——
@@ -208,8 +209,8 @@ export async function 收集本轮输入(参数: 取料参数) {
             确保周期长度,
         });
         currentCards[name] = 卡视图(oldCard, {
-            // 优先用本轮从正文提取的时刻做催更/攒批判定，没有才退回上一轮剧情时间（避免跨饭点/跨天时催更慢一轮）
-            剧情时间: 本轮剧情时刻 || data.剧情时间,
+            // 优先用本轮从正文提取的时刻（含年号+中文月日沿用上轮年份的跨度时刻）做催更/攒批判定，没有才退回上一轮剧情时间
+            剧情时间: 跨度基准时刻 || data.剧情时间,
             // 非出场、非刚唤醒且全局跨度为短档(≤6h)时省略未触发归档的「往事」，保住更新 AI 有效上下文
             精简往事: !inSceneHint.includes(name) && !本轮唤醒集合.has(name) && spanResult?.档 === '短',
         });
@@ -266,7 +267,7 @@ export async function 收集本轮输入(参数: 取料参数) {
     // 这是交接说明里「逐 NPC 跨度只写不读」那笔债的消费方。清空(清空全部)会删掉所有卡, 所以不会跨清空层算。
     const 久未更新: { 名: string; 跨度: string }[] = [];
     for (const name of Object.keys(currentCards)) {
-        const 个人 = 剧情跨度(data.NPC[name]?.['最后剧情时刻'], storyTimeHint);
+        const 个人 = 剧情跨度(data.NPC[name]?.['最后剧情时刻'], 跨度基准时刻);
         if (!个人 || 个人.档 === '短')
             continue;
         if (spanResult && 个人.小时 - spanResult.小时 < 6)
