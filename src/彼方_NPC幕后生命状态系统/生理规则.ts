@@ -614,6 +614,29 @@ const CYCLE_STAGE_INFLUENCE = {
     '排卵期': '排卵期性欲高涨、情绪积极、更主动',
     '黄体期': '黄体期情绪趋于平稳, 略感倦怠(经前阶段)',
 };
+/** 生理周期是否为幼年期/未初潮（无月经周期，不向主 AI 渲染生理周期与周期影响，避免画风违和及旧体虚描述焊死） */
+const 幼年期周期正则 = /(?:幼年|未初潮|儿童期|未发育)/;
+function 是幼年期周期(卡: Record<string, any> | null | undefined): boolean {
+    return 幼年期周期正则.test(String(卡?.['生理周期'] ?? '').trim());
+}
+/** 非恋爱对象向主 AI 注入「周期影响」时过滤掉性欲/发情类暗示短语，保留腹痛/疲惫/情绪积极等中性身体状态 */
+const 性欲暗示词正则 = /(?:性欲|情欲|发情|欲求|性冲动|性致|渴望亲密)/;
+function 渲染注入周期影响(卡: Record<string, any> | null | undefined, 是恋爱: boolean): string {
+    if (!卡 || typeof 卡 !== 'object' || 是幼年期周期(卡))
+        return '';
+    const 原文 = String(卡['周期影响'] ?? '').trim();
+    if (!原文)
+        return '';
+    if (是恋爱)
+        return 原文;
+    if (!性欲暗示词正则.test(原文))
+        return 原文;
+    const 片段们 = 原文
+        .split(/[、，,；;]+/)
+        .map(s => s.trim())
+        .filter(s => s && !性欲暗示词正则.test(s));
+    return 片段们.join('、');
+}
 /** 「周期影响」文本是否描述的是某个普通周期阶段(月经期/卵泡期/排卵期/黄体期) */
 const CYCLE_STAGE_INFLUENCE_RE = /(月经期|卵泡期|排卵期|黄体期|经前期)/;
 /**
@@ -1032,6 +1055,8 @@ export {
     cycleStageName,
     CYCLE_STAGE_INFLUENCE,
     CYCLE_STAGE_INFLUENCE_RE,
+    是幼年期周期,
+    渲染注入周期影响,
     correctPhysioByStoryTime,
     PREGNANCY_KNOWN_UNKNOWN,
     PREGNANCY_KNOWN_SUSPECT,

@@ -44,6 +44,8 @@ export type 合并语境 = {
     钩子: 钩子档位;
     /** 生理监测关着: AI 路径下不推进生理、也不接受模型返回的生理字段(数据留着, 只是停) */
     生理关闭?: boolean;
+    /** 当前玩家/主角名（用于过滤误写进「人际关系」的主角条目，不占 3 人名额） */
+    主角名?: string;
 };
 
 /** 列表型字段(近期关键事件 / 恋爱态度)的条目分隔符(硬分隔符): 「；」「;」换行
@@ -258,10 +260,26 @@ function 事件去重列表(items: string[], 今天 = ''): string[] {
     const parse = (item: string) => {
         // 认日期走 开头日期(统一成 YYYY-MM-DD): 「0137-8-4」与「0137-08-04」是同一天, 去重时要认成一样
         const 头 = 开头日期(item, 今天);
+        const 去头 = String(头 ? item.slice(头.长度) : item)
+            .replace(/^\s*(?:\d{1,2}:\d{2}|[子丑寅卯辰巳午未申酉戌亥][初正末]?|清晨|早间|上午|中午|午后|下午|傍晚|晚间|深夜)\s*/g, '');
         return {
             date: 头?.日期 ?? '',
-            body: String(头 ? item.slice(头.长度) : item).replace(/[\s，。！？、；;,.!?：:的了需]/g, ''),
+            body: 去头.replace(/[\s，。！？、；;,.!?：:的了需]/g, ''),
         };
+    };
+    const bigramOverlap = (a: string, b: string) => {
+        if (a.length < 10 || b.length < 10)
+            return false;
+        const setA = new Set<string>();
+        for (let i = 0; i < a.length - 1; i++) setA.add(a.slice(i, i + 2));
+        const setB = new Set<string>();
+        for (let i = 0; i < b.length - 1; i++) setB.add(b.slice(i, i + 2));
+        let shared = 0;
+        for (const bg of setA) {
+            if (setB.has(bg)) shared++;
+        }
+        const minSize = Math.min(setA.size, setB.size);
+        return shared >= 10 && minSize > 0 && shared / minSize >= 0.5;
     };
     const longestCommonSubstringLength = (a: string, b: string) => {
         if (!a || !b)
@@ -290,7 +308,9 @@ function 事件去重列表(items: string[], 今天 = ''): string[] {
             if (!candidate.date || candidate.date !== prior.date)
                 return false;
             const shorter = Math.min(candidate.body.length, prior.body.length);
-            return shorter > 0 && longestCommonSubstringLength(candidate.body, prior.body) / shorter >= 0.6;
+            if (shorter > 0 && longestCommonSubstringLength(candidate.body, prior.body) / shorter >= 0.6)
+                return true;
+            return bigramOverlap(candidate.body, prior.body);
         });
         if (duplicateIndex === -1) {
             result.push(item);
@@ -362,6 +382,33 @@ function 迁移旧字段名(卡: Record<string, any> | undefined): Record<string
  * 没超限时**原样返回**，不重拼 —— 免得只因为过了一遍合并就改写了分隔符。
  * 两条写入路径（模型增量 / 玩家整份）都走这里，与 近期关键事件 同一口径。
  */
+/**
+ * 过滤掉误写入「人际关系」的主角条目（规则要求「主角不写在这里」，但模型常会把主角塞进 3 人名额里）。
+ * 仅移除对象名精确等于「主角」或当前主角名的条目，其余原样保留；全部被过滤时返回空串。
+ */
+export function 过滤人际主角(文本: string, 主角名?: string): string {
+    const 原文 = String(文本 ?? '').trim();
+    if (!原文)
+        return '';
+    const 禁用名 = new Set<string>(['主角']);
+    const 净主角名 = String(主角名 ?? '').trim();
+    if (净主角名)
+        禁用名.add(净主角名);
+    const 条们 = 拆关系条目(原文);
+    if (条们.length === 0)
+        return 原文;
+    const 留下 = 条们.filter(条 => {
+        const 冒号 = 条.search(/[：:]/);
+        if (冒号 < 0)
+            return true;
+        const 对象 = 条.slice(0, 冒号).trim();
+        return !禁用名.has(对象);
+    });
+    if (留下.length === 条们.length)
+        return 原文;
+    return 留下.join('；');
+}
+
 function 截断条目(文本: string, 上限: number): string {
     const 条 = splitListItems(文本, EVENT_SEPARATORS);
     return 条.length > 上限 ? 条.slice(0, 上限).join('；') : 文本;
@@ -617,6 +664,15 @@ function 按方式合(名: string, 旧值: unknown, 新值: unknown, 语境: 合
                 if (丢弃.length > 0)
                     文本 = 留下.join('；');
             }
+            // 人际关系禁止混入主角：在截断到 3 人之前先过滤，避免主角占掉有效名额（仅 AI 增量写入时自动过滤，玩家手改不拦）
+            if (名 === '人际关系' && 语境.写入 === '增量') {
+                const 过滤后 = 过滤人际主角(文本, 语境.主角名);
+                if (过滤后 !== 文本)
+                    console.info(`[彼方] 「人际关系」自动剔除混入的主角条目`);
+                if (!过滤后)
+                    return undefined;
+                文本 = 过滤后;
+            }
             const 上限 = 上限条数表[名];
             return 上限 ? 截断条目(文本, 上限) : 文本;
         }
@@ -750,6 +806,13 @@ export function 合并(
         merged['生活状态'] = 规范化生活状态(withStoryDate(merged['生活状态'], 语境.剧情时间));
     if (merged['近期关键事件'])
         merged['近期关键事件'] = dedupeRecentEvents(merged['近期关键事件'], 剧情今天(语境));
+    if (语境.写入 === '增量' && typeof merged['人际关系'] === 'string' && merged['人际关系'].trim()) {
+        const 清理人际 = 过滤人际主角(merged['人际关系'], 语境.主角名);
+        if (!清理人际)
+            delete merged['人际关系'];
+        else if (清理人际 !== merged['人际关系'])
+            merged['人际关系'] = 清理人际;
+    }
 
     // ==== 「取消恋爱标记」→ 立场重置（P10，2026-11-26 需求位 01:00 裁定）====
     //

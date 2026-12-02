@@ -49,9 +49,13 @@
 import { 名字出现 } from './聊天取料';
 import { 休眠键, 是休眠, 是自动休眠, 是恋爱对象 } from './卡字段';
 import { 读取台账 } from './事务台账';
+import { 区间末, 日差, 读日期文本 } from './剧情日期';
+import { 立场档键 } from './立场规则';
 
 /** 卡上的隐藏键名（角色见 卡字段.ts 的 角色例外：持久化、不进轨迹、不发模型） */
 export const 提及键 = '最后提及楼层';
+/** 卡上的隐藏键名：最后一次在正文被提到的剧情日期（YYYY-MM-DD），供自动休眠双阈值判定 */
+export const 提及日期键 = '最后提及日期';
 
 /** 只用到楼层号和正文 */
 export type 提及楼层 = { message_id: number; message?: string };
@@ -147,11 +151,13 @@ export function 记录提及(
     NPC: Record<string, any>,
     回复们: readonly 提及楼层[],
     过滤: (文本: string) => string,
+    剧情时间 = '',
 ): { NPC: Record<string, any>; 提及: string[] } {
     const 楼层们 = (回复们 ?? []).filter(楼 => Number.isFinite(楼?.message_id));
     if (楼层们.length === 0)
         return { NPC, 提及: [] };
     const 锚点 = Math.max(...楼层们.map(楼 => 楼.message_id));
+    const 今天 = 读日期文本(区间末(剧情时间));
     const 文本们 = 楼层们.map(楼 => ({ 楼层: 楼.message_id, 文: 过滤(String(楼.message ?? '')) }));
 
     const 出: Record<string, any> = { ...NPC };
@@ -176,8 +182,17 @@ export function 记录提及(
         else {
             新值 = 锚点; // 没记录过 / 值不合法：从本轮起算（见文件头）
         }
-        if (!旧合法 || 新值 !== 旧)
-            出[名] = { ...卡, [提及键]: 新值 };
+        const 旧日 = String(卡?.[提及日期键] ?? '').trim();
+        let 新日 = 旧日;
+        if (今天 && (最近 !== null || (!旧合法 && !旧日)))
+            新日 = 今天;
+        if (!旧合法 || 新值 !== 旧 || (新日 && 新日 !== 旧日)) {
+            出[名] = {
+                ...卡,
+                [提及键]: 新值,
+                ...(新日 ? { [提及日期键]: 新日 } : {}),
+            };
+        }
     }
     return { NPC: 出, 提及 };
 }
@@ -209,32 +224,60 @@ export function 自动唤醒休眠NPC(
     return { NPC: 出, 唤醒 };
 }
 
+/** 自动沉寂休眠的附加选项（全部可选，保持旧 3 参调用完全兼容） */
+export type 自动休眠选项 = {
+    /** 本轮剧情时间（用于计算距上次提及经过了几个剧情日） */
+    剧情时间?: string;
+    /** 最少沉寂剧情天数（0 = 不限天数只看楼层；仅在卡上已有「最后提及日期」且本轮剧情日期可解析时生效） */
+    阈值天数?: number;
+    /** 本轮正文刚提及的角色名集合（更新前预判休眠时跳过他们，避免刚出场就被休眠） */
+    跳过名?: ReadonlySet<string>;
+};
+
+/** 高亲密度立场档：阈值楼层与天数均翻倍，避免核心盟友/至亲因短时间未同场被误休眠 */
+const 高亲密立场档 = new Set(['交好', '亲近']);
+
 /**
- * 自动沉寂休眠：在每轮 `记录提及` 之后执行，把长期未在正文出现的边缘角色自动转入 `'自动'` 休眠，
+ * 自动沉寂休眠：把长期未在正文出现的边缘角色自动转入 `'自动'` 休眠，
  * 为多角色大世界保住主 AI 与彼方的有效上下文。
- * 三重豁免（满足任一条绝不自动休眠）：
- *   ① 恋爱对象；
- *   ② 存在「进行中」的未完成事项（防遗忘约定）；
- *   ③ 已处于休眠态或缺少合法 `最后提及楼层`。
+ * 豁免与门槛：
+ *   ① 恋爱对象绝不自动休眠；
+ *   ② 存在「进行中」的未完成事项（防遗忘约定）绝不自动休眠；
+ *   ③ 已处于休眠态、在跳过集合中或缺少合法 `最后提及楼层` 时跳过；
+ *   ④ 立场为「交好/亲近」的角色，楼层与天数门槛自动翻倍；
+ *   ⑤ 若配置了 `阈值天数 > 0` 且卡上有合法 `最后提及日期` 与当前剧情日期，须同时满足天数门槛。
  * 阈值 <= 0 时视为关闭，原样返回。纯函数，不改入参。
  */
 export function 自动沉寂休眠NPC(
     NPC: Record<string, any>,
     锚点楼层: number,
     阈值楼层: number,
+    选项?: 自动休眠选项,
 ): { NPC: Record<string, any>; 休眠: string[] } {
     if (!NPC || typeof NPC !== 'object' || !Number.isFinite(锚点楼层) || !Number.isFinite(阈值楼层) || 阈值楼层 <= 0)
         return { NPC, 休眠: [] };
+    const 阈值天数 = Number.isFinite(选项?.阈值天数) && (选项?.阈值天数 ?? 0) > 0 ? Number(选项?.阈值天数) : 0;
+    const 今天 = 阈值天数 > 0 ? 读日期文本(区间末(选项?.剧情时间 ?? '')) : '';
+    const 跳过名 = 选项?.跳过名;
     const 出: Record<string, any> = { ...NPC };
     const 休眠: string[] = [];
     for (const [名, 卡] of Object.entries(NPC)) {
-        if (!卡 || typeof 卡 !== 'object' || 是休眠(卡) || 是恋爱对象(卡))
+        if (!卡 || typeof 卡 !== 'object' || 是休眠(卡) || 是恋爱对象(卡) || 跳过名?.has(名))
             continue;
         const 最后提及 = Number(卡[提及键]);
         if (!Number.isFinite(最后提及) || 最后提及 < 0)
             continue;
-        if (锚点楼层 - 最后提及 < 阈值楼层)
+        const 倍数 = 高亲密立场档.has(String(卡[立场档键] ?? '').trim()) ? 2 : 1;
+        if (锚点楼层 - 最后提及 < 阈值楼层 * 倍数)
             continue;
+        if (阈值天数 > 0 && 今天) {
+            const 上次提及日 = 读日期文本(String(卡[提及日期键] ?? ''));
+            if (上次提及日) {
+                const 间隔天 = 日差(今天, 上次提及日);
+                if (间隔天 !== null && 间隔天 < 阈值天数 * 倍数)
+                    continue;
+            }
+        }
         const 有进行中 = 读取台账(卡['未完成事项']).some(项 => 项.状态 === '进行中');
         if (有进行中)
             continue;

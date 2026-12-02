@@ -307,7 +307,7 @@
             />
           </div>
           <div class="bf-set-row">
-            <label class="bf-form-label" for="bf-auto-sleep">沉寂自动休眠</label>
+            <label class="bf-form-label" for="bf-auto-sleep">沉寂休眠楼层</label>
             <input
               id="bf-auto-sleep"
               v-model.number="settings.更新.自动休眠楼层"
@@ -317,8 +317,19 @@
               max="200"
             />
           </div>
+          <div class="bf-set-row">
+            <label class="bf-form-label" for="bf-auto-sleep-days">最少剧情天数</label>
+            <input
+              id="bf-auto-sleep-days"
+              v-model.number="settings.更新.自动休眠天数"
+              class="bf-input bf-set-num"
+              type="number"
+              min="0"
+              max="365"
+            />
+          </div>
         </div>
-        <p class="bf-hint">失败重试默认 2 次（0 = 不重试）。沉寂自动休眠：连续超过 N 楼未在正文提及、非恋爱对象且无进行中承诺的角色自动休眠省上下文（默认 30 楼，0 = 关闭；正文再次提及会自动唤醒并按跨度补演）。</p>
+        <p class="bf-hint">失败重试默认 2 次（0 = 不重试）。沉寂自动休眠：连续超过设定楼层且距上次提及至少过设定剧情天数（默认 30 楼 + 3 天，0 = 关闭/不限）、非恋爱对象且无进行中承诺的角色自动休眠省上下文；立场达到「交好/亲近」的角色阈值自动翻倍，正文再次提及会自动唤醒。</p>
       </section>
 
       <!-- 03 世界书 -->

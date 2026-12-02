@@ -20,7 +20,7 @@ import { 确保周期长度 } from './生理规则';
 import { 卡视图, 播种回写 } from './卡视图';
 import { 计算规模 } from './规模';
 import { 格式化烟火保密切片, 读取烟火保密切片 } from './烟火联动';
-import { 自动唤醒休眠NPC } from './提及';
+import { 别名们, 自动唤醒休眠NPC, 自动沉寂休眠NPC } from './提及';
 
 type 取料参数 = { host: any; settings: any; force: any; timing: any; debugStore: any };
 export async function 收集本轮输入(参数: 取料参数) {
@@ -123,6 +123,25 @@ export async function 收集本轮输入(参数: 取料参数) {
     if (本轮唤醒名单.length > 0) {
         data = { ...data, NPC: 唤醒结果.NPC };
         console.info(`[彼方] 正文重新提及，已自动唤醒沉寂角色: ${本轮唤醒名单.join('、')}`);
+    }
+    // 更新前预判自动沉寂休眠：已达双阈值且本轮正文未提及的角色提前休眠，避免刚花 token 推完新状态、收尾立刻打成冷档案白忙活
+    const 预判沉寂楼层 = settings.更新.自动休眠楼层 ?? 0;
+    if (预判沉寂楼层 > 0) {
+        const 预判锚点 = recent[recent.length - 1]?.message_id;
+        const 本轮提及集 = new Set<string>();
+        for (const [名, 卡] of Object.entries(data.NPC ?? {})) {
+            if (别名们(名, 卡).some(n => 名字出现(reply, n)))
+                本轮提及集.add(名);
+        }
+        const 预判休眠 = 自动沉寂休眠NPC(data.NPC ?? {}, 预判锚点, 预判沉寂楼层, {
+            剧情时间: data.剧情时间 ?? '',
+            阈值天数: settings.更新.自动休眠天数 ?? 0,
+            跳过名: 本轮提及集,
+        });
+        if (预判休眠.休眠.length > 0) {
+            data = { ...data, NPC: 预判休眠.NPC };
+            console.info(`[彼方] 更新前预判沉寂休眠（跳过本轮推演省 token）: ${预判休眠.休眠.join('、')}`);
+        }
     }
     const tracked = 追踪NPC(host, settings, data);
     const timeJump = 时间跳跃(reply);

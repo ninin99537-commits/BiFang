@@ -217,3 +217,55 @@ export function 生活状态相对化(文本: unknown, 剧情时间: string): st
         return `${类}(${内容.trim()}；${补})`;
     });
 }
+
+/**
+ * 给主 AI 注入表用的精简版生活状态（降噪，卡上原数据不改）：
+ * - 有剧情时间时，仅透出对当前演出有意义的「异常/进行中」状态（饿了 / 一天没怎么吃 / 该洗澡了 / 困了 / 熬了一整夜 / 正在入睡）；
+ *   正常刚吃过、刚洗过、刚睡醒的常规流水不占主 AI 提示词体积（全正常时返回空串，列自动省去）。
+ * - 无剧情时间或无法解析的自由文本仍原样透出（不丢信息）。
+ */
+export function 生活状态注入摘要(文本: unknown, 剧情时间: string): string {
+    const 原文 = 规范化生活状态(文本);
+    const 今 = parseStoryTimeRange(剧情时间 ?? '').endTs;
+    if (!原文 || 今 === null)
+        return 原文;
+    const 异常项: string[] = [];
+    let 命中标准条目 = false;
+    for (const m of 原文.matchAll(条目正则)) {
+        命中标准条目 = true;
+        const 类 = String(m[1]);
+        const 内容 = String(m[2]).trim();
+        if (类 === '睡眠') {
+            const 醒 = 醒来时刻(内容);
+            if (醒 === null) {
+                const 起 = 内容.match(时刻正则);
+                if (起)
+                    异常项.push(`睡眠(入睡中，${起[2]}起)`);
+                else
+                    异常项.push(`睡眠(${内容})`);
+                continue;
+            }
+            if (醒 > 今)
+                continue;
+            const 距今 = 今 - 醒;
+            const 语 = 提示(类, 距今);
+            if (语)
+                异常项.push(`睡眠(醒来${时长(距今)}，${语})`);
+            continue;
+        }
+        const 时刻 = 内容.match(时刻正则);
+        const 基准 = 时刻 ? parseStoryTime(`${时刻[1]} ${时刻[2]}`) : null;
+        if (基准 === null || 基准 > 今)
+            continue;
+        const 距今 = 今 - 基准;
+        const 语 = 提示(类, 距今);
+        if (语 && 语 !== '刚吃过')
+            异常项.push(`${类}(${时长(距今)}，${语})`);
+    }
+    if (!命中标准条目)
+        return 原文;
+    const 其余 = 原文.replace(条目正则, ' ').replace(/[\s,，、;；]+/g, ' ').trim();
+    if (其余)
+        异常项.push(其余);
+    return 异常项.join('; ');
+}

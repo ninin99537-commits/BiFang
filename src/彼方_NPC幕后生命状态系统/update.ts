@@ -117,13 +117,16 @@ async function updateNpcStates(host: Host, force = false) {
         const anchorFloor = recent[recent.length - 1].message_id;
         newData.处理到楼层 = anchorFloor;
         newData.清空层 = 0;
-        // 2026-11-22: 落盘前记下每个 NPC 最后一次被提到的楼层(隐藏键「最后提及楼层」, 见 提及.ts)。
+        // 2026-11-22: 落盘前记下每个 NPC 最后一次被提到的楼层与剧情日期(隐藏键「最后提及楼层 / 最后提及日期」, 见 提及.ts)。
         // 代码按名字匹配本轮分析的那几条回复(与 更新输入.ts 同一个正文过滤, 认曾用名), 不问模型。
         // 放在 applyUpdate 之后: 本轮新建的 NPC 也能记上。
-        newData.NPC = 记录提及(newData.NPC ?? {}, recent, 正文过滤(settings.标签)).NPC;
+        newData.NPC = 记录提及(newData.NPC ?? {}, recent, 正文过滤(settings.标签), newData.剧情时间 ?? '').NPC;
         const 沉寂阈值 = settings.更新.自动休眠楼层 ?? 0;
         if (沉寂阈值 > 0) {
-            const 休眠结果 = 自动沉寂休眠NPC(newData.NPC, anchorFloor, 沉寂阈值);
+            const 休眠结果 = 自动沉寂休眠NPC(newData.NPC, anchorFloor, 沉寂阈值, {
+                剧情时间: newData.剧情时间 ?? '',
+                阈值天数: settings.更新.自动休眠天数 ?? 0,
+            });
             if (休眠结果.休眠.length > 0) {
                 newData.NPC = 休眠结果.NPC;
                 console.info(`[彼方] 连续超过 ${沉寂阈值} 楼未提及（无待续承诺且非恋爱对象），已自动沉寂休眠: ${休眠结果.休眠.join('、')}`);
