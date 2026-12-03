@@ -10,7 +10,7 @@
 // 不进表的东西不在这里硬塞: 受孕事件 / 恋爱事件 是"一张卡"级的事件载荷, 曾用名是改名的桥,
 // 种族时间尺度是带校验的窄字段 —— 它们是下面 合并() 的固定尾部, 不是某个字段的合并方式。
 
-import { CARD_FIELDS, 字段分组表, 废弃键, 改名字段, 合并方式表, 不进快照的键, 上限条数表, 条目校验表, 挤出归档字段, 待归档键, 待归档上限, 已锁字段, 补日期字段, 是恋爱对象, 允许AI清空字段 } from './卡字段';
+import { CARD_FIELDS, 字段分组表, 废弃键, 改名字段, 合并方式表, 不进快照的键, 上限条数表, 条目校验表, 挤出归档字段, 待归档键, 待归档上限, 此前动向键, 动向时间键, 此前动向上限, 已锁字段, 补日期字段, 是恋爱对象, 允许AI清空字段 } from './卡字段';
 import { 解析知情条目 } from './知情';
 import type { NpcStateCard } from './卡字段';
 import { RACE_SCALE_FIELDS, normalizeRaceScale, 一致化生理 } from './生理规则';
@@ -738,6 +738,10 @@ export function 合并(
         }
     }
     const 迁过的新卡 = 迁移旧字段名(新卡) ?? 新卡;
+    // 增量更新前记录旧动向快照，供逐字段合并后维护「此前动向」滚动历史
+    const 旧在做 = String(merged['当前在做'] ?? '').trim();
+    const 旧位置 = String(merged['位置'] ?? '').trim();
+    const 旧动向时间 = String(merged[动向时间键] ?? '').trim();
 
     // ==== 开关闸: 关掉的功能不推进、也不吃模型返回的字段(数据留着, 重开再接着走) ====
     const AI路径 = 语境.钩子 === '全部';
@@ -798,6 +802,37 @@ export function 合并(
         const 本轮往事 = typeof 迁过的新卡?.['往事'] === 'string' ? 迁过的新卡['往事'] : '';
         if (本轮往事.trim() || 本轮挤出.length > 0 || merged[待归档键] !== undefined)
             归档挤出(merged, 本轮往事, 本轮挤出);
+
+        const 新在做 = String(merged['当前在做'] ?? '').trim();
+        const 新位置 = String(merged['位置'] ?? '').trim();
+        const 当前时间 = String(语境.剧情时间 ?? '').trim();
+        if (!旧在做 && 新在做) {
+            if (当前时间)
+                merged[动向时间键] = 当前时间;
+        }
+        else if (旧在做 && 新在做 && (新在做 !== 旧在做 || (旧位置 && 新位置 && 新位置 !== 旧位置))) {
+            let 旧条目: string;
+            if (旧动向时间 && 旧位置)
+                旧条目 = `[${旧动向时间} @ ${旧位置}] ${旧在做}`;
+            else if (旧动向时间)
+                旧条目 = `[${旧动向时间}] ${旧在做}`;
+            else if (旧位置)
+                旧条目 = `[${旧位置}] ${旧在做}`;
+            else
+                旧条目 = 旧在做;
+
+            const 历史 = Array.isArray(merged[此前动向键])
+                ? merged[此前动向键].map((x: unknown) => String(x ?? '').trim()).filter(Boolean)
+                : [];
+            if (历史[历史.length - 1] !== 旧条目)
+                历史.push(旧条目);
+            merged[此前动向键] = 历史.slice(-此前动向上限);
+
+            if (当前时间)
+                merged[动向时间键] = 当前时间;
+            else
+                delete merged[动向时间键];
+        }
     }
 
     // ==== 清理型: 沿用下来的值也自愈一遍（AI 这轮没返回也照样跑） ====
