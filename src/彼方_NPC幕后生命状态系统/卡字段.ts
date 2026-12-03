@@ -308,6 +308,16 @@ export function 是休眠(卡: Record<string, any> | null | undefined): boolean 
 export function 是自动休眠(卡: Record<string, any> | null | undefined): boolean {
     return String(卡?.[休眠键] ?? '').trim() === '自动';
 }
+/** 角色已故标记：值为 '是' 表示已故（彻底退出幕后推演、绝不被自动唤醒或自动沉寂） */
+export const 已故键 = '已故';
+/** 角色死亡原因（随楼层快照持久化，不发更新模型、不进轨迹 diff） */
+export const 死亡原因键 = '死亡原因';
+/** 角色死亡时间（随楼层快照持久化，不发更新模型、不进轨迹 diff） */
+export const 死亡时间键 = '死亡时间';
+/** 这张卡是否处于已故态（当卡对象存在且 卡[已故键] === '是' 时返回 true） */
+export function 是已故(卡: unknown): boolean {
+    return !!卡 && typeof 卡 === 'object' && (卡 as Record<string, unknown>)[已故键] === '是';
+}
 /** 这张卡锁住了哪些字段(只认 可锁字段 里的; 值形态不对就当没锁) */
 export function 已锁字段(卡: Record<string, any> | null | undefined): string[] {
     const 值 = 卡?.[锁定键];
@@ -472,6 +482,10 @@ const 角色例外: Record<string, Partial<卡键角色>> = {
     立场待重判: { 持久化: true, 进轨迹diff: false, 发模型: false },
     /** 玩家手动切换的休眠标记（休眠期间跳过幕后更新与主 AI 注入，模型不可读写） */
     休眠: { 持久化: true, 进轨迹diff: false, 发模型: false },
+    /** 角色已故标记与死亡信息（随楼层快照持久化，不发更新模型、不进轨迹 diff） */
+    [已故键]: { 持久化: true, 进轨迹diff: false, 发模型: false },
+    [死亡原因键]: { 持久化: true, 进轨迹diff: false, 发模型: false },
+    [死亡时间键]: { 持久化: true, 进轨迹diff: false, 发模型: false },
     /**
      * 「缺 Day 已警告过」的标记（2026-11-22 第三处，需求方 #751）。
      *
@@ -688,6 +702,7 @@ const 角色例外: Record<string, Partial<卡键角色>> = {
     在场NPC: { 持久化: false, 进轨迹diff: false, 顶层保留: true },
     后台互动: { 持久化: false, 进轨迹diff: false, 顶层保留: true },
     移除NPC: { 持久化: false, 进轨迹diff: false, 顶层保留: true },
+    已故NPC: { 持久化: false, 进轨迹diff: false, 顶层保留: true },
     剧情时间: { 持久化: false, 进轨迹diff: false, 顶层保留: true },
 };
 

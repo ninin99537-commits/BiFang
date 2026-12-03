@@ -24,7 +24,7 @@
           v-for="[name, card] in npcEntries"
           :key="name"
           class="bf-dir-item"
-          :class="{ active: selectedNpc === name, 'is-sleeping': 是休眠(card) }"
+          :class="{ active: selectedNpc === name, 'is-deceased': isDeceased(card), 'is-sleeping': !isDeceased(card) && 是休眠(card) }"
           :aria-current="selectedNpc === name ? 'true' : undefined"
           @click="selectedNpc = name"
         >
@@ -32,7 +32,7 @@
             name.trim().slice(0, 1) || '?'
           }}</span>
           <span class="bf-dir-copy">
-            <span class="bf-dir-name">{{ name }}<span v-if="是休眠(card)" class="bf-dir-sleep">休眠</span></span>
+            <span class="bf-dir-name">{{ name }}<span v-if="isDeceased(card)" class="bf-dir-deceased">已故</span><span v-else-if="是休眠(card)" class="bf-dir-sleep">休眠</span></span>
             <span class="bf-dir-place" :title="card['位置'] || ''">{{ 简写位置[name] || '未知位置' }}</span>
           </span>
         </button>
@@ -79,7 +79,12 @@
                 :title="`出生日期：${selectedNpcCard['出生日期']}`"
               >{{ 年龄生日提示.面板文本 }}</span>
               <span
-                v-if="已休眠"
+                v-if="当前已故"
+                class="bf-chip bf-chip-deceased"
+                title="已故：已停止幕后推演，世界书仅保留已故档案以防剧情遗忘"
+              >已故</span>
+              <span
+                v-else-if="已休眠"
                 class="bf-chip bf-chip-sleep"
                 title="休眠中：暂停幕后更新、不写入主 AI 世界书、不参与烟火联动"
               >休眠中</span>
@@ -94,7 +99,7 @@
         </div>
         <div class="bf-profile-actions">
           <button
-            v-if="!editingNpc"
+            v-if="!editingNpc && !当前已故"
             class="bf-btn bf-btn-sm bf-btn-quiet"
             :class="{ 'is-on': 已休眠 }"
             :disabled="updating"
@@ -109,6 +114,33 @@
               已休眠 ? '唤醒' : '休眠'
             }}
           </button>
+          <button
+            v-if="!editingNpc && !当前已故"
+            class="bf-btn bf-btn-sm bf-btn-quiet"
+            :disabled="updating"
+            title="将该人物标记为已故（停止幕后推演，世界书仅保留已故档案）"
+            @click="openDeceasedEditor"
+          >
+            标记已故
+          </button>
+          <template v-if="!editingNpc && 当前已故">
+            <button
+              class="bf-btn bf-btn-sm bf-btn-quiet"
+              :disabled="updating"
+              title="编辑该已故人物的死亡时间与死亡原因"
+              @click="openDeceasedEditor"
+            >
+              编辑死因
+            </button>
+            <button
+              class="bf-btn bf-btn-sm bf-btn-quiet"
+              :disabled="updating"
+              title="取消已故标记，恢复在世并重新参与幕后推演"
+              @click="reviveCurrentNpc"
+            >
+              恢复在世
+            </button>
+          </template>
           <button
             v-if="!editingNpc"
             class="bf-btn bf-btn-sm bf-btn-quiet"
@@ -136,6 +168,65 @@
           </template>
         </div>
       </header>
+
+      <section v-if="deceasedDraft.open" class="bf-deceased-editor" aria-label="编辑已故信息">
+        <div class="bf-deceased-editor-head">
+          <span class="bf-deceased-editor-title">{{ 当前已故 ? '编辑已故档案' : '标记为已故' }}</span>
+        </div>
+        <div class="bf-deceased-editor-fields">
+          <label class="bf-deceased-field">
+            <span class="bf-field-label">死亡时间</span>
+            <input
+              v-model="deceasedDraft.time"
+              class="bf-input bf-input-sm"
+              type="text"
+              placeholder="留空默认取当前剧情时间"
+              :disabled="updating"
+            />
+          </label>
+          <label class="bf-deceased-field">
+            <span class="bf-field-label">死亡原因</span>
+            <textarea
+              v-model="deceasedDraft.reason"
+              class="bf-textarea bf-textarea-sm"
+              rows="2"
+              placeholder="填写死亡原因或经过"
+              :disabled="updating"
+            ></textarea>
+          </label>
+        </div>
+        <div class="bf-deceased-editor-actions">
+          <button class="bf-btn bf-btn-sm bf-btn-primary" :disabled="updating" @click="submitDeceased">
+            <PhCheck :size="13" weight="bold" aria-hidden="true" />确认
+          </button>
+          <button class="bf-btn bf-btn-sm" :disabled="updating" @click="closeDeceasedEditor">取消</button>
+        </div>
+      </section>
+
+      <section v-if="当前已故" class="bf-deceased-archive" aria-label="已故档案">
+        <header class="bf-deceased-archive-head">
+          <h3 class="bf-deceased-archive-title">已故档案</h3>
+        </header>
+        <dl class="bf-deceased-archive-grid">
+          <div class="bf-deceased-archive-row">
+            <dt class="bf-field-label">名字</dt>
+            <dd>{{ selectedNpc }}</dd>
+          </div>
+          <div class="bf-deceased-archive-row">
+            <dt class="bf-field-label">介绍</dt>
+            <dd>{{ 已故介绍 || '未记录' }}</dd>
+          </div>
+          <div class="bf-deceased-archive-row">
+            <dt class="bf-field-label">死亡时间</dt>
+            <dd>{{ 已故死亡时间 || '未知' }}</dd>
+          </div>
+          <div class="bf-deceased-archive-row">
+            <dt class="bf-field-label">死亡原因</dt>
+            <dd>{{ 已故死亡原因 || '未记录' }}</dd>
+          </div>
+        </dl>
+        <p class="bf-deceased-archive-note">已停止幕后推演，世界书仅保留上述四项以防剧情遗忘</p>
+      </section>
 
       <section class="bf-now" aria-label="当前状态">
         <div class="bf-now-main">
@@ -548,7 +639,7 @@ import RelationBody from './页面-关系身体.vue';
 import { 台账上限 } from './事务台账';
 import { 拆分生活状态 } from './生活状态';
 import { 位置简写表 } from './位置简写';
-import { 是休眠 } from './卡字段';
+import { 是休眠, 死亡原因键, 死亡时间键 } from './卡字段';
 import { 计算年龄与生日 } from './出生日期';
 // ⚠ P19（2026-11-26）：立场显示走 `立场规则.渲染立场_面板` —— 它内部复用注入侧的
 //    `渲染立场`，所以面板看到的档名与主 AI 看到的**逐字相同**
@@ -556,7 +647,7 @@ import { 渲染立场_面板, 立场档名们, 立场档键, 立场是负端档,
 
 const {
   npcEntries, autoTrackEnabled, selectedNpc, selectedNpcCard, data, 头像色号,
-  editingNpc, 是恋爱对象, 有恋爱数据, 切换恋爱对象, 锚点已锁, 切换锚点锁, 已休眠, 切换休眠状态, startEditNpc, saveEditNpc, cancelEditNpc, updating,
+  editingNpc, 是恋爱对象, 有恋爱数据, 切换恋爱对象, 锚点已锁, 切换锚点锁, 已休眠, 切换休眠状态, isDeceased, deceasedDraft, openDeceasedEditor, closeDeceasedEditor, submitDeceased, reviveCurrentNpc, startEditNpc, saveEditNpc, cancelEditNpc, updating,
   cleanText, editDraft, 台账条目, 状态类, 结果草稿, 台账状态表, 改事务,
   新增事务草稿, 新增一条事务, detailFields, 字段说明表, 列表字段, 列表项, 知情展示,
   字段控件表, 切换标签, 草稿标签,
@@ -615,6 +706,14 @@ const 生活状态条目 = computed(() => 拆分生活状态(
  *  抽成 computed 而不是在模板里写 `toValue(...)` —— `toValue` 是 script 里的自动导入，
  *  模板作用域里没有它（第一版写成模板表达式，vue-tsc 报 TS2339）。 */
 const 剧情时间文本 = computed(() => String(toValue(data)?.['剧情时间'] ?? ''));
+/** 当前选中人物的已故状态与档案字段（零截断） */
+const 当前已故 = computed(() => isDeceased(toValue(selectedNpcCard)));
+const 已故介绍 = computed(() => {
+  const 卡 = toValue(selectedNpcCard);
+  return String(卡?.['身份锚点'] ?? '').trim() || String(卡?.['外貌印象'] ?? '').trim();
+});
+const 已故死亡时间 = computed(() => String(toValue(selectedNpcCard)?.[死亡时间键] ?? '').trim());
+const 已故死亡原因 = computed(() => String(toValue(selectedNpcCard)?.[死亡原因键] ?? '').trim());
 /** 按出生日期与当前剧情时间实时推算周岁和生日提醒 */
 const 年龄生日提示 = computed(() => 计算年龄与生日(toValue(selectedNpcCard)?.['出生日期'], 剧情时间文本.value));
 const profileEl = ref<HTMLElement | null>(null);
@@ -688,3 +787,87 @@ watch(selectedNpc, () => {
 });
 onMounted(() => nextTick(回到顶部));
 </script>
+
+<style scoped>
+.bf-dir-item.is-deceased {
+  opacity: 0.56;
+}
+.bf-dir-item.is-deceased .bf-avatar {
+  filter: grayscale(0.85);
+}
+.bf-dir-deceased {
+  display: inline-block;
+  margin-left: 5px;
+  padding: 0 5px;
+  border-radius: 4px;
+  font-size: 10px;
+  line-height: 1.5;
+  vertical-align: middle;
+  background: var(--bf-surface-2, rgba(127, 127, 127, 0.14));
+  border: 1px solid var(--bf-control-line);
+  color: var(--bf-muted);
+}
+.bf-chip-deceased {
+  background: var(--bf-surface-2, rgba(127, 127, 127, 0.14));
+  border: 1px solid var(--bf-control-line);
+  color: var(--bf-muted);
+}
+.bf-deceased-editor,
+.bf-deceased-archive {
+  margin: 0 0 16px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--bf-control-line);
+  background: var(--bf-surface-2, rgba(127, 127, 127, 0.06));
+}
+.bf-deceased-editor-head,
+.bf-deceased-archive-head {
+  margin-bottom: 8px;
+}
+.bf-deceased-editor-title,
+.bf-deceased-archive-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--bf-ink);
+}
+.bf-deceased-editor-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.bf-deceased-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.bf-deceased-editor-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+}
+.bf-deceased-archive-grid {
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 8px 16px;
+}
+.bf-deceased-archive-row {
+  margin: 0;
+}
+.bf-deceased-archive-row dd {
+  margin: 2px 0 0;
+  font-size: 13px;
+  color: var(--bf-ink);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.bf-deceased-archive-note {
+  margin: 10px 0 0;
+  padding-top: 8px;
+  border-top: 1px dashed var(--bf-control-line);
+  font-size: 12px;
+  color: var(--bf-muted);
+}
+</style>

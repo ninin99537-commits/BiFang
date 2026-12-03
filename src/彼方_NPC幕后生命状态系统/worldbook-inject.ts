@@ -5,11 +5,12 @@ import type { 逐轮上下文 } from './prompts';
 import { ACU_BLOCKED_KEYWORDS, BIFANG_HEAD_ENTRY_NAME, BIFANG_ROLE_KEY, BIFANG_TAIL_ENTRY_NAME, BIFANG_WORLDBOOK_ENTRY_NAME, isBifangEntry, sanitizeBifangEntryName, 取条目角色, 是概要条, 是明细头, 是明细头或尾, 是明细尾 } from './彼方条目';
 import { 世界书关键词们 } from './提及';
 import { useMainPromptStore } from './日志仓';
+import type { 主提示词统计 } from './日志仓';
 import type { 彼方数据 } from './快照';
 import type { 世界书写入目标 } from './settings';
 import { getSettings } from './settings';
 import { loadData } from './快照';
-import { 是休眠, 是自动休眠 } from './卡字段';
+import { 是休眠, 是自动休眠, 是已故 } from './卡字段';
 import { 串行写世界书 } from '../共用/世界书锁';
 
 /**
@@ -128,6 +129,50 @@ function 报告世界书失败(host: Pick<Host, 'toast'>, error: unknown): void 
  *   原来它们是三个位置参数（其中两个可选、穿五层），加字段极易错位 ——
  *   现在收成一个具名对象，调用点不会再因为"少传一个"而整体左移。
  */
+interface 渲染缓存项 {
+    指纹: string;
+    content: string;
+    明细表: { 表头: string; 行们: string[] } | null;
+    头内容: string;
+    尾内容: string;
+    冷档案内容们: string[];
+    统计: 主提示词统计;
+}
+
+/** 单份最近渲染缓存：数据/目标/逐轮上下文未变时免去重复字符串拼装，同时保留世界书读取与自愈能力 */
+let 最近渲染缓存: 渲染缓存项 | null = null;
+
+function 规范化指纹值(_key: string, value: unknown): unknown {
+    if (value instanceof Set)
+        return Array.from(value).sort();
+    if (value instanceof Map)
+        return Array.from(value.entries());
+    return value;
+}
+
+function 计算渲染指纹(
+    目标: 世界书写入目标,
+    上下文: 逐轮上下文,
+    npcEntries: Array<[string, any]>,
+    自动休眠条目: Array<[string, any]>,
+    已故条目: Array<[string, any]>,
+): string {
+    try {
+        const { 自动休眠: _忽略, 已故条目: _忽略已故, ...上下文其余 } = 上下文 as Record<string, unknown>;
+        return JSON.stringify({
+            目标,
+            生理监测: Boolean(上下文.生理监测),
+            上下文: 上下文其余,
+            活跃: npcEntries,
+            自动休眠: 自动休眠条目,
+            已故: 已故条目,
+        }, 规范化指纹值);
+    }
+    catch {
+        return '';
+    }
+}
+
 async function syncNpcStatesWorldbook(host: Pick<Host, 'worldbook'> & { persona?: Pick<Host['persona'], 'name'> }, data: 彼方数据, 目标: 世界书写入目标, 上下文: 逐轮上下文 = {}) {
     if (目标 === '关闭') {
         for (const name of 已有世界书(host))
@@ -146,9 +191,11 @@ async function syncNpcStatesWorldbook(host: Pick<Host, 'worldbook'> & { persona?
             : '没能取到当前聊天的世界书；请先在聊天上绑定一本世界书');
     }
     return await 串行写世界书(wbName, async () => {
-    const npcEntries = Object.entries(data.NPC ?? {}).filter(([, 卡]) => !是休眠(卡));
-    const 自动休眠条目 = Object.entries(data.NPC ?? {}).filter(([, 卡]) => 是自动休眠(卡));
-    if (npcEntries.length === 0 && 自动休眠条目.length === 0) {
+    const 全部条目 = Object.entries(data.NPC ?? {});
+    const npcEntries = 全部条目.filter(([, 卡]) => !是休眠(卡) && !是已故(卡));
+    const 自动休眠条目 = 全部条目.filter(([, 卡]) => !是已故(卡) && 是自动休眠(卡));
+    const 已故条目 = 全部条目.filter(([, 卡]) => 是已故(卡));
+    if (npcEntries.length === 0 && 自动休眠条目.length === 0 && 已故条目.length === 0) {
         // 空名单 = 一条都不该留。`isBifangEntry` 覆盖全部种类（概要/头/明细/尾）。
         //
         // ⚠ P14：这里**必须**是"全删"，而不是"只删明细" —— 否则空名单之后会残留
@@ -164,25 +211,55 @@ async function syncNpcStatesWorldbook(host: Pick<Host, 'worldbook'> & { persona?
         剧情时间: 上下文.剧情时间 ?? String(data?.剧情时间 ?? ''),
         主角名: 上下文.主角名 ?? host.persona?.name?.() ?? '',
         ...(自动休眠条目.length > 0 ? { 自动休眠: 自动休眠条目 } : {}),
+        ...(已故条目.length > 0 ? { 已故条目 } : {}),
     };
-    const content = buildInjectionPrompt(npcEntries, 本轮上下文);
-
-    const 明细表 = npcEntries.length > 0 ? 渲染明细表(npcEntries, 本轮上下文) : null;
-    const 冷档案内容们 = 自动休眠条目.map(([名, 卡]) => 渲染冷档案正文(名, 卡 ?? {}, 本轮上下文));
+    const 渲染指纹 = 计算渲染指纹(目标, 本轮上下文, npcEntries, 自动休眠条目, 已故条目);
+    let 渲染结果: 渲染缓存项;
+    if (渲染指纹 && 最近渲染缓存 && 最近渲染缓存.指纹 === 渲染指纹) {
+        渲染结果 = 最近渲染缓存;
+    }
+    else {
+        const content = buildInjectionPrompt(npcEntries, 本轮上下文);
+        const 明细表 = npcEntries.length > 0 ? 渲染明细表(npcEntries, 本轮上下文) : null;
+        const 头内容 = 明细表 ? 渲染明细头(明细表.表头) : '';
+        const 尾内容 = 明细表 ? 渲染明细尾() : '';
+        const 冷档案内容们 = 自动休眠条目.map(([名, 卡]) => 渲染冷档案正文(名, 卡 ?? {}, 本轮上下文));
+        const 概要字数 = content.length;
+        const 明细条数 = (明细表 ? 明细表.行们.length : 0) + 冷档案内容们.length;
+        const 明细字数 = (明细表 ? 明细表.行们.reduce((总, 行) => 总 + 行.length, 0) : 0)
+            + 冷档案内容们.reduce((总, 文) => 总 + 文.length, 0);
+        const 头尾字数 = 明细表 ? 头内容.length + 尾内容.length : 0;
+        渲染结果 = {
+            指纹: 渲染指纹,
+            content,
+            明细表,
+            头内容,
+            尾内容,
+            冷档案内容们,
+            统计: {
+                概要字数,
+                明细条数,
+                明细字数,
+                头尾字数,
+                总字数: 概要字数 + 明细字数 + 头尾字数,
+            },
+        };
+        if (渲染指纹)
+            最近渲染缓存 = 渲染结果;
+    }
+    const { content, 明细表, 头内容, 尾内容, 冷档案内容们, 统计 } = 渲染结果;
     // 日志页「彼方写入世界书的内容」记录: 与写入条目的内容完全一致(同一个渲染函数),
-    // 顺带记下概要与明细（含自动休眠冷档案）的体积统计, 方便玩家判断给主 AI 注入了多少字
-    const 概要字数 = content.length;
-    const 明细条数 = (明细表 ? 明细表.行们.length : 0) + 冷档案内容们.length;
-    const 明细字数 = (明细表 ? 明细表.行们.reduce((总, 行) => 总 + 行.length, 0) : 0)
-        + 冷档案内容们.reduce((总, 文) => 总 + 文.length, 0);
-    const 头尾字数 = 明细表 ? 渲染明细头(明细表.表头).length + 渲染明细尾().length : 0;
-    useMainPromptStore().record(content, {
-        概要字数,
-        明细条数,
-        明细字数,
-        头尾字数,
-        总字数: 概要字数 + 明细字数 + 头尾字数,
-    });
+    // 顺带记下概要与明细（含自动休眠冷档案）的体积统计, 方便玩家判断给主 AI 注入了多少字；
+    // 若与当前 store 已记录内容及统计完全一致则跳过重复写入。
+    const mainPromptStore = useMainPromptStore();
+    const 已记录同内容 = mainPromptStore.prompt === content
+        && mainPromptStore.stats?.概要字数 === 统计.概要字数
+        && mainPromptStore.stats?.明细条数 === 统计.明细条数
+        && mainPromptStore.stats?.明细字数 === 统计.明细字数
+        && mainPromptStore.stats?.头尾字数 === 统计.头尾字数
+        && mainPromptStore.stats?.总字数 === 统计.总字数;
+    if (!已记录同内容)
+        mainPromptStore.record(content, 统计);
 
     // ── 概要 + 头 + 尾：三条 constant，**按 role 分别维护** ──
     //
@@ -212,9 +289,9 @@ async function syncNpcStatesWorldbook(host: Pick<Host, 'worldbook'> & { persona?
         { 名: BIFANG_WORLDBOOK_ENTRY_NAME, 角色: '概要', 内容: content, 序号: 99999 },
         ...(明细表
             ? [
-                { 名: BIFANG_HEAD_ENTRY_NAME, 角色: '头' as const, 内容: 渲染明细头(明细表.表头), 序号: 100000 },
+                { 名: BIFANG_HEAD_ENTRY_NAME, 角色: '头' as const, 内容: 头内容, 序号: 100000 },
                 // 尾的序号要排在**所有明细之后** —— 明细占 100001…100000+N，所以尾 = 100000+N+1
-                { 名: BIFANG_TAIL_ENTRY_NAME, 角色: '尾' as const, 内容: 渲染明细尾(), 序号: 100000 + npcEntries.length + 1 },
+                { 名: BIFANG_TAIL_ENTRY_NAME, 角色: '尾' as const, 内容: 尾内容, 序号: 100000 + npcEntries.length + 1 },
             ]
             : []),
     ];

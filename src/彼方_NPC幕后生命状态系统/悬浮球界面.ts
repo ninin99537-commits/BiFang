@@ -68,6 +68,12 @@ function mountFloatingOrb(host: Host) {
                 // iframe 未就绪 / 被跨域策略拦下: 静默
             }
         };
+        const styleCopyTimers: Array<ReturnType<typeof window.setTimeout>> = [];
+        function clearStyleCopyTimers() {
+            while (styleCopyTimers.length > 0) {
+                window.clearTimeout(styleCopyTimers.pop());
+            }
+        }
         $app.on('load', () => {
             const nestedDoc = ($app[0] as HTMLIFrameElement).contentDocument;
             if (!nestedDoc)
@@ -76,12 +82,18 @@ function mountFloatingOrb(host: Host) {
             app.mount(nestedDoc.body);
             // mount 走通 ⇒ onMounted 已把球迁走，此刻才接管指针事件
             $app[0].style.pointerEvents = 'auto';
-            window.setTimeout(() => copyStylesTo(nestedDoc), 300);
-            window.setTimeout(() => copyStylesTo(nestedDoc), 1200);
+            clearStyleCopyTimers();
+            styleCopyTimers.push(
+                window.setTimeout(() => copyStylesTo(nestedDoc), 300),
+                window.setTimeout(() => copyStylesTo(nestedDoc), 1200),
+            );
         });
         $(window).on('pagehide', () => {
+            clearStyleCopyTimers();
             app.unmount();
             $app.remove();
+            // 清理脚本当前 iframe document 上的强制样式
+            document.getElementById('bf-orb-force-style')?.remove();
             // 清理彼方写到酒馆页面(父文档)上的元素: 弹窗容器/锚点/更新弹窗/样式,
             // 脚本停用后不留残迹(重载时会重新创建, 不影响热重载)
             try {

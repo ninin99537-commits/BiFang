@@ -40,7 +40,7 @@ interface 更新日志 {
      *
      * ⚠ 与 `error` 的区别：
      *   · `error` = "这一轮坏了吗"（**必须每轮重算**）
-     *   · `备注` = "这一轮有什么要交代的"（粘着无害，甚至应该粘着 —— 它是历史）
+     *   · `备注` = "这一轮有什么要交代的"（同样**每轮重算**，不跨轮粘连，否则上一轮中断备注会误判下一轮成功为中断）
      */
     备注: string[];
     /** 本轮注入规模; 只有"组装过请求"的那一轮才有(失败/中断的轮次可能没有) */
@@ -58,8 +58,8 @@ interface 控制台行 {
 
 const useDebugStore = defineStore('bifang-debug', () => {
     const log = ref<更新日志 | null>(null);
-    function record(partial: Partial<更新日志>) {
-        const base: 更新日志 = {
+    function 空日志(): 更新日志 {
+        return {
             time: 0,
             model: '',
             replyIds: [],
@@ -73,6 +73,22 @@ const useDebugStore = defineStore('bifang-debug', () => {
             规模: null,
             规模行: '',
         };
+    }
+    /** 开启新一轮日志记录（完全不合并上一轮残留的 error / 备注 / 请求 / 响应等字段） */
+    function 开始新记录(partial: Partial<更新日志> = {}) {
+        const 规模 = partial.规模 ?? null;
+        log.value = {
+            ...空日志(),
+            ...partial,
+            规模,
+            规模行: 规模 ? 格式化规模行(规模) : '',
+            time: partial.time ?? Date.now(),
+            error: partial.error ?? '',
+            备注: partial.备注 ?? [],
+        };
+    }
+    function record(partial: Partial<更新日志>) {
+        const base = 空日志();
         // 规模行只由 规模 派生(唯一一处拼文本): 传了 规模 就必然有对应的一行, 两者不会漂。
         const 规模 = partial.规模 ?? log.value?.规模 ?? null;
         log.value = {
@@ -83,47 +99,18 @@ const useDebugStore = defineStore('bifang-debug', () => {
             规模行: 规模 ? 格式化规模行(规模) : '',
             time: partial.time ?? Date.now(),
             // ═══════════════════════════════════════════════════════════════════
-            // ⚠ 2026-11-21：**`error` 不许被上一轮带过来**（需求方 #667）
+            // ⚠ 2026-11-21：**`error` 与 `备注` 不许被上一轮带过来**（需求方 #667 + P1-B）
             // ═══════════════════════════════════════════════════════════════════
             //
-            // ── 症状（用户报的："为什么显示更新已中断"）──
-            //
-            //    · 第 1561 楼变量：版本 3 / 更新次数 97 / 名单 5 个 / 剧情时间正常
-            //      → **数据完全写进去了，这次更新是成功的**
-            //    · 运行记录里"警告"筛选：「这个等级下没有记录」
-            //      → catch 分支根本没执行
-            //    · 但日志页横幅显示「上次更新失败 / 更新已中断」
-            //
             // ── 根因 ──
-            //
-            //    上面那三行 `...base, ...(log.value ?? {}), ...partial` 里，
-            //    **`...(log.value ?? {})` 把 `base` 的 `error: ''` 覆盖回了旧值**。
-            //    而成功路径（`update.ts:78`）传的是 `{ time, updatedNpcs, removedNpcs }`
-            //    —— **没有 `error`**，于是上一次中断留下的 `error` 原样活到这一轮。
-            //
-            //    用户会因此反复重跑、怀疑模型、浪费 token ——
-            //    而真正的毛病只是**一个字段忘了重置**。
-            //
-            // ── 为什么只重置 error，不整个"开新记录" ──
-            //
-            //    烟火那边（`state.ts:115` 的 `开始新记录`）是**完全不合并上一轮** ——
-            //    那更彻底（输出/事件/小结也不会串轮）。彼方这里**没有** `开始新记录` 这个入口，
-            //    `record()` 同时承担"开新一轮"和"同一轮里各步补记"两个职责。
-            //
-            //    所以这里只能挑出**语义上必须每轮重算**的那一个字段：
-            //      · `error`   = "这一轮坏了吗" → **必须每轮重算**，不许粘
-            //      · `request` / `response` / `model` / `replyIds` = "这一轮发的是什么"
-            //        → 粘着无害（同一轮的补记本来就要保留它们）
-            //
-            //    ⚠ 这是**局部修法**，不是根治。根治要像烟火那样拆出 `开始新记录()` ——
-            //      那是另一个批次（要改所有 `record()` 的调用点，本批不做）。
-            //
-            // ── 烟火的病历（同一条病）──
-            //
-            //    `state.ts:112`：
-            //      某次中断记下 `error: 推进已中断` 之后，**后面四轮明明全部落盘成功，
-            //      日志页上却轮轮都写着"推进已中断"**。
+            //    `...base, ...(log.value ?? {}), ...partial` 里，
+            //    `...(log.value ?? {})` 会把上一轮残留的 `error` 和 `备注` 覆盖回来。
+            //    `悬浮球界面.vue` 通过 `备注` 判断本轮是否中断，若 `备注` 跨轮粘连，
+            //    上一轮中断后的下一轮成功仍会被误判为中断。
+            //    现已同时提供 `开始新记录()` 供整轮重置，并在 `record()` 入口显式重置 `error` 与 `备注`，
+            //    确保不改动现有 `update.ts` / `更新输入.ts` 调用方式即可杜绝跨轮粘连。
             error: partial.error ?? '',
+            备注: partial.备注 ?? [],
         };
     }
     function clear() {
@@ -149,7 +136,7 @@ const useDebugStore = defineStore('bifang-debug', () => {
         record({ time: 落盘.时间, request: 落盘.请求, response: 落盘.响应, error: 落盘.错误 ?? '' });
         return true;
     }
-    return { log, record, clear, 恢复 };
+    return { log, record, 开始新记录, clear, 恢复 };
 });
 export interface 主提示词统计 {
     概要字数: number;

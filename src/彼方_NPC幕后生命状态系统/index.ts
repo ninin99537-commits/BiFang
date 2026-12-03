@@ -26,6 +26,17 @@ let epoch = 0;
 let busy = false;
 let pendingLatest = false;
 let tickTimer: ReturnType<typeof setTimeout> | null = null;
+let refreshTimer: ReturnType<typeof setTimeout> | null = null;
+const eventDisposers: Array<() => void> = [];
+
+function registerDisposer(handle: unknown) {
+    if (typeof handle === 'function') {
+        eventDisposers.push(handle as () => void);
+    }
+    else if (handle && typeof (handle as { stop?: unknown }).stop === 'function') {
+        eventDisposers.push(() => (handle as { stop: () => void }).stop());
+    }
+}
 
 function clearPendingTick() {
     if (tickTimer) {
@@ -34,10 +45,18 @@ function clearPendingTick() {
     }
 }
 
+function clearPendingRefresh() {
+    if (refreshTimer) {
+        clearTimeout(refreshTimer);
+        refreshTimer = null;
+    }
+}
+
 function invalidateWork() {
     epoch++;
     pendingLatest = false;
     clearPendingTick();
+    clearPendingRefresh();
     取消幕后更新();
 }
 
@@ -120,13 +139,6 @@ $(function () {
     //   手动删除楼层(无后续新消息)才真正刷新。
     // - MESSAGE_SWIPED(切分支): 切回旧swipe页会恢复该页当时的快照, 新页则回退到更早
     //   楼层的快照, 刷新即可。
-    let refreshTimer: ReturnType<typeof setTimeout> | null = null;
-    function clearPendingRefresh() {
-        if (refreshTimer) {
-            clearTimeout(refreshTimer);
-            refreshTimer = null;
-        }
-    }
     function refreshAfterFloorChange(host: Host) {
         const stateStore = useStateStore();
         stateStore.reload(host);
@@ -135,7 +147,7 @@ $(function () {
         // 与切聊天同理: 关着也要走一趟(该删的条目还在)
         maybeInjectNpcStates(host);
     }
-    host.events.onMessageReceived(message_id => {
+    registerDisposer(host.events.onMessageReceived(message_id => {
         // 重roll/regenerate 的新消息到达: 取消待处理的删除刷新(更新完成后会自然同步)
         clearPendingRefresh();
         // 错峰防抖(1000ms，与烟火 1800ms / 剧情导演 2600ms 错开): 避开正文刚渲染完成的瞬间抢占主线程
@@ -149,47 +161,67 @@ $(function () {
                 console.error('[彼方] 消息处理失败:', error);
             });
         }, 1000);
-    });
-    host.events.onMessageDeleted(() => {
+    }));
+    registerDisposer(host.events.onMessageDeleted(() => {
         invalidateWork();
         clearPendingRefresh();
         // 延迟执行: 若是重roll/regenerate 的"删旧", 新消息到达时 clearPendingRefresh 取消;
-        // 手动删除楼层(无后续新消息)才真正刷新
+        // 手动删除楼层(无后续新消息)才真正刷新; 若 2 秒内切聊(epoch 变更)则早退不刷新
+        const ticket = epoch;
         refreshTimer = setTimeout(function () {
             refreshTimer = null;
+            if (ticket !== epoch)
+                return;
             refreshAfterFloorChange(host);
         }, 2000);
-    });
-    host.events.onMessageSwiped(() => {
+    }));
+    registerDisposer(host.events.onMessageSwiped(() => {
         invalidateWork();
         refreshAfterFloorChange(host);
-    });
-    host.events.onGenerationAfterCommands(() => {
+    }));
+    const offGenerationAfterCommands = host.events.onGenerationAfterCommands(() => {
         // 与另外三个触发器对齐: **无条件**走一趟(理由见 worldbook-inject.ts 里 maybeInjectNpcStates 的注释)。
         maybeInjectNpcStates(host);
     });
+    registerDisposer(offGenerationAfterCommands);
     // 读不到时返回 null, 此时首次 CHAT_CHANGED 事件直接刷新
     let lastChatId = host.chat.currentChatId();
-    host.events.onChatChanged(new_chat_id => {
+    registerDisposer(host.events.onChatChanged(new_chat_id => {
         if (lastChatId !== new_chat_id) {
             lastChatId = new_chat_id;
             handleChatChanged(host);
         }
-    });
+    }));
     // 脚本按钮「打开彼方」: 悬浮球被拖出视口 / 被收纳坞收走 / 被别的插件盖住时的备用入口。
     // 注册失败不影响悬浮球这条主路径, 所以整段包在 try 里。
     try {
         host.script.注册按钮(脚本按钮名);
-        host.script.监听按钮(脚本按钮名, () => 界面.打开面板());
+        registerDisposer(host.script.监听按钮(脚本按钮名, () => 界面.打开面板()));
     } catch (error) {
         console.warn('[彼方] 注册脚本按钮失败(悬浮球不受影响):', error);
     }
     console.info(`[彼方] NPC幕后生命状态系统已加载 (构建 ${构建标识})`);
 });
 
-// B34: console 接管必须在卸载时还原 —— 与 captureConsole() 成对。
+// B34: 卸载/热重载时统一清理定时器、事件监听、在途幕后更新并还原 console(与 captureConsole 成对)。
 // 挂在本脚本自己的 window 上(与 mountFloatingOrb 里的 pagehide 同源), 脚本停用/热重载时都会走到。
 $(window).on('pagehide', () => {
+    try {
+        invalidateWork();
+    }
+    catch {
+        clearPendingTick();
+        clearPendingRefresh();
+    }
+    while (eventDisposers.length > 0) {
+        const dispose = eventDisposers.pop();
+        try {
+            dispose?.();
+        }
+        catch {
+            // 卸载阶段忽略单个退订异常，避免阻断后续清理
+        }
+    }
     restoreConsole();
 });
 

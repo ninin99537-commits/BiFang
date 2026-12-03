@@ -12,7 +12,7 @@
 //   ❌ 不透传烟火的时间字段（避免彼方拿滞后快照对齐时钟）。
 
 import type { Host } from './host';
-import { 是休眠 } from './卡字段';
+import { 是休眠, 是已故 } from './卡字段';
 import { 取最新有效, type 快照索引, type 快照载荷, type 快照存储 } from '../共用/楼层快照';
 
 /** 烟火在聊天变量与楼层变量里使用的存储键名（与 烟火/保存世界状态.ts 一致） */
@@ -50,6 +50,13 @@ function 拆词(raw: unknown): string[] {
         .split(/[,，、;；/|｜\n]/)
         .map(s => s.trim())
         .filter(Boolean);
+}
+
+/** 拆出组织别名（兼容字符串或字符串数组，去空） */
+function 拆别名(raw: unknown): string[] {
+    if (Array.isArray(raw))
+        return raw.flatMap(item => 拆词(item));
+    return 拆词(raw);
 }
 
 /** 从卡的未完成事项里抽出文本（兼容数组台账与旧文本） */
@@ -92,11 +99,11 @@ export function 提取烟火保密切片(
     if (!Array.isArray(rawEvents) || rawEvents.length === 0)
         return null;
 
-    // 预处理所有未休眠的已追踪 NPC 检索轮廓
+    // 预处理所有未休眠、未已故的已追踪 NPC 检索轮廓
     const 人物廓: Array<{ 名: string; 别名们: string[]; 语料: string }> = [];
     for (const [原名, 卡] of Object.entries(活跃卡们)) {
         const 名 = 净文本(原名);
-        if (!名 || !卡 || typeof 卡 !== 'object' || 是休眠(卡))
+        if (!名 || !卡 || typeof 卡 !== 'object' || 是休眠(卡) || 是已故(卡))
             continue;
         const 别名们 = [...new Set([名, ...拆词(卡['曾用名'])])];
         const 语料 = [
@@ -112,6 +119,9 @@ export function 提取烟火保密切片(
     if (人物廓.length === 0)
         return null;
 
+    const 组织表 = 载荷.组织 && typeof 载荷.组织 === 'object' && !Array.isArray(载荷.组织)
+        ? 载荷.组织 as Record<string, any>
+        : null;
     const 候选: Array<{ 条: 烟火保密关联条; 权重: number; 序: number }> = [];
     for (let 序 = 0; 序 < rawEvents.length; 序++) {
         const ev = rawEvents[序];
@@ -138,7 +148,17 @@ export function 提取烟火保密切片(
             : '';
 
         const 事件全文 = [标题, 代表人物, 描述, 背景, 末步].filter(Boolean).join(' ');
-        const 组织词们 = 拆词(组织).filter(w => w.length >= 2);
+        const 原组织词们 = 拆词(组织);
+        const 组织别名们: string[] = [];
+        if (组织表 && 组织) {
+            const 待查名 = new Set([组织, ...原组织词们]);
+            for (const 名 of 待查名) {
+                const 别名 = 组织表[名]?.别名;
+                if (别名 != null)
+                    组织别名们.push(...拆别名(别名));
+            }
+        }
+        const 组织词们 = [...new Set([...原组织词们, ...组织别名们])].filter(w => w.length >= 2);
 
         const 直接命中: string[] = [];
         const 组织命中: string[] = [];
@@ -277,7 +297,10 @@ export function 读取烟火保密切片(
             有效: (载荷, 楼层) => {
                 if ((载荷.世代 ?? 0) !== 世代)
                     return false;
-                const swipe = Number((host.chat.messages(楼层)?.[0] as any)?.swipe_id ?? 0);
+                const 真实swipe = host.chat.swipeId?.(楼层);
+                const swipe = typeof 真实swipe === 'number' && Number.isFinite(真实swipe)
+                    ? 真实swipe
+                    : Number((host.chat.messages(楼层)?.[0] as any)?.swipe_id ?? 0);
                 const 分支键 = `${楼层}:${Number.isFinite(swipe) ? swipe : 0}`;
                 const 接受 = 烟火已接受快照(载荷, 提交表, 分支键);
                 if (!接受)

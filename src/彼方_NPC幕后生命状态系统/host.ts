@@ -60,6 +60,8 @@ interface HostChat {
     lastMessageId(): number;
     /** 当前聊天 id(用来判断"是不是真的换了聊天"); 读不到时 null */
     currentChatId(): string | null;
+    /** 指定楼层当前被选择的 swipe_id（通过 include_swipes: true 读取）；假宿主可省略，读取失败时返回 undefined */
+    swipeId?(messageId: number): number | undefined;
 }
 
 /** 事件订阅: 域名只关心"发生了什么", 不关心平台把事件常量叫什么 */
@@ -192,6 +194,17 @@ function createTavernHost(): Host {
                 }
                 catch {
                     return null;
+                }
+            },
+            swipeId: messageId => {
+                try {
+                    const msg = getChatMessages(messageId, { include_swipes: true })[0];
+                    return typeof msg?.swipe_id === 'number' && Number.isFinite(msg.swipe_id)
+                        ? msg.swipe_id
+                        : undefined;
+                }
+                catch {
+                    return undefined;
                 }
             },
         },

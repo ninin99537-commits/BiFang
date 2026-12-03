@@ -5,7 +5,7 @@
 // 它们不碰平台(不需要宿主), 只做纯数据变换 —— 所以能单独读、单独验证。
 
 import { 合并, 回写人际近况 } from './卡合并';
-import { 是休眠 } from './卡字段';
+import { 是休眠, 已故键, 死亡原因键, 死亡时间键, 休眠键, 是已故 } from './卡字段';
 import { parseStoryTimeRange } from './剧情时间';
 import { 认出NPC } from './模型请求';
 import { 读取台账, 未回票编号, 新建台账诊断, 待核对事务 } from './事务台账';
@@ -56,6 +56,8 @@ export type 更新摘要 = {
     更新: string[];
     /** 本轮被移除的 NPC */
     移除: string[];
+    /** 本轮新标为已故的 NPC */
+    已故: string[];
     /** 自动建档关闭时被跳过的新角色 */
     跳过: string[];
     /** 本轮没被模型过问的「进行中」事务编号(逐轮临时, 不落库) */
@@ -64,7 +66,70 @@ export type 更新摘要 = {
 export type 更新结果 = { 数据: 彼方数据; 摘要: 更新摘要 };
 
 function 空摘要(): 更新摘要 {
-    return { 更新: [], 移除: [], 跳过: [], 未回票: {} };
+    return { 更新: [], 移除: [], 已故: [], 跳过: [], 未回票: {} };
+}
+
+type 已故条目 = { 名: string; 原因: string; 时间: string };
+
+/** 容错归一化模型顶层上报的「已故NPC」：兼容对象映射、对象数组与字符串数组；原因与时间零截断 */
+function 归一已故NPC(raw: unknown): 已故条目[] {
+    if (!raw || typeof raw !== 'object')
+        return [];
+    const 取文本 = (v: unknown): string => (typeof v === 'string' || typeof v === 'number') ? String(v).trim() : '';
+    const 按名 = new Map<string, 已故条目>();
+    const 写入 = (rawName: unknown, rawReason: unknown, rawTime: unknown) => {
+        const 名 = 取文本(rawName);
+        if (!名)
+            return;
+        const 原因 = 取文本(rawReason);
+        const 时间 = 取文本(rawTime);
+        const 已有 = 按名.get(名);
+        if (已有) {
+            if (原因)
+                已有.原因 = 原因;
+            if (时间)
+                已有.时间 = 时间;
+        }
+        else {
+            按名.set(名, { 名, 原因, 时间 });
+        }
+    };
+    if (Array.isArray(raw)) {
+        for (const item of raw) {
+            if (typeof item === 'string') {
+                写入(item, '', '');
+            }
+            else if (item && typeof item === 'object' && !Array.isArray(item)) {
+                const obj = item as Record<string, unknown>;
+                写入(
+                    obj['名字'] ?? obj['名称'] ?? obj['name'] ?? obj['姓名'],
+                    obj['死亡原因'] ?? obj['死因'] ?? obj['原因'],
+                    obj['死亡时间'] ?? obj['时间'],
+                );
+            }
+        }
+    }
+    else {
+        for (const [key, val] of Object.entries(raw as Record<string, unknown>)) {
+            if (val === false)
+                continue;
+            if (typeof val === 'string') {
+                写入(key, val, '');
+            }
+            else if (val && typeof val === 'object' && !Array.isArray(val)) {
+                const obj = val as Record<string, unknown>;
+                写入(
+                    key,
+                    obj['死亡原因'] ?? obj['死因'] ?? obj['原因'],
+                    obj['死亡时间'] ?? obj['时间'],
+                );
+            }
+            else {
+                写入(key, '', '');
+            }
+        }
+    }
+    return [...按名.values()];
 }
 
 /**
@@ -172,7 +237,17 @@ function applyUpdate(data: 彼方数据, parsed: Record<string, any> | null, pla
             skippedNewNpcs.push(name);
             continue;
         }
+        // 防诈尸护栏：更新前已故的角色，忽略模型意外返回的状态卡覆盖，保持其已故档案不变
+        const alias = String(card?.['曾用名'] ?? '').trim();
+        if (是已故(newData.NPC[name]) || (alias && alias !== name && !newData.NPC[name] && 是已故(newData.NPC[alias]))) {
+            console.info(`[彼方] NPC「${是已故(newData.NPC[name]) ? name : alias}」已故，忽略模型本轮返回的状态卡覆盖`);
+            continue;
+        }
         const resolved = resolveRenamedNpc(newData, name, card, playerName);
+        if (是已故(resolved.oldCard)) {
+            console.info(`[彼方] NPC「${resolved.name}」已故，忽略模型本轮返回的状态卡覆盖`);
+            continue;
+        }
         newData.NPC[resolved.name] = 合并一张卡(resolved.name, resolved.oldCard, card);
         旧卡表[resolved.name] = resolved.oldCard;
         updatedNames.push(resolved.name);
@@ -188,6 +263,23 @@ function applyUpdate(data: 彼方数据, parsed: Record<string, any> | null, pla
     }
     if (removedNpcs.length > 0) {
         newData.名单 = newData.名单.filter((name: string) => !removedNpcs.includes(name));
+    }
+    // 处理顶层「已故NPC」：仅作用于已存在角色，保留原有档案与名单项，写入已故标记/原因/时间（零截断）并与休眠互斥
+    const deceasedNpcs: string[] = [];
+    for (const entry of 归一已故NPC(parsed['已故NPC'])) {
+        const card = newData.NPC[entry.名];
+        if (!card)
+            continue;
+        const wasDeceased = 是已故(card);
+        const prevReason = String(card[死亡原因键] ?? '').trim();
+        const prevTime = String(card[死亡时间键] ?? '').trim();
+        card[已故键] = '是';
+        card[死亡原因键] = entry.原因 || prevReason || '';
+        card[死亡时间键] = entry.时间 || prevTime || newData.剧情时间 || data.剧情时间 || '';
+        if (休眠键 in card)
+            delete card[休眠键];
+        if (!wasDeceased)
+            deceasedNpcs.push(entry.名);
     }
     // ── 后置遍（2026-11-26, P11）：A 的事**幕后办完** → 回写 B 的「人际关系」 ──
     //
@@ -219,9 +311,9 @@ function applyUpdate(data: 彼方数据, parsed: Record<string, any> | null, pla
             if (!对方 || 对方 === 名)
                 continue;
             const 目标卡 = newData.NPC[对方];
-            // B 本轮没被返回 / 已被移除 / 根本不在名单 → 静默跳过。
+            // B 本轮没被返回 / 已被移除 / 已故 / 根本不在名单 → 静默跳过。
             // A 的关闭**照常生效**(它已经在上面合并完了), 这里只是少了一次派生。
-            if (!目标卡)
+            if (!目标卡 || 是已故(目标卡))
                 continue;
             const 原关系 = 目标卡['人际关系'];
             // 近况 = 结果（没有结果就用内容）+ "（和X一起）"。
@@ -248,9 +340,9 @@ function applyUpdate(data: 彼方数据, parsed: Record<string, any> | null, pla
     if (skippedNewNpcs.length > 0) {
         console.info(`[彼方] 「自动建档」已关闭, 本次跳过新角色(未建档): ${skippedNewNpcs.join('、')}`);
     }
-    // 已追踪且未休眠、但本次整卡未被 AI 返回的 NPC: 警告(增量更新下核心四字段应每次必返, 整卡省略=状态停留旧值——
-    // 休眠中的 NPC 本轮本来就不发给模型, 不算漏更新)
-    const notUpdatedNpcs = newData.名单.filter((name: string) => !updatedNames.includes(name) && !removedNpcs.includes(name) && !是休眠(newData.NPC[name]));
+    // 已追踪且未休眠/未已故、但本次整卡未被 AI 返回的 NPC: 警告(增量更新下核心四字段应每次必返, 整卡省略=状态停留旧值——
+    // 休眠中/已故及本轮新标已故的 NPC 本来就不参与常规更新, 不算漏更新)
+    const notUpdatedNpcs = newData.名单.filter((name: string) => !updatedNames.includes(name) && !removedNpcs.includes(name) && !deceasedNpcs.includes(name) && !是休眠(newData.NPC[name]) && !是已故(newData.NPC[name]));
     if (notUpdatedNpcs.length > 0) {
         console.warn(`[彼方] 以下已追踪NPC本次整卡未返回(状态保持旧值, 剧情已推进时可能漏更新): ${notUpdatedNpcs.join('、')}`);
     }
@@ -258,6 +350,7 @@ function applyUpdate(data: 彼方数据, parsed: Record<string, any> | null, pla
     newData.统计.最后更新 = Date.now();
     摘要.更新 = updatedNames;
     摘要.移除 = removedNpcs;
+    摘要.已故 = deceasedNpcs;
     摘要.跳过 = skippedNewNpcs;
     摘要.未回票 = 未回票记录;
     return { 数据: newData, 摘要 };

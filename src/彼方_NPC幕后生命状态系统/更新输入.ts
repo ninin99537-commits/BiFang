@@ -7,7 +7,7 @@
 import { buildUpdateMessages } from './prompts';
 import { 名字出现, 上下文, 最近回复, 正文过滤, 时间提示, 时间跳跃, 补全中文月日时间, 追踪NPC } from './聊天取料';
 import { 剧情跨度 } from './剧情时间';
-import { getPersonaTextForNpc, 建世界书索引, 读取世界书段 } from './worldbook';
+import { getPersonaTextForNpc, 创建本轮求值环境, 建世界书索引, 读取世界书段 } from './worldbook';
 import { 压缩记忆回溯 } from './记忆回溯';
 // ⚠ P10（2026-11-26）：恋爱对象判据走唯一构造点（原来是第五份内联判据）
 import { 是恋爱对象 } from './卡字段';
@@ -159,8 +159,9 @@ export async function 收集本轮输入(参数: 取料参数) {
     // 世界书段与条数出自**同一次组装**: 条数不能靠事后按分隔符数(条目正文里本来就有空行)。
     // 2026-11-20 C6: `已发身份` 一并取出来 —— 人设参考靠它**按身份**跳过已发条目，
     // 而不是渲染完再用文本猜（两条路径的 `<if seed:>` 会展开出不同文本）。
+    const 本轮环境 = 创建本轮求值环境(host);
     const { 文本: worldbook, 条数: worldbook条数, 已发身份: 世界书已发身份 } = settings.更新.注入世界书
-        ? await 读取世界书段(host, [rawContext, reply].filter(Boolean).join('\n\n'), settings.更新.注入世界书排除 ?? [], settings.更新.常驻世界书条目 ?? [])
+        ? await 读取世界书段(host, [rawContext, reply].filter(Boolean).join('\n\n'), settings.更新.注入世界书排除 ?? [], settings.更新.常驻世界书条目 ?? [], 本轮环境)
         : { 文本: '', 条数: 0, 已发身份: new Set<string>() };
     timing.世界书 = Date.now() - worldbookStart;
     // ── 2026-11-20 C5：时间提示改成**判别式联合**（需求方 #482）──
@@ -270,7 +271,7 @@ export async function 收集本轮输入(参数: 取料参数) {
                 continue;
             const alias = String(card['曾用名'] ?? '').trim();
             try {
-                const personaText = await getPersonaTextForNpc(host, name, alias, settings.更新.注入世界书排除 ?? [], 已发文本, 已发身份, 索引);
+                const personaText = await getPersonaTextForNpc(host, name, alias, settings.更新.注入世界书排除 ?? [], 已发文本, 已发身份, 索引, 本轮环境);
                 if (personaText && personaText.trim()) {
                     // 零截断原则: 全量发送, 不再截断到 1500 字(规模控制只做在源头的读取范围/条目排除)。
                     card['人设参考'] = personaText.trim();

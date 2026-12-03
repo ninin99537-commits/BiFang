@@ -68,6 +68,67 @@ function 彼方求值环境(host: 世界书宿主): 求值环境 {
     };
 }
 
+/** 单轮求值环境: 基于 `彼方求值环境(host)` 封装，继续保持 `禁用缓存: true`（绝不启用共用层 30 秒跨轮缓存），
+ *  仅在该返回对象生命周期内对 `取ACU表格` 与 `准备EJS模板环境` 做单轮懒缓存，避免同轮世界书 + N 个 NPC 人设重复读表与初始化模板环境。 */
+function 创建本轮求值环境(host: 世界书宿主): 求值环境 {
+    const 基础环境 = 彼方求值环境(host);
+    let 已取ACU表格 = false;
+    let 缓存ACU表格: unknown;
+    let 缓存EJS环境Promise: Promise<unknown> | null = null;
+    return {
+        ...基础环境,
+        禁用缓存: true,
+        取ACU表格: () => {
+            if (!已取ACU表格) {
+                缓存ACU表格 = 基础环境.取ACU表格();
+                已取ACU表格 = true;
+            }
+            return 缓存ACU表格;
+        },
+        准备EJS模板环境: () => {
+            if (!缓存EJS环境Promise) {
+                let pending: Promise<unknown>;
+                try {
+                    pending = Promise.resolve(基础环境.准备EJS模板环境()).catch((error) => {
+                        if (缓存EJS环境Promise === pending)
+                            缓存EJS环境Promise = null;
+                        throw error;
+                    });
+                }
+                catch (error) {
+                    缓存EJS环境Promise = null;
+                    return Promise.reject(error);
+                }
+                缓存EJS环境Promise = pending;
+            }
+            return 缓存EJS环境Promise;
+        },
+    };
+}
+
+/** 判断条目是否为常驻(蓝灯)条目，用于放行条目正文锚校验（跳过绿灯/关键词触发与向量化条目）。
+ *  兼容两种条目形状:
+ *  - getWorldbook() 形状: `strategy.type === 'constant'`（`'selective'` / `'vectorized'` 跳过）
+ *  - 主 AI 激活数据(酒馆原生)形状: `constant === true`（`constant === false` 或 `vectorized === true` 跳过）
+ *  - 两者均缺失的旧形态条目: 若显式带非空 `strategy.keys` 或酒馆原生非空 `entry.key` 则按绿灯跳过，否则按旧形态常驻条识别。 */
+function 是常驻条目(entry: 世界书条目形状): boolean {
+    const 原始 = entry as 世界书条目形状 & { constant?: boolean; vectorized?: boolean; key?: unknown[] };
+    const strategyType = entry.strategy?.type;
+    if (strategyType === 'constant')
+        return true;
+    if (strategyType === 'selective' || strategyType === 'vectorized')
+        return false;
+    if (原始.vectorized === true)
+        return false;
+    if (typeof 原始.constant === 'boolean')
+        return 原始.constant;
+    if (Array.isArray(entry.strategy?.keys) && entry.strategy.keys.some(k => typeof k === 'string' ? k.trim().length > 0 : Boolean(k)))
+        return false;
+    if (Array.isArray(原始.key) && 原始.key.some(k => typeof k === 'string' ? k.trim().length > 0 : k instanceof RegExp))
+        return false;
+    return true;
+}
+
 /** 切聊天时重置缓存(表数据/模板环境随聊天不同, 两个聊天楼层号可能相同导致误用)。
  * 缓存本体在 共用/条目求值.ts 里, 这里保留原来的导出名 —— index.ts 还按这个名字调。 */
 /** "一条世界书都没用上"只提醒一次(换聊天/重载后重置): 它通常不是每轮都会发生, 但放任不管会每次都刷屏 */
@@ -502,8 +563,8 @@ async function getActiveWorldbookText(host: 世界书宿主, scanText: string, e
  * 为什么不在调用方数 `文本.split('\n\n')`: 条目正文里本来就可能有空行, 数出来的条数是错的;
  * "这一轮到底注入了几条"只有组装这一层知道。文本与条数因此必须出自同一次组装。
  */
-async function 读取世界书段(host: 世界书宿主, scanText: string, excludeNames: string[] = [], alwaysIncludeNames: string[] = []): Promise<{ 文本: string; 条数: number; 已发身份: Set<string> }> {
-    const 环境 = 彼方求值环境(host);
+async function 读取世界书段(host: 世界书宿主, scanText: string, excludeNames: string[] = [], alwaysIncludeNames: string[] = [], 共用环境?: 求值环境): Promise<{ 文本: string; 条数: number; 已发身份: Set<string> }> {
+    const 环境 = 共用环境 ?? 彼方求值环境(host);
     // 排除名单: 条目名/comment 与排除项相等或包含即不注入(如填 "【彼方】NPC幕后生活" 排除该条目);
     // 名字在激活数据里可能不可靠(可能只在 comment), 故内容开头(如 "[彼方 · 幕后NPC状态]")也参与匹配
     const excludes = (excludeNames || []).map(s => String(s).trim()).filter(Boolean);
@@ -635,13 +696,15 @@ async function 读取世界书段(host: 世界书宿主, scanText: string, exclu
                     //    这里判 `startsWith` 是更严的口径 —— 若某条正文中间恰好提到
                     //    这串字但不是烟火条目，用 `includes` 会误报。
                     //    两边口径不同是有意的：**条件段宁松（不能漏），告警宁严（不能误报）**。
-                    for (const 家 of 放行的家) {
-                        if (!是某家的条目(entry, 家))
-                            continue;
-                        const 锚 = 放行条目正文锚[家];
-                        // 锚没登记 = 这家没有条件段，不用判（不是错误）
-                        if (锚 && !String(entry.content ?? '').trimStart().startsWith(锚))
-                            报放行锚不符(家);
+                    if (是常驻条目(entry)) {
+                        for (const 家 of 放行的家) {
+                            if (!是某家的条目(entry, 家))
+                                continue;
+                            const 锚 = 放行条目正文锚[家];
+                            // 锚没登记 = 这家没有条件段，不用判（不是错误）
+                            if (锚 && !String(entry.content ?? '').trimStart().startsWith(锚))
+                                报放行锚不符(家);
+                        }
                     }
                     activatedAll.push({ entry, 书名: name });
                 }
@@ -774,8 +837,8 @@ async function 读取世界书段(host: 世界书宿主, scanText: string, exclu
  *  排除名单在**建索引**时就生效了（`建世界书索引(host, excludeNames)`），
  *  所以这里拿到的条目已经过完排除。参数保留只为**不破坏调用方签名**。
  */
-async function getPersonaTextForNpc(host: 世界书宿主, npcName: unknown, alias: unknown = '', _excludeNames: string[] = [], 已注入文本 = '', 已发身份: Set<string> = new Set(), 索引: 世界书索引 = { 绿灯条目: [] }) {
-    const 环境 = 彼方求值环境(host);
+async function getPersonaTextForNpc(host: 世界书宿主, npcName: unknown, alias: unknown = '', _excludeNames: string[] = [], 已注入文本 = '', 已发身份: Set<string> = new Set(), 索引: 世界书索引 = { 绿灯条目: [] }, 共用环境?: 求值环境) {
+    const 环境 = 共用环境 ?? 彼方求值环境(host);
     const name = String(npcName ?? '').trim();
     if (!name)
         return '';
@@ -883,5 +946,5 @@ async function getPersonaTextForNpc(host: 世界书宿主, npcName: unknown, ali
     return lines.join('\n\n');
 }
 
-export { getActiveWorldbookText, getPersonaTextForNpc, resetWorldbookCaches, 读取世界书段, 建世界书索引 };
+export { getActiveWorldbookText, getPersonaTextForNpc, resetWorldbookCaches, 创建本轮求值环境, 读取世界书段, 建世界书索引 };
 export type { 世界书索引 };

@@ -47,7 +47,7 @@
 //  代价是：它的值在第一次真正被提到之前，表示的是"开始记录的楼层"，不是"被提到的楼层"。
 
 import { 名字出现 } from './聊天取料';
-import { 休眠键, 是休眠, 是自动休眠, 是恋爱对象 } from './卡字段';
+import { 休眠键, 是休眠, 是自动休眠, 是已故, 是恋爱对象 } from './卡字段';
 import { 读取台账 } from './事务台账';
 import { 区间末, 日差, 读日期文本 } from './剧情日期';
 import { 立场档键 } from './立场规则';
@@ -211,7 +211,7 @@ export function 自动唤醒休眠NPC(
     const 出: Record<string, any> = { ...NPC };
     const 唤醒: string[] = [];
     for (const [名, 卡] of Object.entries(NPC)) {
-        if (!卡 || typeof 卡 !== 'object' || !是自动休眠(卡))
+        if (!卡 || typeof 卡 !== 'object' || 是已故(卡) || !是自动休眠(卡))
             continue;
         const 名们 = 别名们(名, 卡);
         if (名们.some(n => 名字出现(正文, n))) {
@@ -262,7 +262,7 @@ export function 自动沉寂休眠NPC(
     const 出: Record<string, any> = { ...NPC };
     const 休眠: string[] = [];
     for (const [名, 卡] of Object.entries(NPC)) {
-        if (!卡 || typeof 卡 !== 'object' || 是休眠(卡) || 是恋爱对象(卡) || 跳过名?.has(名))
+        if (!卡 || typeof 卡 !== 'object' || 是已故(卡) || 是休眠(卡) || 是恋爱对象(卡) || 跳过名?.has(名))
             continue;
         const 最后提及 = Number(卡[提及键]);
         if (!Number.isFinite(最后提及) || 最后提及 < 0)

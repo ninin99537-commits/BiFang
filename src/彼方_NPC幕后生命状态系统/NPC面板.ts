@@ -14,12 +14,12 @@
 // 会话边界的一条规矩(原样搬过来的): 「未完成事项」不进编辑草稿。它上面那排状态按钮才是它的编辑
 // 方式; 进了草稿就会"用打开编辑时的旧台账覆盖掉编辑期间按按钮改过的台账"。
 
-import { computed, inject, ref } from 'vue';
+import { computed, inject, reactive, ref, watch } from 'vue';
 import type { ComputedRef, InjectionKey, Ref } from 'vue';
-import { 字段分组表, 字段说明表, 已锁字段, CARD_FIELDS, 合并方式表, 上限条数表, 是恋爱对象 as 是恋爱对象判定, 是休眠 as 是休眠判定 } from './卡字段';
+import { 字段分组表, 字段说明表, 已锁字段, CARD_FIELDS, 合并方式表, 上限条数表, 是恋爱对象 as 是恋爱对象判定, 是休眠 as 是休眠判定, 是已故, 死亡原因键, 死亡时间键 } from './卡字段';
 import { 拆列表条目 } from './卡合并';
 import { 知情展示 } from './知情';
-import { 更新状态卡, 改事务状态, 新增事务, 处理变更结果, 切换字段锁, 切换休眠, 设置面板顺序 } from './数据变更';
+import { 更新状态卡, 改事务状态, 新增事务, 处理变更结果, 切换字段锁, 切换休眠, 标记已故, 取消已故, 设置面板顺序 } from './数据变更';
 import type { 变更环境 } from './数据变更';
 import type { 彼方数据 } from './快照';
 import { toastSuccess, toastWarning } from './toast';
@@ -185,6 +185,13 @@ export type NPC面板 = {
   /** 该人物是否处于手动休眠状态(休眠后不参与更新、不写世界书、不进烟火联动) */
   已休眠: ComputedRef<boolean>;
   切换休眠状态: () => void;
+  /** 已故状态判定与内联编辑会话 */
+  isDeceased: typeof 是已故;
+  deceasedDraft: { open: boolean; reason: string; time: string };
+  openDeceasedEditor: () => void;
+  closeDeceasedEditor: () => void;
+  submitDeceased: () => void;
+  reviveCurrentNpc: () => void;
   /** 受控字段的控件形态表(附表 B): 页面按 type 渲染, 词表与区间都已从数据源派生 */
   字段控件表: Record<string, 字段控件>;
   /** 胶囊多选的本地选中态(编辑态点一下切换; 保存时归一成逗号串写回) */
@@ -373,6 +380,54 @@ export function 建NPC面板(源: {
     处理变更结果(切换休眠(数据.value, 选中的人.value, 源.建变更()), { 成功: toastSuccess, 警告: toastWarning });
   }
 
+  /** 已故状态与内联编辑表单 */
+  const isDeceased = 是已故;
+  const deceasedDraft = reactive<{ open: boolean; reason: string; time: string }>({
+    open: false,
+    reason: '',
+    time: '',
+  });
+
+  function openDeceasedEditor() {
+    const 卡 = 选中卡.value;
+    if (!卡)
+      return;
+    deceasedDraft.reason = String(卡[死亡原因键] ?? '').trim();
+    deceasedDraft.time = String(卡[死亡时间键] ?? '').trim() || String(数据.value.剧情时间 ?? '').trim();
+    deceasedDraft.open = true;
+  }
+
+  function closeDeceasedEditor() {
+    deceasedDraft.open = false;
+  }
+
+  function submitDeceased() {
+    if (!选中的人.value || !数据.value.NPC?.[选中的人.value])
+      return;
+    const 结果 = 标记已故(
+      数据.value,
+      选中的人.value,
+      { 死亡原因: deceasedDraft.reason, 死亡时间: deceasedDraft.time },
+      源.建变更(),
+    );
+    if (处理变更结果(结果, { 成功: toastSuccess, 警告: toastWarning }) !== '成功')
+      return;
+    deceasedDraft.open = false;
+  }
+
+  function reviveCurrentNpc() {
+    if (!选中的人.value || !数据.value.NPC?.[选中的人.value])
+      return;
+    const 结果 = 取消已故(数据.value, 选中的人.value, 源.建变更());
+    if (处理变更结果(结果, { 成功: toastSuccess, 警告: toastWarning }) !== '成功')
+      return;
+    deceasedDraft.open = false;
+  }
+
+  watch(选中的人, () => {
+    deceasedDraft.open = false;
+  });
+
   /** 当前详情页的 NPC 是否已被标记为恋爱对象(标记即开关, 没有全局设置项) */
   const 是恋爱对象 = computed(() => 是恋爱对象判定(选中卡.value));
   /** 取消标记后数值/名分留在卡上(只是暂停), 详情页要看得见这件事 */
@@ -515,6 +570,12 @@ export function 建NPC面板(源: {
     切换锚点锁,
     已休眠,
     切换休眠状态,
+    isDeceased,
+    deceasedDraft,
+    openDeceasedEditor,
+    closeDeceasedEditor,
+    submitDeceased,
+    reviveCurrentNpc,
     列表字段,
     列表项,
     知情展示,

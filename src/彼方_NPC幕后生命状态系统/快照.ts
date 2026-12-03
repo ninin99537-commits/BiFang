@@ -651,6 +651,23 @@ function writeStateSnapshot(host: 快照宿主, data: 彼方数据, anchorFloor:
         console.warn(`[彼方] 楼层 #${anchorFloor} 不存在, 无法保存快照`);
         return false;
     }
+    // 写入前读取最近一份已有快照的名单，用于真实前后对比日志（避免拿 data.名单 与 payload.名单 自比）
+    let 更新前名单: string[] = [];
+    for (let i = meta.快照楼层.length - 1; i >= 0; i--) {
+        const fid = meta.快照楼层[i];
+        if (fid > anchorFloor)
+            continue;
+        try {
+            const prev = host.vars.get({ type: 'message', message_id: fid })?.[STORAGE_KEY];
+            if (prev && typeof prev === 'object' && Array.isArray(prev.名单)) {
+                更新前名单 = prev.名单.map(String);
+                break;
+            }
+        }
+        catch {
+            // 读取旧快照失败时忽略，继续往前找
+        }
+    }
     try {
         writeFloorVariables(host, payload);
     }
@@ -692,7 +709,7 @@ function writeStateSnapshot(host: 快照宿主, data: 彼方数据, anchorFloor:
     // 索引落盘成功后，顺手清掉被继承到非索引/用户楼层的旧副本（避免聊天文件随楼层线性膨胀）
     清理孤儿快照楼层(host, anchorFloor, meta.快照楼层);
     console.info(`[彼方] 快照写入楼层 #${anchorFloor} (NPC=${Object.keys(payload.NPC).length}个: ${Object.keys(payload.NPC).join('、') || '(空)'}; 更新次数=${payload.统计?.更新次数}; 保留快照楼层=[${meta.快照楼层.join(',')}]${consumeClearLayer ? ', 清空层已生效清零' : ''})`);
-    console.info(`[彼方] 本轮更新前名单: [${(data.名单 ?? []).join('、') || '(空)'}] → 更新后名单: [${(payload.名单 ?? []).join('、') || '(空)'}]`);
+    console.info(`[彼方] 本轮更新前名单: [${更新前名单.join('、') || '(空)'}] → 更新后名单: [${(payload.名单 ?? []).join('、') || '(空)'}]`);
     host.events?.emit?.('bifang:updated', { floor: anchorFloor });
     return true;
 }
@@ -718,22 +735,6 @@ function updateClearLayer(host: 快照宿主, clearLayer: number) {
     const meta = loadMeta(host);
     meta.清空层 = clearLayer;
     saveMeta(host, meta);
-}
-/** 撤销指定楼层的快照(手动「重新填写」用): 从索引移除并物理删除, 状态自动回落到更早楼层 */
-function discardSnapshotAt(host: 快照宿主, floorId: number) {
-    const meta = loadMeta(host);
-    if (!meta.快照楼层.includes(floorId))
-        return false;
-    meta.快照楼层 = meta.快照楼层.filter(floor => floor !== floorId);
-    saveMeta(host, meta);
-    try {
-        host.vars.del(STORAGE_KEY, { type: 'message', message_id: floorId });
-    }
-    catch {
-        // 楼层可能已不存在, 忽略
-    }
-    console.info(`[彼方] 已撤销楼层 #${floorId} 的快照`);
-    return true;
 }
 /** 清空的结果: `成功=false` 时**什么都没改**(清空层仍是旧值, 快照一份没删) */
 export interface 清空结果 {
@@ -835,7 +836,7 @@ function 读取快照序列(host: 快照宿主, K: number): Array<{ 楼层: numb
     return 结果.reverse();
 }
 
-export { DATA_VERSION, SNAPSHOT_LIMIT, STORAGE_KEY, clearAllData, discardSnapshotAt, emptyData, loadData, saveData, updateClearLayer, writeStateSnapshot, 读取快照序列, 锚点之后的快照楼层 };
+export { DATA_VERSION, SNAPSHOT_LIMIT, STORAGE_KEY, clearAllData, emptyData, loadData, saveData, updateClearLayer, writeStateSnapshot, 读取快照序列, 锚点之后的快照楼层 };
 // 2026-11-21（需求方 #679）：导出它给判据用 —— 它是**读卡的统一入口**，
 // 旧字段名迁移与旧名分归一都在这里。判据直接喂一份旧快照，验"读出来就是新值"。
 export { 成彼方数据 };

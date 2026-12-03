@@ -36,6 +36,7 @@ function 括号诊断(text: string): string {
 function 像彼方载荷(text: string) {
     return text.includes('"剧情时间"') || text.includes("'剧情时间'")
         || text.includes('"移除NPC"') || text.includes("'移除NPC'")
+        || text.includes('"已故NPC"') || text.includes("'已故NPC'")
         || text.includes('"NPC"') || text.includes("'NPC'");
 }
 function parseModelResponse(content: string) {
