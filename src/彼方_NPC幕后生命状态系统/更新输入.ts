@@ -5,7 +5,7 @@
 
 // 依赖按实际用到的符号具名导入(形态守卫见 tests/no-bundle-artifacts.test.ts)
 import { buildUpdateMessages } from './prompts';
-import { 名字出现, 上下文, 最近回复, 正文过滤, 时间提示, 时间跳跃, 补全中文月日时间, 追踪NPC } from './聊天取料';
+import { 名字出现, 上下文, 最近回复, 正文过滤, 时间提示, 补全中文月日时间, 追踪NPC } from './聊天取料';
 import { 剧情跨度 } from './剧情时间';
 import { getPersonaTextForNpc, 创建本轮求值环境, 建世界书索引, 读取世界书段 } from './worldbook';
 import { 压缩记忆回溯 } from './记忆回溯';
@@ -144,7 +144,6 @@ export async function 收集本轮输入(参数: 取料参数) {
         }
     }
     const tracked = 追踪NPC(host, settings, data);
-    const rawTimeJump = 时间跳跃(reply);
     // 名字提示用**过滤后**的正文判断(思维链/隐藏标签里提到的名字不算"出现过")，支持简称拆段与曾用名
     const inSceneHint = tracked.filter((name: string) =>
         提及名字们(name, data.NPC?.[name]).some(n => 名字出现(reply, n)),
@@ -194,12 +193,6 @@ export async function 收集本轮输入(参数: 取料参数) {
     const 跨度基准时刻 = storyTimeHint || (仅时分提示 ? 补全中文月日时间(reply, data.剧情时间 ?? '', 仅时分提示) : '');
     const spanResult = 剧情跨度(data.剧情时间, 跨度基准时刻);
     const storySpan = spanResult ? spanResult.文本 : '跳过（无时间）';
-    // 已通过正文明确时刻算出为同日短跨度(<6h)时，抑制正则误捕到的"次日"等时间跳跃提示，避免与跨度正面冲突
-    let timeJump = rawTimeJump;
-    if (timeJump && spanResult && spanResult.档 === '短' && spanResult.小时 < 6) {
-        console.info(`[彼方] 已算出短跨度(${spanResult.文本})，抑制正文时间跳跃词「${timeJump}」误报`);
-        timeJump = null;
-    }
     // 批1.5·方案0: 从最近几份楼层快照 diff 出"近期轨迹"。
     // 轨迹是**独立注入段**(不是注入表的一列), 用来告诉模型"过去几层谁变了什么方向" ——
     // 旧卡只说"现在是什么样", 没有这层信息模型就容易写回原地或前后矛盾。
@@ -315,7 +308,6 @@ export async function 收集本轮输入(参数: 取料参数) {
         reply,
         replyCount: recent.length,
         context,
-        timeJump,
         tracked,
         inSceneHint,
         currentCards,
@@ -377,7 +369,7 @@ export async function 收集本轮输入(参数: 取料参数) {
     });
     console.info(`[彼方] 开始更新幕后NPC状态 (使用最近 ${recent.length} 条回复: #${recent.map(message => message.message_id).join(', #')})`);
 
-    return { data, messages, playerName, recent, timeJump };
+    return { data, messages, playerName, recent };
 }
 
 
