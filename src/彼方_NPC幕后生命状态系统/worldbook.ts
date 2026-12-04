@@ -6,6 +6,7 @@
 // (世界书求值都在 共用/条目求值.ts 里, 与 Vue 无关), 属于还原时多带的依赖, 已删掉。
 import { 是彼方条目_宽松, 是命名约定排除 as 是命名约定排除_条目 } from './彼方条目';
 import type { 世界书条目形状 } from './彼方条目';
+import { 别名们, 世界书关键词们 } from './提及';
 import type { Host } from './host';
 import { 取EJS模板环境, 组装求值上下文, 收集表格名, 求值条目文本, 重置求值缓存, type 求值环境 } from '../共用/条目求值';
 // 排除名单的判定与日志措辞: 与剧情导演/烟火同一份(共用/世界书排除.ts), 别再各写一份
@@ -842,10 +843,12 @@ async function getPersonaTextForNpc(host: 世界书宿主, npcName: unknown, ali
     const name = String(npcName ?? '').trim();
     if (!name)
         return '';
-    const aliases = [name];
     const trimmedAlias = String(alias ?? '').trim();
-    if (trimmedAlias && trimmedAlias !== name)
-        aliases.push(trimmedAlias);
+    const 精确别名 = 别名们(name, trimmedAlias ? { 曾用名: trimmedAlias } : undefined);
+    const 匹配词集 = new Set(
+        世界书关键词们(name, trimmedAlias ? { 曾用名: trimmedAlias } : undefined)
+            .map(s => s.toLowerCase()),
+    );
     // 复用与 getActiveWorldbookText 一致的世界书收集范围: 角色卡绑定(群聊=全部成员)+聊天+persona
     //
     // ⚠ 2026-11-20 C6b：这里**只用来判"有没有世界书可读"**（空则早退）。
@@ -853,8 +856,9 @@ async function getPersonaTextForNpc(host: 世界书宿主, npcName: unknown, ali
     const names = 收集世界书来源(host);
     if (names.length === 0)
         return '';
-    /** 关键词匹配: 条目 keys 数组里是否有任意一个 key 等于/包含 NPC 名字(或曾用名)。
-     *  只对字符串 key 做匹配; RegExp key 用 .test() 测试 NPC 名。 */
+    /** 关键词匹配: 字符串 key 必须精确命中 NPC 全名/曾用名或按分隔符拆出的完整名字段（大小写不敏感），
+     *  避免双向子串匹配把「奥丁」误贴给「托尔·奥丁森」或把「二代黑寡妇」误贴给「黑寡妇」；
+     *  RegExp key 用 .test() 测试精确别名列表。 */
     const entryMatchesNpc = (entry: 世界书条目形状) => {
         if (!entry)
             return false;
@@ -867,13 +871,13 @@ async function getPersonaTextForNpc(host: 世界书宿主, npcName: unknown, ali
         if (!Array.isArray(keys) || keys.length === 0)
             return false;
         for (const key of keys) {
-            for (const aliasName of aliases) {
-                if (typeof key === 'string') {
-                    const trimmedKey = key.trim();
-                    if (trimmedKey && (trimmedKey === aliasName || trimmedKey.includes(aliasName) || aliasName.includes(trimmedKey)))
-                        return true;
-                }
-                else if (key instanceof RegExp) {
+            if (typeof key === 'string') {
+                const trimmedKey = key.trim();
+                if (trimmedKey && 匹配词集.has(trimmedKey.toLowerCase()))
+                    return true;
+            }
+            else if (key instanceof RegExp) {
+                for (const aliasName of 精确别名) {
                     try {
                         if (key.test(aliasName))
                             return true;

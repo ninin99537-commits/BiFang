@@ -237,10 +237,11 @@ const BIFANG_NAME_PREFIX = '【彼方】';
 function 是彼方条目_宽松(entry: 世界书条目形状 | null | undefined): boolean {
     if (!entry)
         return false;
-    if (isBifangEntry(entry))
+    if (isBifangEntry(entry) || 是明细头或尾(entry))
         return true;
     const 名 = String(entry.name ?? '');
-    return 名.startsWith(BIFANG_NAME_PREFIX);
+    const 备注 = String(entry.comment ?? '');
+    return 名.startsWith(BIFANG_NAME_PREFIX) || 备注.startsWith(BIFANG_NAME_PREFIX);
 }
 
 /**
@@ -269,7 +270,7 @@ function 是彼方条目_宽松(entry: 世界书条目形状 | null | undefined)
  *  ⇒ 于是本函数是**唯一构造点**：`worldbook.ts` 只调它，不碰严格版。
  */
 function 是命名约定排除(entry: 世界书条目形状 | null | undefined): boolean {
-    return 是彼方条目_宽松(entry) && !isBifangEntry(entry);
+    return 是彼方条目_宽松(entry) && !isBifangEntry(entry) && !是明细头或尾(entry);
 }
 
 /**

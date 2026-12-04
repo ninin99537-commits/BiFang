@@ -12,11 +12,25 @@ import type { Host } from './host';
 import { 是休眠, 是已故 } from './卡字段';
 
 /** 明显的时间跳跃词: 命中就把这句话交给模型当"剧情时间可能跳了"的提示 */
-const TIME_JUMP_PATTERN = /(一夜之间|第二天一早|第二天|次日|隔天|几天后|数天后|十几天后|一两周后|两周后|几周后|数周后|几个星期后|几个礼拜后|一个月后|两个月后|数月后|几个月后|半年后|一年后|两年后|几年后|数年后|多年后|若干年后)/;
+const TIME_JUMP_PATTERN = /(一夜之间|第二天一早|第二天|次日|隔天|几天后|数天后|十几天后|一两周后|两周后|几周后|数周后|几个星期后|几个礼拜后|一个月后|两个月后|数月后|几个月后|半年后|一年后|两年后|几年后|数年后|多年后|若干年后)/g;
+/** 对话引号内容: 角色嘴里聊到的"次日/明天/几天后"不是正文发生了时间跳跃 */
+const DIALOGUE_QUOTE_PATTERN = /「[^」\n]*」|『[^』\n]*』|“[^”\n]*”|"[^"\n]*"/g;
+/** 计划/约定语境的前导与后随词: 如"约定次日正午""次日行程商讨"不是已发生的时间跳跃 */
+const PLAN_PREFIX_PATTERN = /(?:约定|计划|定于|将于|打算|准备|商定|商讨|相约|约好|预计|拟于|安排在?|推迟到?|改到?|改至|延至|留到|等到?|直到)\s*$/;
+const PLAN_SUFFIX_PATTERN = /^(?:行程|安排|正午|中午|送行|返程|启程|出发|见面|汇合|交接|引渡|再|的安排|的行程|的计划)/;
 
 export function 时间跳跃(text: string): string | null {
-    const match = String(text ?? '').match(TIME_JUMP_PATTERN);
-    return match ? match[0] : null;
+    const 净 = String(text ?? '').replace(DIALOGUE_QUOTE_PATTERN, ' ');
+    for (const match of 净.matchAll(TIME_JUMP_PATTERN)) {
+        const 词 = match[0];
+        const 起点 = match.index ?? 0;
+        const 前 = 净.slice(Math.max(0, 起点 - 12), 起点);
+        const 后 = 净.slice(起点 + 词.length, 起点 + 词.length + 12);
+        if (PLAN_PREFIX_PATTERN.test(前) || PLAN_SUFFIX_PATTERN.test(后))
+            continue;
+        return 词;
+    }
+    return null;
 }
 
 /** 名字有没有出现在正文里: 两个汉字以上按子串; 单字要求两侧不是字母(免得"林"命中"林林总总") */

@@ -20,7 +20,7 @@ import { 确保周期长度 } from './生理规则';
 import { 卡视图, 播种回写 } from './卡视图';
 import { 计算规模 } from './规模';
 import { 格式化烟火保密切片, 读取烟火保密切片 } from './烟火联动';
-import { 别名们, 自动唤醒休眠NPC, 自动沉寂休眠NPC } from './提及';
+import { 提及名字们, 自动唤醒休眠NPC, 自动沉寂休眠NPC } from './提及';
 
 type 取料参数 = { host: any; settings: any; force: any; timing: any; debugStore: any };
 export async function 收集本轮输入(参数: 取料参数) {
@@ -130,7 +130,7 @@ export async function 收集本轮输入(参数: 取料参数) {
         const 预判锚点 = recent[recent.length - 1]?.message_id;
         const 本轮提及集 = new Set<string>();
         for (const [名, 卡] of Object.entries(data.NPC ?? {})) {
-            if (别名们(名, 卡).some(n => 名字出现(reply, n)))
+            if (提及名字们(名, 卡).some(n => 名字出现(reply, n)))
                 本轮提及集.add(名);
         }
         const 预判休眠 = 自动沉寂休眠NPC(data.NPC ?? {}, 预判锚点, 预判沉寂楼层, {
@@ -144,9 +144,11 @@ export async function 收集本轮输入(参数: 取料参数) {
         }
     }
     const tracked = 追踪NPC(host, settings, data);
-    const timeJump = 时间跳跃(reply);
-    // 名字提示用**过滤后**的正文判断(思维链/隐藏标签里提到的名字不算"出现过")
-    const inSceneHint = tracked.filter((name: string) => 名字出现(reply, name));
+    const rawTimeJump = 时间跳跃(reply);
+    // 名字提示用**过滤后**的正文判断(思维链/隐藏标签里提到的名字不算"出现过")，支持简称拆段与曾用名
+    const inSceneHint = tracked.filter((name: string) =>
+        提及名字们(name, data.NPC?.[name]).some(n => 名字出现(reply, n)),
+    );
     const replyIds = new Set(recent.map(message => message.message_id));
     // 手动更新(force)连上下文一起完整分析（含清空前的用户输入）；自动更新才受清空层约束
     // 「最近剧情」上下文只取最新 1 层用户输入（正文仍按「读取最近 N 条」）
@@ -192,6 +194,12 @@ export async function 收集本轮输入(参数: 取料参数) {
     const 跨度基准时刻 = storyTimeHint || (仅时分提示 ? 补全中文月日时间(reply, data.剧情时间 ?? '', 仅时分提示) : '');
     const spanResult = 剧情跨度(data.剧情时间, 跨度基准时刻);
     const storySpan = spanResult ? spanResult.文本 : '跳过（无时间）';
+    // 已通过正文明确时刻算出为同日短跨度(<6h)时，抑制正则误捕到的"次日"等时间跳跃提示，避免与跨度正面冲突
+    let timeJump = rawTimeJump;
+    if (timeJump && spanResult && spanResult.档 === '短' && spanResult.小时 < 6) {
+        console.info(`[彼方] 已算出短跨度(${spanResult.文本})，抑制正文时间跳跃词「${timeJump}」误报`);
+        timeJump = null;
+    }
     // 批1.5·方案0: 从最近几份楼层快照 diff 出"近期轨迹"。
     // 轨迹是**独立注入段**(不是注入表的一列), 用来告诉模型"过去几层谁变了什么方向" ——
     // 旧卡只说"现在是什么样", 没有这层信息模型就容易写回原地或前后矛盾。

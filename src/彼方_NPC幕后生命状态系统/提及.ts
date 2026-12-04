@@ -139,6 +139,13 @@ export function 世界书关键词们(名: string, 卡: Record<string, any> | un
     return [...new Set([...全名们, ...段们])].slice(0, 关键词上限);
 }
 
+/** 提及/唤醒/同场识别用的名字集合：与 `世界书关键词们` 同口径（全名 + 曾用名 + 长度≥2 的拆段），
+ *  解决正文改用简称（如「托尼」「娜塔莎」）后提及楼层冻结、inSceneHint 为空与误休眠问题；
+ *  同时保持 `别名们` 原导出向后兼容。 */
+export function 提及名字们(名: string, 卡: Record<string, any> | undefined): string[] {
+    return 世界书关键词们(名, 卡);
+}
+
 /**
  * 给每张卡写上「最后提及楼层」。**不改入参**：只有值变了的卡才换成新对象。
  *
@@ -163,7 +170,7 @@ export function 记录提及(
     const 出: Record<string, any> = { ...NPC };
     const 提及: string[] = [];
     for (const [名, 卡] of Object.entries(NPC ?? {})) {
-        const 名们 = 别名们(名, 卡);
+        const 名们 = 提及名字们(名, 卡);
         let 最近: number | null = null;
         for (const { 楼层, 文 } of 文本们) {
             if (名们.some(n => 名字出现(文, n)))
@@ -213,7 +220,7 @@ export function 自动唤醒休眠NPC(
     for (const [名, 卡] of Object.entries(NPC)) {
         if (!卡 || typeof 卡 !== 'object' || 是已故(卡) || !是自动休眠(卡))
             continue;
-        const 名们 = 别名们(名, 卡);
+        const 名们 = 提及名字们(名, 卡);
         if (名们.some(n => 名字出现(正文, n))) {
             const 新卡 = { ...卡 };
             delete 新卡[休眠键];
