@@ -9,7 +9,7 @@ import { 锚点之后的快照楼层 } from './快照';
 import { 提交下一份 } from './当前状态';
 import { useDebugStore } from './日志仓';
 import { useUpdatingStore } from './任务中断';
-import { toastError, toastInfo, toastSuccess, toastWarning } from './toast';
+import { toastError, toastInfo, toastSuccess, toastWarning, 设提示条模式 } from './toast';
 import { 请求并校验 } from './模型请求';
 import { applyUpdate, maskBaseUrl } from './应用更新';
 import { 收集本轮输入 } from './更新输入';
@@ -56,6 +56,7 @@ async function updateNpcStates(host: Host, force = false) {
     let logAnchorFloor: number | undefined;
     try {
         const settings = getSettings(host);
+        设提示条模式(settings.更新.提示条模式);
         const { 地址, 模型 } = settings.接口;
         if (!地址 || !模型) {
             toastWarning('彼方: 尚未配置接口地址或模型, 请先在设置中完成配置', '彼方');

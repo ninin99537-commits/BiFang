@@ -91,8 +91,8 @@
         拖到第一位，面板看着"他是最重要的人"，而注入给主 AI 的顺序**一点没变** ——
         这条漂移是静默的（看不见、不报错、刷新也不会变），一句话省将来半天排查。
       -->
-      <p v-if="可拖动" class="bf-drag-hint">
-        拖动可调整显示顺序 —— 此顺序只影响面板显示，不改变注入给 AI 的顺序。
+      <p v-if="可拖动" id="bf-dash-sort-hint" class="bf-drag-hint">
+        拖动或按 Alt+↑/↓ 调整显示顺序 —— 此顺序只影响面板显示，不改变注入给 AI 的顺序。
       </p>
 
       <div v-if="npcList.length === 0" class="bf-empty">
@@ -110,7 +110,12 @@
 
       <ul v-else ref="名单列表" class="bf-people">
         <li v-for="name in npcList" :key="name" class="bf-person" :class="{ 'is-changed': 本轮有变化(name), 'is-sleeping': 是休眠(data.NPC?.[name]) }">
-          <button class="bf-person-open" @click="openNpc(name)">
+          <button
+            class="bf-person-open"
+            :aria-describedby="可拖动 ? 'bf-dash-sort-hint' : undefined"
+            @click="openNpc(name)"
+            @keydown="键盘排序($event, npcList.indexOf(name))"
+          >
             <span class="bf-avatar" :class="'bf-avatar-tone-' + 头像色号(name)" aria-hidden="true">{{
               name.trim().slice(0, 1) || '?'
             }}</span>
@@ -186,7 +191,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import { useSortable } from '@vueuse/integrations/useSortable';
 import { PhArrowsClockwise, PhTrash, PhX } from '@phosphor-icons/vue';
 import { 位置简写表 } from './位置简写';
@@ -259,6 +264,23 @@ onBeforeUnmount(() => {
   sortable?.stop();
   sortable = null;
 });
+
+// ── 键盘排序（可达性，2026-12-05）─────────────────────────────────────────────
+//
+// 与 `页面-NPC.vue` 同一份理由：拖动只对指针成立，键盘用户没法改顺序。
+// Alt+↑/↓ 走**同一条** `拖动排序`，搬完焦点跟着被挪的那一行走。
+function 键盘排序(事件: KeyboardEvent, 序号: number) {
+  if (!可拖动.value || !事件.altKey || (事件.key !== 'ArrowUp' && 事件.key !== 'ArrowDown'))
+    return;
+  const 目标 = 事件.key === 'ArrowUp' ? 序号 - 1 : 序号 + 1;
+  if (目标 < 0 || 目标 >= npcList.value.length)
+    return;
+  事件.preventDefault();
+  拖动排序(序号, 目标);
+  void nextTick(() => {
+    名单列表.value?.querySelectorAll<HTMLElement>('.bf-person-open')[目标]?.focus();
+  });
+}
 
 /** 位置去掉所有人共有的开头(完整位置在悬停提示里), 与人物页索引同一口径 */
 const 简写位置 = computed(() => 位置简写表(Object.fromEntries(npcList.value.map(名 => [名, data.value.NPC?.[名]?.['位置']]))));

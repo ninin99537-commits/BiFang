@@ -5,6 +5,7 @@ import { defineStore } from 'pinia';
 import { ref, watch } from 'vue';
 import type { Host } from './host';
 import { 建写回闸门, type 写回闸门 as 写回闸门类型 } from '../共用/设置写回';
+import { 提示条模式列表, 提示条模式默认 } from '../共用/提示条';
 // 2026-11-14: lodash 是 webpack externals 注入的全局（webpack.config.ts:4），不在 auto-imports 里 ——
 // 一旦把 no-undef 开成 error 就会报悬空，所以显式写出来（default 形式，与 设置.ts 一致）。
 import _ from 'lodash';
@@ -85,6 +86,8 @@ const Settings = z
         /** 自动沉寂休眠的剧情天数门槛(天, 0=不限天数只看楼层, 默认 3 天): 避免高密度的半天/一天日常聊满 60 楼就把核心人物误休眠；
          *  仅在卡上已有「最后提及日期」且本轮剧情日期可解析时生效。交好/亲近角色的双阈值自动翻倍。 */
         自动休眠天数: z.coerce.number().default(3).transform(value => Math.max(0, Math.min(365, Math.round(value)))),
+        /** 提示条显示模式: 全量(全部提示条+更新弹窗) / 精简(仅报错弹提示条) / 无(零提示条, 状态全在悬浮球显示) */
+        提示条模式: z.enum(提示条模式列表).default(提示条模式默认),
     })
         .prefault({}),
     /** 用户自定义提示词段: 只允许往内置提示词的固定锚点里插, 内置提示词本身一个字都不改。
@@ -366,6 +369,6 @@ function getSettings(host: 设置宿主) {
     return globalReadCache ?? useSettingsStore().settings;
 }
 
-export { getSettings, invalidateReadCache, useSettingsStore, 世界书写入目标表 };
+export { getSettings, invalidateReadCache, useSettingsStore, 世界书写入目标表, 提示条模式列表 };
 export type { 设置宿主, 世界书写入目标 };
 

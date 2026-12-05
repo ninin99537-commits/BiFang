@@ -24,7 +24,10 @@ export const 深色 = {
   ink: '#f1eadc',
   secondary: '#c5beaf',
   muted: '#888a98',
-  faint: '#5f6272',
+  // ⚠ 对比度（2026-12-05 实测）：faint 用在底栏页名与拖动提示上，
+  //   原值 #5f6272 在 --bf-shell(#13151d) 上只有 3.02（正文需 4.5）。
+  //   #86889a 在同一张底上是 5.01。muted(#888a98) 本来就在 5.6 上下，不用动。
+  faint: '#86889a',
   // 线（暖白半透明发丝线）
   line: 'rgba(239, 229, 210, 0.09)',
   lineSoft: 'rgba(239, 229, 210, 0.055)',
@@ -59,6 +62,7 @@ export const 深色 = {
   orbInk: '#e8b366',
   orbRing: 'rgba(232, 179, 102, 0.32)',
   orbShadow: '0 10px 26px rgba(0, 0, 0, 0.55), inset 0 0 0 1.5px rgba(232, 179, 102, 0.32)',
+  orbErrGlyph: 'radial-gradient(75% 65% at 50% 72%, #ffd0c7 0%, #e48679 54%, #7a261e 100%)',
   // 恋爱/情欲/身体/私密字段: 各自独立色系, 不与窗灯琥珀抢
   love: '#e695a6',
   loveSoft: 'rgba(230, 149, 166, 0.14)',
@@ -118,13 +122,22 @@ export const 白天: Record<主题Token, string> = {
   fieldBg: '#fcfaf5',
   ink: '#24201b',
   secondary: '#544d44',
-  muted: '#787066',
-  faint: '#a1988c',
+  // ⚠ 对比度（2026-12-05 实测）：`muted` 同时用在 --bf-shell(#f7f3eb) 与 --bf-paper(#efe9de) 两种底上。
+  //   原值 #787066 在 shell 上 4.40、paper 上 4.03 —— 两边都低于 WCAG AA 正文 4.5。
+  //   #6b635a：shell 上 5.05、paper 上 4.66，两种底都过。
+  //   夜间那套（#888a98）两种底都 ≥5.6，本来就够，不用动。
+  muted: '#6b635a',
+  // ⚠ 同上：faint 用在底栏页名、拖动提示、输入框占位符上。原值 #a1988c 在 shell 上只有 2.57。
+  //   #7d746a 在 shell 上 4.62，但底栏那条实测是 4.14（它叠在 rail 的半透明底上，比纯 shell 暗一点）。
+  //   #746b61 在 shell 上 5.0、在底栏实测底上 4.5 以上。
+  faint: '#746b61',
   line: 'rgba(45, 36, 24, 0.11)',
   lineSoft: 'rgba(45, 36, 24, 0.065)',
   controlLine: 'rgba(45, 36, 24, 0.21)',
   controlHover: 'rgba(45, 36, 24, 0.36)',
-  accent: '#9f6d2c',
+  // ⚠ accent 既是主按钮底色也是焦点环颜色。原值 #9f6d2c 配 accentInk #fffaf0 只有 4.30。
+  //   #8f5f22 配同一枚 #fffaf0 是 5.02。
+  accent: '#8f5f22',
   accentStrong: '#87591f',
   accentInk: '#fffaf0',
   accentSoft: 'rgba(159, 109, 44, 0.12)',
@@ -136,7 +149,9 @@ export const 白天: Record<主题Token, string> = {
   successSoft: 'rgba(77, 116, 89, 0.26)',
   warning: '#a06b22',
   warningSoft: 'rgba(160, 107, 34, 0.12)',
-  danger: '#ad5346',
+  // ⚠ danger 既是危险色文字也是实心底色。#ad5346 落在 --bf-paper(#efe9de) 上只有 4.24
+  //   （「删除这一段」那种文字按钮就踩到了），#a0473b 在同一张底上 4.6 以上。
+  danger: '#a0473b',
   dangerInk: '#fff7f5',
   dangerSoft: 'rgba(173, 83, 70, 0.12)',
   codeBg: '#eee8dc',
@@ -148,6 +163,7 @@ export const 白天: Record<主题Token, string> = {
   orbInk: '#9f6d2c',
   orbRing: 'rgba(159, 109, 44, 0.36)',
   orbShadow: '0 8px 22px rgba(46, 36, 22, 0.2), inset 0 0 0 1.5px rgba(159, 109, 44, 0.36)',
+  orbErrGlyph: 'radial-gradient(75% 65% at 50% 72%, #f7c3ba 0%, #c85244 54%, #7c251c 100%)',
   love: '#bf5673',
   loveSoft: 'rgba(191, 86, 115, 0.11)',
   loveInk: '#8c3750',

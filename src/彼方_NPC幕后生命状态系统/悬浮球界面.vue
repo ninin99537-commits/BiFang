@@ -3,19 +3,22 @@
     <!-- 悬浮球: 关闭态填满 44×44 的 iframe(命中区=视觉); 打开面板后只在有边距时停靠一侧,
          没有边距(窄屏/全屏面板)就隐藏, 保证不遮挡内容 -->
     <div
+      ref="orbEl"
       class="bf-orb"
       :class="{ dragging: isDragging }"
+      :data-state="球状态"
       :style="orbStyle"
-      :title="panelOpen ? '收起彼方' : '打开彼方'"
+      :title="球悬停文案"
       role="button"
       tabindex="0"
-      :aria-label="panelOpen ? '收起彼方' : '打开彼方'"
+      :aria-label="球悬停文案"
       @pointerdown="onOrbPointerDown"
       @click="onOrbClick"
       @keydown.enter.prevent="onOrbClick"
       @keydown.space.prevent="onOrbClick"
     >
       <span class="bf-orb-glyph" aria-hidden="true"></span>
+      <span v-if="球状态 === 'err' || 球状态 === 'warn'" class="bf-orb-beacon" aria-hidden="true"></span>
       <span v-if="updatingActive" class="bf-orb-spinner" aria-hidden="true"></span>
     </div>
 
@@ -23,12 +26,15 @@
          **故意不用 <Transition>**: Vue 的进入过渡靠 requestAnimationFrame 收尾, 而真机上
          (2026-10-26, Firefox)那个回调没跑 —— 日志没打、`bf-pop-enter-from` 的 opacity:0
          也永远不撤, 于是"面板在 DOM 里但永远透明"。入场动画改由纯 CSS 关键帧完成。 -->
-    <div v-if="panelOpen" ref="panelEl" class="bf-panel" :class="面板态类" @click.stop>
+    <!-- 模态语义：role=dialog + aria-modal + tabindex=-1 是读屏识别"这是一个阻断式对话框"的三件套。
+         tabindex=-1 让面板本身能被 focus()（展开时把焦点搬进来），但**不进** Tab 序列。
+         aria-labelledby 指向顶栏的 <h1 id="bf-panel-title">，读屏念标题而不是"未命名对话框"。 -->
+    <div v-if="panelOpen" ref="panelEl" class="bf-panel" :class="面板态类" role="dialog" aria-modal="true" aria-labelledby="bf-panel-title" tabindex="-1" @click.stop @keydown="困焦点">
       <header class="bf-topbar">
         <div class="bf-brand">
           <span class="bf-brand-mark" aria-hidden="true"></span>
           <div class="bf-brand-text">
-            <h1 class="bf-title">彼方</h1>
+            <h1 id="bf-panel-title" class="bf-title">彼方</h1>
             <p class="bf-subtitle">幕后人物档案</p>
           </div>
         </div>
@@ -79,16 +85,31 @@
         <ConsistencyPage v-else-if="tab === 'consistency'" key="consistency" />
         <LogsPage v-else-if="tab === 'logs'" key="logs" />
         <SettingsPage v-else key="settings" />
+        <div v-if="面板提示条" class="bf-alert-bar" :class="'is-' + 面板提示条.type" role="alert">
+          <span class="bf-alert-bar-text">{{ 面板提示条.message }}</span>
+          <div class="bf-alert-bar-ops">
+            <button type="button" class="bf-text-btn" @click="看日志并清提示">查看日志</button>
+            <button type="button" class="bf-text-btn" @click="清除球警报">知道了</button>
+          </div>
+        </div>
       </main>
 
-      <footer class="bf-rail-foot">
+      <!-- 底栏状态行: 读屏播报挂在 .bf-rail-foot 上(aria-live), 而不是单条 span ——
+           `运行文字` 是 computed 整体替换文本, 挂在容器上播报才可靠。
+           出错态那条是"点这里看日志"的跳转入口: 以前只有 @click、没有 role/tabindex,
+           键盘与读屏都够不到它 —— 现在出错时补 role=button + tabindex=0 + Enter/空格。 -->
+      <footer class="bf-rail-foot" role="status" aria-live="polite">
         <div class="bf-sync" :class="{ ok: ready }" :title="statusTitle">
           <span class="bf-dot" :class="运行指示灯类" aria-hidden="true"></span>
           <span
             class="bf-run-text"
             :class="运行文字类"
             :title="运行文字"
+            :role="运行状态 === 'err' ? 'button' : undefined"
+            :tabindex="运行状态 === 'err' ? 0 : undefined"
             @click="运行状态 === 'err' && (tab = 'logs')"
+            @keydown.enter.prevent="运行状态 === 'err' && (tab = 'logs')"
+            @keydown.space.prevent="运行状态 === 'err' && (tab = 'logs')"
           >{{ 运行文字 }}</span>
         </div>
         <span class="bf-rail-meta">{{ 当前页名 }}</span>
@@ -96,7 +117,7 @@
     </div>
 
     <!-- 添加人物弹窗 -->
-    <div v-if="addDialogOpen" class="bf-modal-backdrop" @click="addDialogOpen = false"></div>
+    <div v-if="addDialogOpen" class="bf-modal-backdrop" aria-hidden="true" @click="addDialogOpen = false"></div>
     <form
       v-if="addDialogOpen"
       class="bf-modal"
@@ -104,6 +125,7 @@
       aria-modal="true"
       aria-labelledby="bf-add-title"
       @submit.prevent="confirmAddNpc"
+      @keydown="困焦点"
       @click.stop
     >
       <header class="bf-modal-head">
@@ -140,7 +162,7 @@
     </form>
 
     <!-- 标记恋爱对象: 设定关系起点 -->
-    <div v-if="开局弹窗开" class="bf-modal-backdrop" @click="开局弹窗开 = false"></div>
+    <div v-if="开局弹窗开" class="bf-modal-backdrop" aria-hidden="true" @click="开局弹窗开 = false"></div>
     <form
       v-if="开局弹窗开"
       class="bf-modal"
@@ -148,6 +170,7 @@
       aria-modal="true"
       aria-labelledby="bf-romance-title"
       @submit.prevent="确认标记恋爱对象"
+      @keydown="困焦点"
       @click.stop
     >
       <header class="bf-modal-head">
@@ -222,7 +245,7 @@ import { NPC面板键, 建NPC面板 } from './NPC面板';
 import { 情感倾向表, 名分词表, 开局好感值表, 开局情欲值表, 决定标记动作, 默认开局草稿, 开局补丁 } from './恋爱规则';
 import { updateNpcStates } from './update';
 import { 报告世界书失败, syncNpcStatesWorldbook } from './worldbook-inject';
-import { setToastAnchor, setToastColors, setToastSuppressed, toastError, toastSuccess, toastWarning } from './toast';
+import { setToastAnchor, setToastColors, setToastSuppressed, 设提示条模式, 订阅提示条状态, toastError, toastSuccess, toastWarning } from './toast';
 import { 取弹窗配色, 弹窗兜底配色, 弹窗变量, 悬浮球圆角, 悬浮球直径, 悬浮球高, 主题表 } from './theme';
 import type { 弹窗配色 } from './theme';
 import type { Host } from './host';
@@ -356,6 +379,7 @@ const { lines: consoleLines } = storeToRefs(consoleStore);
 
 const rootEl = ref<HTMLElement | null>(null);
 const panelEl = ref<HTMLElement | null>(null);
+const orbEl = ref<HTMLElement | null>(null);
 const frameWin = computed<Window | null>(() => rootEl.value?.ownerDocument?.defaultView ?? null);
 const frame = computed<HTMLIFrameElement | null>(() => frameWin.value?.frameElement as HTMLIFrameElement | null);
 const parentWin = computed<Window | null>(() => frameWin.value?.parent ?? null);
@@ -584,9 +608,89 @@ watch(updatingActive, active => {
   }, 4500);
 }, { immediate: true });
 
+const 最近提示 = ref<{ type: 'error' | 'warning' | 'success'; message: string; title?: string; time: number } | null>(null);
+let 提示回落定时器: number | null = null;
+function 停提示回落() {
+  if (提示回落定时器 !== null) window.clearTimeout(提示回落定时器);
+  提示回落定时器 = null;
+}
+function 清除球警报() {
+  停提示回落();
+  最近提示.value = null;
+  if (运行状态.value === 'err') 运行状态.value = 'idle';
+}
+function 看日志并清提示() {
+  tab.value = 'logs';
+  清除球警报();
+}
+const 取消订阅提示 = 订阅提示条状态(事件 => {
+  if (!事件) {
+    清除球警报();
+    return;
+  }
+  if (事件.type === 'error') {
+    停提示回落();
+    最近提示.value = { type: 'error', message: 事件.message, title: 事件.title, time: 事件.时间 };
+  } else if (事件.type === 'warning') {
+    if (最近提示.value?.type !== 'error') {
+      停提示回落();
+      最近提示.value = { type: 'warning', message: 事件.message, title: 事件.title, time: 事件.时间 };
+    }
+  } else if (事件.type === 'success') {
+    停提示回落();
+    最近提示.value = { type: 'success', message: 事件.message, title: 事件.title, time: 事件.时间 };
+    提示回落定时器 = window.setTimeout(() => {
+      提示回落定时器 = null;
+      if (最近提示.value?.type === 'success') 最近提示.value = null;
+    }, 3500);
+  }
+});
+watch(
+  () => settings.value.更新.提示条模式,
+  模式 => 设提示条模式(模式),
+  { immediate: true },
+);
+watch(tab, 新页 => {
+  if (新页 === 'logs') 清除球警报();
+});
+
+const 球状态 = computed<'err' | 'running' | 'warn' | 'ok' | 'off' | 'idle'>(() => {
+  if (运行状态.value === 'err' || 最近提示.value?.type === 'error') return 'err';
+  if (updatingActive.value || 运行状态.value === 'running') return 'running';
+  if (最近提示.value?.type === 'warning') return 'warn';
+  if (运行状态.value === 'ok' || 最近提示.value?.type === 'success') return 'ok';
+  if (!settings.value.启用幕后) return 'off';
+  return 'idle';
+});
+
+const 面板提示条 = computed<{ type: 'error' | 'warning'; message: string } | null>(() => {
+  if (最近提示.value?.type === 'error') return { type: 'error', message: 最近提示.value.message };
+  if (运行状态.value === 'err') {
+    const 原因 = (debugLog.value?.error ?? '').split('\n')[0].slice(0, 80) || '更新失败，请查看日志';
+    return { type: 'error', message: 原因 };
+  }
+  if (最近提示.value?.type === 'warning') return { type: 'warning', message: 最近提示.value.message };
+  return null;
+});
+
+const 球悬停文案 = computed(() => {
+  if (panelOpen.value) return '收起彼方';
+  if (球状态.value === 'err') {
+    const 原因 = 面板提示条.value?.message || '更新失败';
+    return `彼方 · 报错：${原因}（点开查看）`;
+  }
+  if (球状态.value === 'running') return `彼方 · ${updatingMessage.value || '更新中…'}`;
+  if (球状态.value === 'warn') return `彼方 · 提醒：${最近提示.value?.message || '请关注面板提示'}`;
+  if (球状态.value === 'ok') return '彼方 · 更新完成';
+  if (球状态.value === 'off') return '彼方 · 已停用（点开设置可重新启用）';
+  return '打开彼方';
+});
+
 onUnmounted(() => {
   停秒表();
   停回落();
+  停提示回落();
+  取消订阅提示();
 });
 
 /** 面板根节点类名: 顶栏分割线光效由它驱动 */
@@ -1234,10 +1338,11 @@ function ensureUpdatingPop(doc: Document): HTMLElement {
 }
 
 // 2026-11-13: 同剧情导演那条弹条 —— 依赖补 panelOpen，面板开着就移除（彼方面板内也有中断按钮）。
-watch([updatingActive, updatingMessage, panelOpen], ([active, message, open]) => {
+// 2026-12-05: 精简/无 档下也不弹更新弹条，状态由悬浮球承担。
+watch([updatingActive, updatingMessage, panelOpen, () => settings.value.更新.提示条模式], ([active, message, open, 提示模式]) => {
   const parentDoc = parentWin.value?.document;
   if (!parentDoc) return;
-  if (应显示更新弹条(!!active, !!open)) {
+  if (应显示更新弹条(!!active, !!open, 提示模式)) {
     updatingPopEl = ensureUpdatingPop(parentDoc);
     const msgEl = updatingPopEl.querySelector('.bf-pop-msg');
     if (msgEl) msgEl.textContent = message || '彼方更新中…';
@@ -1335,7 +1440,115 @@ function onOrbClick() {
 
 function closePanel() {
   panelOpen.value = false;
+  // 收起后焦点还给悬浮球 —— 键盘用户不必从宿主页 body 重新 Tab 一遍
+  void nextTick(() => orbEl.value?.focus());
 }
+
+// ═══════════════════════════════════════════════════════════════════════════
+// 焦点管理（可达性，2026-12-05）
+// ═══════════════════════════════════════════════════════════════════════════
+//
+//  以前这里**一件都没有**：面板打开后焦点停在宿主页的 body，键盘用户要 Tab 十几下才进面板；
+//  弹窗打开后焦点不动；关面板后焦点丢回 body（每关一次就从头 Tab 一遍）。
+//  实测（Chrome DevTools，2026-12-05）：打开「添加人物」弹窗时 activeElement 是 BODY，
+//  弹窗内 11 个可聚焦元素没有 Tab 循环；关面板后 activeElement 也是 BODY。
+//
+//  三件事，各自有判据：
+//    ① 展开面板 → 焦点搬进面板；收起面板 → 焦点还给悬浮球；
+//    ② 内层弹窗打开 → 焦点搬进弹窗第一个输入框；关闭 → 焦点回到打开它的那个按钮；
+//    ③ Tab 在容器内循环（第一个 Shift+Tab 跳到最后一个，最后一个 Tab 跳回第一个）。
+//
+//  ⚠ 焦点搬移一律放 `nextTick` 之后：v-if 刚翻开的元素在同一次 tick 里还不在 DOM。
+
+/** 当前该"困住"焦点的容器：有内层弹窗时是弹窗，否则是面板本身 */
+const 焦点容器 = computed<HTMLElement | null>(() => {
+  if (!panelOpen.value) return null;
+  return rootEl.value?.querySelector<HTMLElement>('.bf-modal') ?? panelEl.value;
+});
+
+/** 容器内此刻真正可聚焦、且可见的元素（按 DOM 顺序） */
+function 可聚焦项(容器: HTMLElement): HTMLElement[] {
+  return [...容器.querySelectorAll<HTMLElement>(
+    'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])',
+  )].filter(el => el.offsetParent !== null || el === document.activeElement);
+}
+
+/**
+ * Tab 循环：把焦点锁在当前容器里。
+ * 挂在面板与两个弹窗的 `@keydown` 上 —— 靠 DOM 顺序 + `aria-modal` 管不住真实 Tab。
+ */
+function 困焦点(事件: KeyboardEvent) {
+  if (事件.key !== 'Tab') return;
+  const 容器 = 焦点容器.value;
+  if (!容器) return;
+  const 项 = 可聚焦项(容器);
+  if (!项.length) return;
+  const 首 = 项[0];
+  const 末 = 项[项.length - 1];
+  const 当前 = 容器.ownerDocument.activeElement as HTMLElement | null;
+  // 焦点在容器外（刚打开、或用户点了别处）→ 直接收进第一个
+  if (!当前 || !容器.contains(当前)) {
+    事件.preventDefault();
+    首.focus();
+    return;
+  }
+  // 焦点停在容器**本体**上（面板展开时正是这样：焦点被搬到 `.bf-panel` 自己身上，
+  // 它有 tabindex=-1 所以不在「可聚焦项」里）—— 这时按 Tab 浏览器会从容器外接着走，
+  // 也就是直接逃出面板。收进第一个（Shift+Tab 收进最后一个）。
+  if (!项.includes(当前)) {
+    事件.preventDefault();
+    (事件.shiftKey ? 末 : 首).focus();
+    return;
+  }
+  if (事件.shiftKey && 当前 === 首) {
+    事件.preventDefault();
+    末.focus();
+  }
+  else if (!事件.shiftKey && 当前 === 末) {
+    事件.preventDefault();
+    首.focus();
+  }
+}
+
+/** 内层弹窗的"打开它的那个按钮"：关闭时焦点还给它 */
+const 弹窗来源 = ref<HTMLElement | null>(null);
+
+function 记弹窗来源() {
+  弹窗来源.value = (rootEl.value?.ownerDocument.activeElement as HTMLElement | null) ?? null;
+}
+function 焦点搬进弹窗() {
+  void nextTick(() => {
+    const 弹窗 = rootEl.value?.querySelector<HTMLElement>('.bf-modal');
+    if (!弹窗) return;
+    const 首 = 弹窗.querySelector<HTMLElement>('input:not([disabled]), textarea:not([disabled]), select:not([disabled]), button:not([disabled])');
+    (首 ?? 弹窗).focus();
+  });
+}
+function 焦点还给来源() {
+  const 来源 = 弹窗来源.value;
+  弹窗来源.value = null;
+  // 面板收起/重渲染后来源可能已不在 DOM（那就交给 closePanel 的球归位）
+  if (来源?.isConnected) void nextTick(() => 来源.focus());
+}
+
+watch(addDialogOpen, 开 => {
+  if (开) {
+    记弹窗来源();
+    焦点搬进弹窗();
+  }
+  else {
+    焦点还给来源();
+  }
+});
+watch(开局弹窗开, 开 => {
+  if (开) {
+    记弹窗来源();
+    焦点搬进弹窗();
+  }
+  else {
+    焦点还给来源();
+  }
+});
 
 /**
  * R8: `Esc` 关闭 —— 有内层弹窗时先关弹窗, 没有弹窗时才收面板。
@@ -1557,6 +1770,8 @@ function 展开面板(来源: string): void {
     if (r && r.w > 0 && r.h > 0) {
       console.info(`[彼方] 面板已展开(${来源}, ${ms}ms, ${r.w}×${r.h})`);
       置状态('');
+      // 面板真上屏了才搬焦点（没上屏时别把焦点送进一个不可见的容器）
+      panelEl.value?.focus();
     }
     else {
       console.warn(`[彼方] 面板已打开但没上屏(${来源}, ${ms}ms)。诊断:`, 诊断串());

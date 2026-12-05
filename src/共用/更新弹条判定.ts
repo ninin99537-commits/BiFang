@@ -11,6 +11,12 @@
  * 抽成纯函数是为了**可测**（真机行为没法在用例里造）：
  * 源码断言只能证明"写了 panelOpen"，证明不了真值表对。
  */
-export function 应显示更新弹条(更新中: boolean, 面板开着: boolean): boolean {
-  return !!更新中 && !面板开着;
+import { 允许进行中弹条, type 提示条模式 } from './提示条';
+
+export function 应显示更新弹条(
+  更新中: boolean,
+  面板开着: boolean,
+  提示模式: 提示条模式 = '全量',
+): boolean {
+  return !!更新中 && !面板开着 && 允许进行中弹条(提示模式);
 }

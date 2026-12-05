@@ -9,6 +9,7 @@ import { 全部AI楼层, 正文过滤 } from './聊天取料';
 import { resetWorldbookCaches } from './worldbook';
 import { maybeInjectNpcStates } from './worldbook-inject';
 import { mountFloatingOrb } from './悬浮球界面';
+import { 设提示条模式, 重置提示条状态 } from './toast';
 import { setActivePinia } from 'pinia';
 import { createTavernHost } from './host';
 import type { Host } from './host';
@@ -22,6 +23,12 @@ const 脚本按钮名 = '打开彼方';
 
 setActivePinia(pinia);
 captureConsole();
+try {
+    设提示条模式(getSettings(host).更新.提示条模式);
+}
+catch {
+    // 酒馆 API 未就绪时保持默认档，后续更新前会再同步
+}
 let epoch = 0;
 let busy = false;
 let pendingLatest = false;
@@ -83,6 +90,13 @@ async function runLatest(host: Host) {
 
 function handleChatChanged(host: Host) {
     invalidateWork();
+    重置提示条状态();
+    try {
+        设提示条模式(getSettings(host).更新.提示条模式);
+    }
+    catch {
+        // 忽略
+    }
     // 切聊天只刷新数据与注入，不再整页重载，避免悬浮球闪烁消失
     resetWorldbookCaches();
     const stateStore = useStateStore();

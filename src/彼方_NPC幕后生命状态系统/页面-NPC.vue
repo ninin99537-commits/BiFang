@@ -5,9 +5,10 @@
         <span>人物索引</span>
         <span class="bf-directory-count">{{ npcEntries.length }}</span>
       </header>
-      <!-- P15：拖动提示。与首页同一句话 —— 两处都是"只影响显示，不改注入" -->
-      <p v-if="可拖动" class="bf-drag-hint bf-drag-hint-sm">
-        拖动可调整顺序，只影响显示
+      <!-- P15：拖动提示。与首页同一句话 —— 两处都是"只影响显示，不改注入"。
+           键盘同样能排（Alt+↑/↓），所以提示里两种输入方式都写明（HIG：Write for how people use each device）。 -->
+      <p v-if="可拖动" id="bf-npc-sort-hint" class="bf-drag-hint bf-drag-hint-sm">
+        拖动或按 Alt+↑/↓ 调整顺序，只影响显示
       </p>
       <div v-if="npcEntries.length === 0" class="bf-empty bf-directory-empty">
         <p class="bf-empty-text">还没有人物</p>
@@ -26,7 +27,9 @@
           class="bf-dir-item"
           :class="{ active: selectedNpc === name, 'is-deceased': isDeceased(card), 'is-sleeping': !isDeceased(card) && 是休眠(card) }"
           :aria-current="selectedNpc === name ? 'true' : undefined"
+          :aria-describedby="可拖动 ? 'bf-npc-sort-hint' : undefined"
           @click="selectedNpc = name"
+          @keydown="键盘排序($event, 索引名字.indexOf(name))"
         >
           <span class="bf-avatar bf-avatar-sm" :class="'bf-avatar-tone-' + 头像色号(name)" aria-hidden="true">{{
             name.trim().slice(0, 1) || '?'
@@ -169,7 +172,11 @@
         </div>
       </header>
 
-      <section v-if="deceasedDraft.open" class="bf-deceased-editor" aria-label="编辑已故信息">
+      <!-- 已故编辑器是条件插入的：打开后焦点若留在「标记已故」按钮上，键盘/读屏用户
+           不知道多出了这块编辑区（实测它不是 dialog）。所以打开时把焦点搬进第一个输入框，
+           关闭时还给触发按钮 —— 标记已故会停止幕后推演、不可逆，不能让人"没看见就点过"。
+           （焦点搬移在 openDeceasedEditor / closeDeceasedEditor 里做，这里只负责挂 ref。） -->
+      <section v-if="deceasedDraft.open" ref="已故编辑区" class="bf-deceased-editor" aria-label="编辑已故信息" tabindex="-1">
         <div class="bf-deceased-editor-head">
           <span class="bf-deceased-editor-title">{{ 当前已故 ? '编辑已故档案' : '标记为已故' }}</span>
         </div>
@@ -631,7 +638,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import { useSortable } from '@vueuse/integrations/useSortable';
 import { PhCheck, PhEyeSlash, PhHeart, PhLock, PhLockOpen, PhMoon, PhPencilSimple, PhSun } from '@phosphor-icons/vue';
 import { useNPC面板 } from './NPC面板';
@@ -667,6 +674,14 @@ const {
 const 索引列表 = ref<HTMLElement | null>(null);
 let sortable: ReturnType<typeof useSortable> | null = null;
 
+/**
+ * 键盘排序要的是"这一项现在排第几"。模板的 v-for 头部写的是 `[name, card] in npcEntries`
+ * （两条既有判据按字面形态钉住这个写法：`bifang-1122-面板修整` 要求出现 `简写位置[name]`
+ *  与 `card['位置']`；`bifang-panel-contract` 的名字解析器只认 `x in xs` / `(a, b) in xs` / `[a, b] in xs`），
+ * 所以拿不到 v-for 的 index —— 改成按名字查。
+ */
+const 索引名字 = computed(() => npcEntries.value.map(([名]) => 名));
+
 function 装拖动() {
   sortable?.stop();
   sortable = null;
@@ -695,6 +710,51 @@ onBeforeUnmount(() => {
   sortable?.stop();
   sortable = null;
 });
+
+// ── 已故编辑器的焦点引导（可达性，2026-12-05）─────────────────────────────────
+//
+// 这块编辑区是 v-if 条件插入的：打开后焦点仍停在「标记已故 / 编辑死因」按钮上，
+// 键盘与读屏用户不知道多出了一块表单。标记已故会**停止幕后推演**（不可逆），
+// 所以必须把焦点搬进去，关闭时还回触发按钮。
+//
+// ⚠ 焦点逻辑放在**页面层**而不是 `NPC面板.ts`：`deceasedDraft.open = false` 在那边有
+//   四个调用点（提交 / 恢复在世 / 取消 / 换人），搬进面板层就得在四处各写一遍归位。
+//   页面层只盯 `deceasedDraft.open` 这一个状态，四个入口一次覆盖。
+const 已故编辑区 = ref<HTMLElement | null>(null);
+const 已故触发按钮 = ref<HTMLElement | null>(null);
+
+watch(() => deceasedDraft.open, async 开着 => {
+  if (开着) {
+    已故触发按钮.value = (document.activeElement as HTMLElement | null) ?? null;
+    await nextTick();
+    已故编辑区.value?.querySelector<HTMLElement>('input:not([disabled]), textarea:not([disabled])')?.focus();
+  }
+  else {
+    const 来源 = 已故触发按钮.value;
+    已故触发按钮.value = null;
+    // 换人/提交后触发按钮可能已不在 DOM（如「标记已故」在已故态会换成「编辑死因」）——
+    // 那就不强行还焦点，交给用户从当前焦点继续。
+    if (来源?.isConnected) void nextTick(() => 来源.focus());
+  }
+});
+
+// ── 键盘排序（可达性，2026-12-05）─────────────────────────────────────────────
+//
+// 拖动只对指针成立：键盘用户没法改顺序，读屏也听不出"这一列可排序"。
+// Alt+↑/↓ 走的是**同一条** `拖动排序`（不另写一份规则），搬完后焦点跟着被挪的那一项走，
+// 否则键盘用户每搬一次就丢焦点、又得从头 Tab 回来。
+function 键盘排序(事件: KeyboardEvent, 序号: number) {
+  if (!可拖动.value || !事件.altKey || (事件.key !== 'ArrowUp' && 事件.key !== 'ArrowDown'))
+    return;
+  const 目标 = 事件.key === 'ArrowUp' ? 序号 - 1 : 序号 + 1;
+  if (目标 < 0 || 目标 >= 索引名字.value.length)
+    return;
+  事件.preventDefault();
+  拖动排序(序号, 目标);
+  void nextTick(() => {
+    索引列表.value?.querySelectorAll<HTMLElement>('.bf-dir-item')[目标]?.focus();
+  });
+}
 
 const 进行中数 = computed(() => 台账条目.value.filter(事务 => 事务.状态 === '进行中').length);
 /** 生活状态: 拆成"类目 + 时刻 + 距今"三条, 不再把整串摊成一行; 剧情时间用来算"约 N 小时前" */

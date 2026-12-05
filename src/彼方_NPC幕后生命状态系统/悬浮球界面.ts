@@ -6,7 +6,18 @@ import { createApp } from 'vue';
 import type { Host } from './host';
 import { 悬浮球直径, 悬浮球高 } from './theme';
 
-const SRCDOC = `<!DOCTYPE html><html><head><style>*,*::before,*::after{box-sizing:border-box;}html,body{margin:0;padding:0;height:100%;overflow:hidden;background:transparent;}body:focus,html:focus{outline:none;}</style></head><body></body></html>`;
+const SRCDOC = `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><title>彼方</title><style>*,*::before,*::after{box-sizing:border-box;}html,body{margin:0;padding:0;height:100%;overflow:hidden;background:transparent;}body:focus,html:focus{outline:none;}</style></head><body></body></html>`;
+/**
+ * 把样式搬进嵌套 iframe。
+ *
+ * ⚠ 主题变量块（`#bf-theme-vars`，由 `theme.ts` 生成）必须**最后**进 head。
+ *   组件样式（vue-loader 注入的 `<style>`）里也写了 `.bf-root { --bf-* }` —— 那是 SFC 编译时
+ *   把 `<style>` 里的变量声明一并打进来的结果，与主题块**同优先级**。谁在后面谁赢，
+ *   所以主题块若先到，`.bf-root[data-theme='light']` 那一整段覆盖就被组件样式压掉，
+ *   日间模式实际跑的是夜间色（2026-12-05 实测：`data-theme=light` 时
+ *   `--bf-tab-ink` 仍是夜间的 #9798a8，日间侧栏文字对比度只有 2.2）。
+ *   ⇒ 搬完所有样式后把主题块挪到 head 末尾（后面的 300ms / 1200ms 两次补搬也一样）。
+ */
 function copyStylesTo(nestedDoc: Document) {
     const existing = new Set([...nestedDoc.head.querySelectorAll('style')].map(style => style.textContent));
     document.head.querySelectorAll('style').forEach(style => {
@@ -14,6 +25,9 @@ function copyStylesTo(nestedDoc: Document) {
             nestedDoc.head.appendChild(style.cloneNode(true));
         }
     });
+    const 主题块 = nestedDoc.getElementById('bf-theme-vars');
+    if (主题块 && nestedDoc.head.lastElementChild !== 主题块)
+        nestedDoc.head.appendChild(主题块);
 }
 /** 界面挂载器: 边界函数, 由 index.ts 传入真实宿主(约定见 host.ts 顶部) */
 function mountFloatingOrb(host: Host) {
@@ -40,7 +54,8 @@ function mountFloatingOrb(host: Host) {
             document.head.appendChild(style);
         }
         const $app = $(`<iframe>`)
-            .attr({ script_id: host.vars.scriptId(), frameborder: 0, tabindex: -1, srcdoc: SRCDOC })
+            // title：读屏念框架名（没有它就是「未命名框架」）；lang 在 srcdoc 里给了 zh-CN
+            .attr({ script_id: host.vars.scriptId(), frameborder: 0, tabindex: -1, title: '彼方', srcdoc: SRCDOC })
             .css({
             position: 'fixed',
             left: '0px',

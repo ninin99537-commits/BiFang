@@ -330,6 +330,24 @@
           </div>
         </div>
         <p class="bf-hint">失败重试默认 2 次（0 = 不重试）。沉寂自动休眠：连续超过设定楼层且距上次提及至少过设定剧情天数（默认 60 楼约 30 轮对话 + 3 天，0 = 关闭/不限）、非恋爱对象且无进行中承诺的角色自动休眠省上下文；立场达到「交好/亲近」的角色阈值自动翻倍，正文再次提及会自动唤醒。</p>
+
+        <div class="bf-set-row">
+          <span class="bf-form-label" id="bf-set-toast-mode-label">提示条</span>
+          <div class="bf-seg" role="group" aria-labelledby="bf-set-toast-mode-label">
+            <button
+              v-for="档 in 提示条模式列表"
+              :key="档"
+              type="button"
+              class="bf-seg-btn"
+              :class="{ active: settings.更新.提示条模式 === 档 }"
+              :aria-pressed="settings.更新.提示条模式 === 档"
+              @click="settings.更新.提示条模式 = 档"
+            >
+              {{ 档 }}
+            </button>
+          </div>
+        </div>
+        <p class="bf-hint">全量=显示全部提示条与更新弹条；精简=仅报错弹出提示条，其余状态改在悬浮球显示；无=不弹任何提示条，含报错在内全部在悬浮球显示。</p>
       </section>
 
       <!-- 03 世界书 -->
@@ -547,7 +565,7 @@ import { use设置面板 } from './设置面板';
 const {
   settings, showKey, modelList, 模型候选开, 选模型, fetchingModels, testing, loadModels, testConnection,
   presetName, presetNames, selectedPreset, saveApiPreset, loadApiPreset, deleteApiPreset,
-  worldbookAlwaysDraft, worldbookExcludeDraft, tagDraft, 世界书写入目标表,
+  worldbookAlwaysDraft, worldbookExcludeDraft, tagDraft, 世界书写入目标表, 提示条模式列表,
   导出数据, 导入数据, 导入文本, 清空生理数据,
 } = use设置面板();
 

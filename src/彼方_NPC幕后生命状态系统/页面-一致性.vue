@@ -15,9 +15,20 @@
     </div>
 
     <template v-else>
-      <!-- 状态过滤: 带实时计数; 点一格只看那一类(再点回全部) -->
+      <!-- 状态过滤: 带实时计数; 点一格只看那一类(再点回全部)。
+           可达性（2026-12-05）：这四格是手写的 role=button，原来只响应 Enter ——
+           读屏会念「按钮」，用户按空格就没反应（原生 <button> 两者都收）。
+           另补 aria-pressed：选中态原来只靠 .on 这个类表达，读屏听不出来。 -->
       <dl class="bf-summary bf-led-filter" role="group" aria-label="筛选">
-        <div :class="{ on: 过滤 === 'all' }" role="button" tabindex="0" @click="过滤 = 'all'" @keydown.enter="过滤 = 'all'">
+        <div
+          :class="{ on: 过滤 === 'all' }"
+          role="button"
+          tabindex="0"
+          :aria-pressed="过滤 === 'all'"
+          @click="过滤 = 'all'"
+          @keydown.enter.prevent="过滤 = 'all'"
+          @keydown.space.prevent="过滤 = 'all'"
+        >
           <dt>全部</dt>
           <dd>{{ 总条数 }}</dd>
         </div>
@@ -25,8 +36,10 @@
           :class="{ 'is-late': 过期数 > 0, on: 过滤 === 'late' }"
           role="button"
           tabindex="0"
+          :aria-pressed="过滤 === 'late'"
           @click="过滤 = 过滤 === 'late' ? 'all' : 'late'"
-          @keydown.enter="过滤 = 过滤 === 'late' ? 'all' : 'late'"
+          @keydown.enter.prevent="过滤 = 过滤 === 'late' ? 'all' : 'late'"
+          @keydown.space.prevent="过滤 = 过滤 === 'late' ? 'all' : 'late'"
         >
           <dt>已过期</dt>
           <dd>{{ 过期数 }}</dd>
@@ -35,8 +48,10 @@
           :class="{ on: 过滤 === 'ongoing' }"
           role="button"
           tabindex="0"
+          :aria-pressed="过滤 === 'ongoing'"
           @click="过滤 = 过滤 === 'ongoing' ? 'all' : 'ongoing'"
-          @keydown.enter="过滤 = 过滤 === 'ongoing' ? 'all' : 'ongoing'"
+          @keydown.enter.prevent="过滤 = 过滤 === 'ongoing' ? 'all' : 'ongoing'"
+          @keydown.space.prevent="过滤 = 过滤 === 'ongoing' ? 'all' : 'ongoing'"
         >
           <dt>进行中</dt>
           <dd>{{ 进行中数 }}</dd>
@@ -45,8 +60,10 @@
           :class="{ on: 过滤 === 'done' }"
           role="button"
           tabindex="0"
+          :aria-pressed="过滤 === 'done'"
           @click="过滤 = 过滤 === 'done' ? 'all' : 'done'"
-          @keydown.enter="过滤 = 过滤 === 'done' ? 'all' : 'done'"
+          @keydown.enter.prevent="过滤 = 过滤 === 'done' ? 'all' : 'done'"
+          @keydown.space.prevent="过滤 = 过滤 === 'done' ? 'all' : 'done'"
         >
           <dt>最近了结</dt>
           <dd>{{ 了结数 }}</dd>
