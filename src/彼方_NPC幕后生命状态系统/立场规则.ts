@@ -425,12 +425,11 @@ export function 应用立场回合(
     // ── 剧情时间（缺了就不做衰减、也不更新基准日期）──
     const range = parseStoryTimeRange(String(剧情时间 ?? '').trim());
     const 本轮日期ts = 日序自时间戳(range.endTs);
-    let 基准ts: number | null = null;
-    {
+    const 基准ts = (() => {
         const 基准raw = String(卡?.[立场基准日期键] ?? '').trim();
         const 基准parsed = 基准raw ? parseStoryTime(基准raw) : null;
-        基准ts = 日序自时间戳(基准parsed);
-    }
+        return 日序自时间戳(基准parsed);
+    })();
 
     // ── ① 逐条事件折算 ──
     let 涨分 = 0;

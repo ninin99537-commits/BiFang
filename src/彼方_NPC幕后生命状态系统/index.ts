@@ -4,7 +4,7 @@ import { getSettings } from './settings';
 import { useStateStore } from './数据仓';
 import { captureConsole, restoreConsole, useDebugStore } from './日志仓';
 import { 楼层变动后校准日志 } from './日志落盘';
-import { updateNpcStates, 取消幕后更新 } from './update';
+import { updateNpcStates, 取消幕后更新, 等待在途更新 } from './update';
 import { 全部AI楼层, 正文过滤 } from './聊天取料';
 import { resetWorldbookCaches } from './worldbook';
 import { maybeInjectNpcStates } from './worldbook-inject';
@@ -75,7 +75,12 @@ async function runLatest(host: Host) {
     busy = true;
     const ticket = epoch;
     try {
-        await updateNpcStates(host);
+        await 等待在途更新();
+        if (ticket !== epoch)
+            return;
+        const settings = getSettings(host);
+        if (settings.启用幕后 && settings.更新.自动更新)
+            await updateNpcStates(host);
     }
     finally {
         busy = false;

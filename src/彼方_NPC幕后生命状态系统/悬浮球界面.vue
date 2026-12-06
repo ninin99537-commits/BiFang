@@ -244,7 +244,7 @@ import { 一致性面板键, 建一致性面板, 事实档案 } from './一致�
 import { NPC面板键, 建NPC面板 } from './NPC面板';
 import { 情感倾向表, 名分词表, 开局好感值表, 开局情欲值表, 决定标记动作, 默认开局草稿, 开局补丁 } from './恋爱规则';
 import { updateNpcStates } from './update';
-import { 报告世界书失败, syncNpcStatesWorldbook } from './worldbook-inject';
+import { 报告世界书失败, 计算当前同场名单, syncNpcStatesWorldbook } from './worldbook-inject';
 import { setToastAnchor, setToastColors, setToastSuppressed, 设提示条模式, 订阅提示条状态, toastError, toastSuccess, toastWarning } from './toast';
 import { 取弹窗配色, 弹窗兜底配色, 弹窗变量, 悬浮球圆角, 悬浮球直径, 悬浮球高, 主题表 } from './theme';
 import type { 弹窗配色 } from './theme';
@@ -861,7 +861,10 @@ watch(
     const 写入 = 启用 && 目标 !== '关闭' && Object.keys(data.value.NPC ?? {}).length > 0;
     // 生理开关也挂在这里: 关掉后条目里的生理六列必须马上消失, 不能等下一轮更新。
     // 总开关关掉同样要清: 关的是"彼方写世界书"这件事, 留着条目等于主AI 继续读过期状态。
-    syncNpcStatesWorldbook(host, data.value, 写入 ? 目标 : '关闭', { 生理监测: settings.value.更新.生理监测 }).catch(error => 报告世界书失败(host, error));
+    syncNpcStatesWorldbook(host, data.value, 写入 ? 目标 : '关闭', {
+      生理监测: settings.value.更新.生理监测,
+      同场名单: 计算当前同场名单(host, data.value, settings.value.标签),
+    }).catch(error => 报告世界书失败(host, error));
   },
 );
 
@@ -929,24 +932,42 @@ function 头像色号(name?: string | null): number {
   return (hash % 8) + 1;
 }
 
+const 同名单 = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((v, i) => v === b[i]);
+const 规范标签名单 = (列表: readonly string[]) => 列表.map(item => item.replace(/^<|>$/g, '')).filter(Boolean);
+
 // 标签过滤草稿: 输入时原样保留(不中途拆分), watch 才把**换行**解析成列表写入设置
 // ——避免用 computed setter 拆分导致"一打字(换行)就消失"
 const tagDraft = ref(settings.value.标签.列表.join('\n'));
 watch(tagDraft, value => {
-  settings.value.标签.列表 = 解析名单(String(value ?? ''))
-    .map(item => item.replace(/^<|>$/g, ''))
-    .filter(Boolean);
+  settings.value.标签.列表 = 规范标签名单(解析名单(String(value ?? '')));
 });
+watch(() => settings.value.标签.列表, list => {
+  const 规范列表 = Array.isArray(list) ? 规范标签名单(list) : [];
+  if (!同名单(规范标签名单(解析名单(tagDraft.value)), 规范列表))
+    tagDraft.value = 规范列表.join('\n');
+}, { deep: true });
+
 // 注入世界书排除草稿: 每行一条(标题含这些字就排除), watch 解析成列表写入设置
 const worldbookExcludeDraft = ref((settings.value.更新.注入世界书排除 || []).join('\n'));
 watch(worldbookExcludeDraft, value => {
   settings.value.更新.注入世界书排除 = 解析名单(String(value ?? ''));
 });
+watch(() => settings.value.更新.注入世界书排除, list => {
+  const 规范列表 = Array.isArray(list) ? list : [];
+  if (!同名单(解析名单(worldbookExcludeDraft.value), 规范列表))
+    worldbookExcludeDraft.value = 规范列表.join('\n');
+}, { deep: true });
+
 // 常驻世界书条目草稿: 每行一个条目名/关键词, watch 解析成列表写入设置
 const worldbookAlwaysDraft = ref((settings.value.更新.常驻世界书条目 || []).join('\n'));
 watch(worldbookAlwaysDraft, value => {
   settings.value.更新.常驻世界书条目 = 解析名单(String(value ?? ''));
 });
+watch(() => settings.value.更新.常驻世界书条目, list => {
+  const 规范列表 = Array.isArray(list) ? list : [];
+  if (!同名单(解析名单(worldbookAlwaysDraft.value), 规范列表))
+    worldbookAlwaysDraft.value = 规范列表.join('\n');
+}, { deep: true });
 
 // ---- 编辑提示词功能(自定义提示词段)已于 2026-10 删除: 历史残留, 界面与设置项一并移除 ----
 
@@ -1470,7 +1491,7 @@ const 焦点容器 = computed<HTMLElement | null>(() => {
 function 可聚焦项(容器: HTMLElement): HTMLElement[] {
   return [...容器.querySelectorAll<HTMLElement>(
     'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])',
-  )].filter(el => el.offsetParent !== null || el === document.activeElement);
+  )].filter(el => el.offsetParent !== null || el === 容器.ownerDocument.activeElement);
 }
 
 /**

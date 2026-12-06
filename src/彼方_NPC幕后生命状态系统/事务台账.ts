@@ -212,7 +212,7 @@ function 内容日期(内容: string, 年份: string): string {
 export function 承诺紧迫度(事务: { 内容?: unknown; 时间?: unknown }, 剧情时间: string): { 约定: string; 剩余天数: number | null; 已挂天数: number | null } {
     const 今天 = 读日期文本(区间末(剧情时间));
     const 今 = 日序(今天);
-    const 约定 = 今 === null ? '' : 内容日期(String(事务?.内容 ?? ''), 今天.slice(0, 4));
+    const 约定 = 今 === null ? '' : 内容日期(String(事务?.内容 ?? ''), 今天.split('-')[0]);
     const 约定序 = 日序(约定);
     const 写序 = 日序(读日期文本(事务?.时间));
     return {
@@ -231,7 +231,7 @@ export function 待核对事务(记录: unknown, 剧情时间: string): { 编号
     const 今 = 日序(今天);
     if (今 === null)
         return [];
-    const 年份 = 今天.slice(0, 4);
+    const 年份 = 今天.split('-')[0];
     const 结果: { 编号: string; 原因: string }[] = [];
     for (const 事务 of 读取台账(记录)) {
         if (事务.状态 !== '进行中')

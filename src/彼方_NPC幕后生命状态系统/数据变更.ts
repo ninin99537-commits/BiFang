@@ -16,7 +16,7 @@ import type { 空值语义 } from './卡合并';
 import { 清空全部, 提交下一份 } from './当前状态';
 import { emptyData } from './快照';
 import type { 彼方数据, 清空结果 } from './快照';
-import { 世界书失败文案, syncNpcStatesWorldbook } from './worldbook-inject';
+import { 世界书失败文案, 计算当前同场名单, syncNpcStatesWorldbook } from './worldbook-inject';
 import type { 世界书写入目标 } from './settings';
 import { toastSuccess, toastWarning } from './toast';
 import { 合并台账, 读取台账, 台账字段, 改一条事务, 合法状态 } from './事务台账';
@@ -66,8 +66,14 @@ export function 建变更环境(host: 变更宿主): 变更环境 {
         清空: () => {
             return 清空全部(host);
         },
-        // 手改也要带上生理开关: 否则关着生理时, 改个名字就会把生理六列重新写回世界书条目
-        同步世界书: (数据, 写入) => syncNpcStatesWorldbook(host, 数据, 写入 ? 目标 : '关闭', { 生理监测: getSettings(host).更新.生理监测 }),
+        // 手改也要带上生理开关与当前同场名单: 否则关着生理时改名会把生理列写回世界书, 缺同场名单则会把同场 NPC 写回【可能主动交汇】
+        同步世界书: (数据, 写入) => {
+            const s = getSettings(host);
+            return syncNpcStatesWorldbook(host, 数据, 写入 ? 目标 : '关闭', {
+                生理监测: s.更新.生理监测,
+                同场名单: 计算当前同场名单(host, 数据, s.标签),
+            });
+        },
         现在: Date.now,
     };
 }

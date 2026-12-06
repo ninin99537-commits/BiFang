@@ -200,7 +200,7 @@ const 名分旧值归一表: Record<string, string> = {
 /** 把名分归一到当前词表；认不出的原样返回（不猜） */
 function 归一旧名分(名分: unknown): string {
     const 原 = String(名分 ?? '').trim();
-    return 名分旧值归一表[原] ?? 原;
+    return Object.hasOwn(名分旧值归一表, 原) ? 名分旧值归一表[原] : 原;
 }
 
 /** 好感阶段旧值归一（2026-11-21，需求方 #690）
@@ -235,7 +235,7 @@ const 好感阶段旧值归一表: Record<string, string> = {
 /** 把好感阶段归一到当前词表；认不出的原样返回（不猜） */
 function 归一旧好感阶段(阶段: unknown): string {
     const 原 = String(阶段 ?? '').trim();
-    return 好感阶段旧值归一表[原] ?? 原;
+    return Object.hasOwn(好感阶段旧值归一表, 原) ? 好感阶段旧值归一表[原] : 原;
 }
 /** 名分词表(名分字段的全部合法取值)
  *
@@ -662,7 +662,7 @@ function 提取情感倾向改写(事件: any): string | null {
 /** 应用一条名分事件: (卡, 事件) → 新名分。类型不合法时原样返回当前名分。 */
 function 应用名分事件(卡: any, 事件: any): string {
     const 类型 = 规范事件类型(String(事件?.['类型'] ?? ''));
-    return 名分事件表[类型] ?? String(卡?.['名分'] ?? '').trim();
+    return Object.hasOwn(名分事件表, 类型) ? 名分事件表[类型] : String(卡?.['名分'] ?? '').trim();
 }
 /** 恋爱标签归一化: 按词表过滤 → 去重(保持顺序) → 截断到上限, 逗号连接返回 */
 function 校验标签(原始: string): string {
@@ -688,8 +688,10 @@ function 解析开局(事件列表: any[]): 开局结果 | null {
     const 依据 = String(元素?.['依据'] ?? '').trim();
     if (!依据)
         return null;
-    const 好感值 = 开局好感值表[String(元素?.['好感'] ?? '').trim()];
-    const 情欲值 = 开局情欲值表[String(元素?.['情欲'] ?? '').trim()];
+    const 好感名 = String(元素?.['好感'] ?? '').trim();
+    const 情欲名 = String(元素?.['情欲'] ?? '').trim();
+    const 好感值 = Object.hasOwn(开局好感值表, 好感名) ? 开局好感值表[好感名] : undefined;
+    const 情欲值 = Object.hasOwn(开局情欲值表, 情欲名) ? 开局情欲值表[情欲名] : undefined;
     const 名分原始 = 归一旧名分(元素?.['名分']);
     const 名分 = 名分词表.includes(名分原始) ? 名分原始 : undefined;
     if (好感值 === undefined && 情欲值 === undefined && 名分 === undefined)

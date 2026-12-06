@@ -132,7 +132,7 @@ export function 提交下一份(
     const store = useStateStore();
 
     // ① 先落盘
-    let 落盘成功 = false;
+    let 落盘成功: boolean;
     try {
         落盘成功 = 落盘(host, 新状态, 选项);
     }
@@ -161,8 +161,18 @@ export function 提交下一份(
         return { ok: false, 原因: 说明 };
     }
 
-    // ③ 落盘成功 → 更新界面
-    store.data = { ...新状态, 锚点楼层: 新状态.锚点楼层 };
+    // ③ 落盘成功 → 更新界面（锚点楼层同步为本次实际写入的楼层，手动保存锚定当前末层）
+    const 实际锚点 = 选项.锚点楼层 !== undefined
+        ? 选项.锚点楼层
+        : (() => {
+            try {
+                return host.chat.lastMessageId();
+            }
+            catch {
+                return 新状态.锚点楼层;
+            }
+        })();
+    store.data = { ...新状态, 锚点楼层: 实际锚点 };
     return { ok: true };
 }
 

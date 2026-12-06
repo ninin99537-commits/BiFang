@@ -725,7 +725,7 @@ const 已故触发按钮 = ref<HTMLElement | null>(null);
 
 watch(() => deceasedDraft.open, async 开着 => {
   if (开着) {
-    已故触发按钮.value = (document.activeElement as HTMLElement | null) ?? null;
+    已故触发按钮.value = (profileEl.value?.ownerDocument?.activeElement as HTMLElement | null) ?? null;
     await nextTick();
     已故编辑区.value?.querySelector<HTMLElement>('input:not([disabled]), textarea:not([disabled])')?.focus();
   }

@@ -52,7 +52,8 @@ function parseModelResponse(content: string) {
     // 候选轮验: 逐个 { 起配平切出候选串, 含彼方核心字段且能通过解析的第一个完整对象胜出
     const sliceBalancedJson = (text: string) => {
         let start = text.indexOf('{');
-        while (start !== -1) {
+        let attempts = 0;
+        while (start !== -1 && ++attempts <= 200) {
             let depth = 0;
             let inString = false;
             let escaped = false;
@@ -83,7 +84,7 @@ function parseModelResponse(content: string) {
                 }
             }
             if (depth !== 0)
-                break; // 扫到文本末尾括号都没配平(截断), 无更多候选
+                start = text.indexOf('{', start + 1);
         }
         return null;
     };
@@ -274,7 +275,6 @@ function validateParsedFormat(parsed: unknown, existingCards: Record<string, any
     // (用户实测白等 68 秒、一个 NPC 都没写) 完全不划算。下游对"没有可用剧情时间"本来就有兜底:
     // 生理推进用旧基准、生活状态不补相对时间、台账不催紧迫度 —— 其余状态照常写入。
     const storyTime = 顶层['剧情时间'];
-    let storyEndTs = null;
     if (storyTime && typeof storyTime === 'object' && !Array.isArray(storyTime)) {
         const bad = [];
         for (const key of ['开始', '结束']) {
@@ -287,8 +287,6 @@ function validateParsedFormat(parsed: unknown, existingCards: Record<string, any
                 + '生理周期推进沿用旧基准, 生活状态/紧迫度这类按时间推算的部分会跳过; 其余状态照常更新。'
                 + '想恢复这些功能, 请把剧情时间写成 "YYYY-MM-DD HH:mm"(年份 3~6 位, 如 0137、12640)');
         }
-        const endStr = String(storyTime['结束'] ?? '').trim();
-        storyEndTs = endStr ? parseStoryTime(endStr) : null;
     }
     const checkCard = (npcName: string, card: Record<string, any>, isNew = false) => {
         // 增量更新: 新建 NPC 要求全字段(建档补全); 已有 NPC 只要求核心四字段——
@@ -312,17 +310,6 @@ function validateParsedFormat(parsed: unknown, existingCards: Record<string, any
         }
         if (missingNormal.length > 0) {
             console.warn(`[彼方] NPC「${npcName}」缺失字段: ${missingNormal.join('、')}(保留旧值)`);
-        }
-        // 睡眠时间合理性告警: 剧情结束时刻已到白天(约07:00~21:00),
-        // 但"当前在做/当前状态"仍停留在过夜睡眠(睡觉/入睡/就寝/赖床), 提示 AI 按时间推进
-        if (storyEndTs !== null) {
-            const hour = new Date(storyEndTs).getHours();
-            if (hour >= 7 && hour <= 21) {
-                const sleepText = `${String(card?.['当前在做'] ?? '')} ${String(card?.['当前状态'] ?? '')}`;
-                if (/睡觉|熟睡|就寝|入睡|睡着|赖床|睡觉中|仍在睡|入梦|酣睡|梦乡/.test(sleepText) && !/午休|打盹|小憩|补觉|夜班|熬夜|守夜|病床|卧床/.test(sleepText)) {
-                    console.warn(`[彼方] NPC「${npcName}」剧情已到 ${String(hour).padStart(2, '0')}:00 仍在过夜睡眠状态, 应按时间推进(起床/洗漱/做事等; 若为傍晚18:00~20:30则不应过早宽衣入睡), 除非剧情明确其在补觉/值夜班/卧床`);
-                }
-            }
         }
         // 生理字段齐全性: 只对**本卡实际返回了任一生理字段**的卡要求齐全(增量更新下,
         // 未返回生理字段=沿用旧值+代码按剧情时间兜底推进, 属于合法行为, 不警告)

@@ -12,12 +12,12 @@
     <dl class="bf-summary bf-dash-summary">
       <div>
         <dt>人物</dt>
-        <dd>{{ npcEntries.length }}</dd>
+        <dd>{{ npcList.length }}</dd>
       </div>
       <div>
         <dt>有档案</dt>
         <dd>
-          {{ npcList.length }}
+          {{ npcEntries.length }}
           <small v-if="本轮有变化人数">{{ `本轮 ${本轮有变化人数} 人有变化` }}</small>
         </dd>
       </div>
@@ -41,7 +41,6 @@
         <span class="bf-health-badges">
           <span v-if="体检.沉寂名单.length" class="bf-chip">可休眠 {{ 体检.沉寂名单.length }}</span>
           <span v-if="体检.待归档名单.length" class="bf-chip bf-chip-changed">待归档 {{ 体检.待归档名单.length }}</span>
-          <span v-if="体检.过期词名单.length" class="bf-chip bf-chip-late">相对词 {{ 体检.过期词名单.length }}</span>
         </span>
       </summary>
       <div class="bf-health-body">
@@ -68,15 +67,6 @@
               {{ 名 }}
             </button>
           </div>
-        </div>
-        <div v-if="体检.过期词名单.length" class="bf-health-group">
-          <span class="bf-health-label">含可能已过期的相对时间词（点名查看或等下次更新自动核对）</span>
-          <ul class="bf-health-list">
-            <li v-for="项 in 体检.过期词名单" :key="'stale-' + 项.名" class="bf-health-item">
-              <button type="button" class="bf-text-btn" @click="openNpc(项.名)">{{ 项.名 }}</button>
-              <span class="bf-health-meta">{{ 项.字段们.join('、') }}</span>
-            </li>
-          </ul>
         </div>
       </div>
     </details>
@@ -301,7 +291,7 @@ function 过期数(name: string): number {
 /** 孕期: 是否怀孕 = 是, 或 生理周期 文本已写「孕期」 */
 function 是孕期(name: string): boolean {
   const 卡 = data.value.NPC?.[name];
-  return 卡?.['是否怀孕'] === '是' || String(卡?.['生理周期'] ?? '').includes('孕期');
+  return 卡?.['是否怀孕'] === '是' || String(卡?.['是否怀孕'] ?? '') === 'true' || String(卡?.['生理周期'] ?? '').includes('孕期');
 }
 /** 恋爱对象: 走 `卡字段.是恋爱对象` 唯一构造点（P10；原来这里是模板里的内联判据） */
 function 是恋爱(name: string): boolean {

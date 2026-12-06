@@ -3,7 +3,8 @@ import type { Host } from './host';
 import { buildInjectionPrompt, 渲染冷档案正文, 渲染明细正文, 渲染明细表, 渲染明细头, 渲染明细尾 } from './prompts';
 import type { 逐轮上下文 } from './prompts';
 import { ACU_BLOCKED_KEYWORDS, BIFANG_HEAD_ENTRY_NAME, BIFANG_ROLE_KEY, BIFANG_TAIL_ENTRY_NAME, BIFANG_WORLDBOOK_ENTRY_NAME, isBifangEntry, sanitizeBifangEntryName, 取条目角色, 是概要条, 是明细头, 是明细头或尾, 是明细尾 } from './彼方条目';
-import { 世界书关键词们 } from './提及';
+import { 世界书关键词们, 提及名字们 } from './提及';
+import { 名字出现, 最近回复, 正文过滤 } from './聊天取料';
 import { useMainPromptStore } from './日志仓';
 import type { 主提示词统计 } from './日志仓';
 import type { 彼方数据 } from './快照';
@@ -40,7 +41,7 @@ async function 目标世界书(host: Pick<Host, 'worldbook'>, 目标: 世界书�
         }
         catch (error) {
             // 建/取书本身炸了(平台侧失败): 把原因带上去, 否则上层只能说"取不到", 排查无从下手
-            throw Error(`取聊天世界书失败: ${error instanceof Error ? error.message : String(error)}`);
+            throw Error(`取聊天世界书失败: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
         }
     }
     return null;
@@ -851,6 +852,30 @@ async function 同步明细条(
  * 不这么做的话, 上一轮写进去的常驻条目会一直留在世界书里, 主 AI 继续读一份过期状态。
  * 所以四个触发器都必须**无条件**走这一趟, 谁都不要在外面加 `if (启用幕后)` 把清理挡住。
  */
+/** 从最新可见 AI 回复里计算当前与主角同场的 NPC 名单，避免发消息前/手动编辑同步世界书时漏传同场名单而把同场 NPC 误写回【可能主动交汇】 */
+function 计算当前同场名单(
+    host: Partial<Pick<Host, 'chat'>> | null | undefined,
+    data: 彼方数据,
+    标签?: unknown,
+): string[] {
+    if (!host?.chat?.messages || !host?.chat?.lastMessageId)
+        return [];
+    try {
+        const recent = 最近回复(host as Host, 1);
+        if (recent.length === 0)
+            return [];
+        const 最新正文 = 正文过滤(标签)(String(recent[recent.length - 1]?.message ?? ''));
+        if (!最新正文)
+            return [];
+        return Object.entries(data?.NPC ?? {})
+            .filter(([名, 卡]) => 提及名字们(名, 卡).some(n => 名字出现(最新正文, n)))
+            .map(([名]) => 名);
+    }
+    catch {
+        return [];
+    }
+}
+
 function maybeInjectNpcStates(host: Host): void {
     const settings = getSettings(host);
     // ── 这里**故意**用 `loadData` 而不是 `当前状态.从存储重读`（2026-11-20 C2）──
@@ -862,9 +887,10 @@ function maybeInjectNpcStates(host: Host): void {
     //  > 统一的是"界面所见 == 落盘那份"这条不变量；**纯后台读盘不在它范围内。**
     const data = loadData(host);
     const 目标 = settings.启用幕后 ? settings.更新.世界书写入 : '关闭';
+    const 同场名单 = 计算当前同场名单(host, data, settings.标签);
     // 同步失败要报到界面: 这条链路是 fire-and-forget, 吞掉异常等于"关掉了但没清干净"没人知道。
-    syncNpcStatesWorldbook(host, data, 目标, { 生理监测: settings.更新.生理监测 }).catch(error => 报告世界书失败(host, error));
+    syncNpcStatesWorldbook(host, data, 目标, { 生理监测: settings.更新.生理监测, 同场名单 }).catch(error => 报告世界书失败(host, error));
 }
 
-export { 世界书失败文案, 报告世界书失败, syncNpcStatesWorldbook, maybeInjectNpcStates };
+export { 世界书失败文案, 报告世界书失败, 计算当前同场名单, syncNpcStatesWorldbook, maybeInjectNpcStates };
 

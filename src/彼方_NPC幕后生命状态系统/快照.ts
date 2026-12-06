@@ -78,7 +78,7 @@ function saveMeta(host: 快照宿主, meta: 快照元数据, 静默 = false) {
     }
 }
 function loadMeta(host: 快照宿主): 快照元数据 {
-    let raw: Record<string, any> | null = null;
+    let raw: Record<string, any> | null;
     try {
         raw = host.vars.get({ type: 'chat' })?.[STORAGE_KEY] ?? null;
     }
@@ -502,7 +502,7 @@ function 认领重排快照(
 }
 /** 构造楼层快照数据(楼层不存在时返回 null) */
 function buildSnapshotPayload(host: 快照宿主, data: 彼方数据, anchorFloor: number, processedFloor: number): 快照载荷 | null {
-    let message = null;
+    let message: any;
     try {
         message = host.chat.messages(anchorFloor)[0] ?? null;
     }
@@ -612,7 +612,7 @@ let 孤儿清理水位: { 聊天: string; 锚点: number } | null = null;
 /** 清理被酒馆/MVU 继承到非索引楼层（尤其是奇数用户楼）上的彼方旧快照副本 */
 function 清理孤儿快照楼层(host: 快照宿主, anchorFloor: number, retained: number[], 强制全扫 = false): void {
     const retainedSet = new Set(retained);
-    let 聊天: string | null = null;
+    let 聊天: string | null;
     try {
         聊天 = host.chat.currentChatId?.() ?? null;
     }

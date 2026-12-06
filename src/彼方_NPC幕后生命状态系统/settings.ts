@@ -131,10 +131,38 @@ const Settings = z
 const SETTINGS_KEY = '彼方_settings';
 /** 设置对象的类型(由 schema 推出来, 不手写第二份) */
 type 设置 = z.infer<typeof Settings>;
+/** 清理历史废弃设置键（接口/接口预设/提示词残留旧键）；返回是否实际删除了至少一个废弃键 */
+function 清理废弃设置键(raw: unknown): boolean {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw))
+        return false;
+    const obj = raw as Record<string, any>;
+    let 已删除 = false;
+    const 删键 = (target: unknown, keys: readonly string[]) => {
+        if (!target || typeof target !== 'object' || Array.isArray(target))
+            return;
+        const rec = target as Record<string, any>;
+        for (const k of keys) {
+            if (k in rec) {
+                delete rec[k];
+                已删除 = true;
+            }
+        }
+    };
+    const 接口废弃键 = ['工具通道', '请求打散'] as const;
+    删键(obj.接口, 接口废弃键);
+    if (obj.接口预设 && typeof obj.接口预设 === 'object' && !Array.isArray(obj.接口预设)) {
+        for (const preset of Object.values(obj.接口预设))
+            删键(preset, 接口废弃键);
+    }
+    删键(obj.提示词, ['模板', '段列表', '关闭零件', '条目', '条目顺序'] as const);
+    return 已删除;
+}
+
 /** 旧设置迁移: 已删除的开关只清键; 世界书写入的旧布尔键按名搬成三档 */
 function migrateSettings(raw: unknown): unknown {
     if (!raw || typeof raw !== 'object')
         return raw;
+    清理废弃设置键(raw);
     // 上面已判"是非空对象"。这里是**用户存下来的旧设置**: 键名随版本变, 而迁移要删的正是
     // 那些"新 schema 里已经没有"的旧键 —— 所以只能到"任意键"这一层, 写成精确形状等于
     // 把已删除的键再声明一遍(下次删键还得改类型)。
@@ -242,7 +270,22 @@ function loadSettings(host: 设置宿主) {
         const 全部 = host.vars.get({ type: 'global' });
         const global = 全部?.[SETTINGS_KEY];
         if (global && typeof global === 'object' && !Array.isArray(global)) {
-            const 设置 = Settings.parse(migrateSettings(global));
+            const 副本 = klona(global);
+            if (清理废弃设置键(副本)) {
+                try {
+                    host.vars.update(variables => {
+                        const 远端 = variables?.[SETTINGS_KEY];
+                        if (远端 && typeof 远端 === 'object' && !Array.isArray(远端))
+                            清理废弃设置键(远端);
+                        return variables;
+                    }, { type: 'global' });
+                    invalidateReadCache();
+                }
+                catch (error) {
+                    console.warn('[彼方] 清理全局设置废弃键失败:', error);
+                }
+            }
+            const 设置 = Settings.parse(migrateSettings(副本));
             // 基线取**迁移+解析之后**这一份(与 store 里那一份一致): 否则 schema 补上的默认值
             // 会被当成"用户改动", 第一次保存就把整份灌回去 —— 那就等于整键覆盖了。
             记基线(host, 设置);

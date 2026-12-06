@@ -30,6 +30,7 @@ export interface 烟火保密关联条 {
     描述: string;
     最近进展?: string;
     关联人物: string[];
+    仅组织命中?: string[];
 }
 
 export interface 烟火保密切片 {
@@ -57,20 +58,6 @@ function 拆别名(raw: unknown): string[] {
     if (Array.isArray(raw))
         return raw.flatMap(item => 拆词(item));
     return 拆词(raw);
-}
-
-/** 从卡的未完成事项里抽出文本（兼容数组台账与旧文本） */
-function 台账文本(raw: unknown): string {
-    if (!raw)
-        return '';
-    if (Array.isArray(raw)) {
-        return raw
-            .filter(item => item && typeof item === 'object' && 净文本((item as any).状态) !== '已作废')
-            .map(item => 净文本((item as any).内容))
-            .filter(Boolean)
-            .join(' ');
-    }
-    return 净文本(raw);
 }
 
 /** 文本里是否出现某人名（≥2 字按子串；单字避免误命中中文词内部，仅要求两侧非字母汉字或完整匹配） */
@@ -108,10 +95,6 @@ export function 提取烟火保密切片(
         const 别名们 = [...new Set([名, ...拆词(卡['曾用名'])])];
         const 语料 = [
             净文本(卡['身份锚点']),
-            净文本(卡['人际关系']),
-            净文本(卡['当前目标']),
-            净文本(卡['藏起来的打算']),
-            台账文本(卡['未完成事项']),
             净文本(卡['人设参考']),
         ].filter(Boolean).join('\n');
         人物廓.push({ 名, 别名们, 语料 });
@@ -186,6 +169,7 @@ export function 提取烟火保密切片(
                 描述: 描述 || 背景,
                 ...(末步 ? { 最近进展: 末步 } : {}),
                 关联人物,
+                ...(组织命中.length > 0 ? { 仅组织命中: 组织命中 } : {}),
             },
             权重,
             序,
@@ -215,7 +199,10 @@ export function 格式化烟火保密切片(切片: 烟火保密切片 | null | 
             项.地点 ? `地点：${项.地点}` : '',
         ].filter(Boolean).join('｜');
         const 尾 = 项.最近进展 ? `｜最近进展：${项.最近进展}` : '';
-        return `- [可能当事人物：${项.关联人物.join('、')}] ${项.标题}（${标签}）：${项.描述}${尾}`;
+        const 组织注 = 项.仅组织命中 && 项.仅组织命中.length > 0
+            ? `｜仅同组织候选(勿默认知情)：${项.仅组织命中.join('、')}`
+            : '';
+        return `- [可能当事人物：${项.关联人物.join('、')}] ${项.标题}（${标签}）：${项.描述}${尾}${组织注}`;
     }).join('\n');
 }
 

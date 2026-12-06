@@ -13,8 +13,8 @@ import { toastError, toastInfo, toastSuccess, toastWarning, 设提示条模式 }
 import { 请求并校验 } from './模型请求';
 import { applyUpdate, maskBaseUrl } from './应用更新';
 import { 收集本轮输入 } from './更新输入';
-import { 正文过滤 } from './聊天取料';
-import { 记录提及, 自动沉寂休眠NPC } from './提及';
+import { 正文过滤, 名字出现 } from './聊天取料';
+import { 记录提及, 自动沉寂休眠NPC, 提及名字们 } from './提及';
 import { 写入日志 } from './日志落盘';
 import type { Host } from './host';
 
@@ -23,6 +23,12 @@ import type { Host } from './host';
 
 let isUpdating = false;
 let generation = 0;
+let activeUpdatePromise: Promise<void> | null = null;
+
+/** 等待当前在途的幕后更新结束（若无在途更新则立即 resolve） */
+function 等待在途更新(): Promise<void> {
+    return activeUpdatePromise ?? Promise.resolve();
+}
 
 /** 中断在途幕后更新（切聊天 / 删楼 / 切分支时调用，避免旧请求结果晚返回写串到新状态） */
 function 取消幕后更新(): void {
@@ -36,6 +42,8 @@ async function updateNpcStates(host: Host, force = false) {
         return;
     }
     isUpdating = true;
+    let done = false;
+    const task = (async () => {
     const run = ++generation;
     const originChatId = host.chat.currentChatId();
     // 分段计时: 定位"更新慢"的瓶颈(前置/世界书激活/接口请求/解析应用/收尾)
@@ -156,9 +164,16 @@ async function updateNpcStates(host: Host, force = false) {
         // 仅在楼层快照确实落盘成功且未切聊天时才同步世界书：
         // 若提交失败已回滚界面，绝不能把未落盘的 newData 写进世界书导致存档与主AI分裂。
         if (提交结果.ok && !已切聊天() && settings.更新.世界书写入 !== '关闭') {
+            const 最新正文 = recent.length > 0 ? 正文过滤(settings.标签)(recent[recent.length - 1].message ?? '') : '';
+            const 本轮同场 = 最新正文
+                ? Object.entries(newData.NPC ?? {})
+                    .filter(([名, 卡]) => 提及名字们(名, 卡).some(n => 名字出现(最新正文, n)))
+                    .map(([名]) => 名)
+                : [];
             syncNpcStatesWorldbook(host, newData, settings.更新.世界书写入, {
                 未回票: 摘要.未回票,
                 生理监测: settings.更新.生理监测,
+                同场名单: 本轮同场,
             }).catch(error => 报告世界书失败(host, error));
         }
         timing.收尾 = Date.now() - finalizeStart;
@@ -205,7 +220,9 @@ async function updateNpcStates(host: Host, force = false) {
         toastError(message, '彼方更新失败');
     }
     finally {
+        done = true;
         isUpdating = false;
+        activeUpdatePromise = null;
         updatingStore.stop('幕后');
         // 聊天已切换时绝不把旧聊天的日志写进新聊天的聊天变量
         if (!已切聊天()) {
@@ -223,7 +240,11 @@ async function updateNpcStates(host: Host, force = false) {
             }
         }
     }
+    })();
+    if (!done)
+        activeUpdatePromise = task;
+    return task;
 }
 
-export { updateNpcStates, 取消幕后更新 };
+export { updateNpcStates, 取消幕后更新, 等待在途更新 };
 

@@ -22,6 +22,10 @@ function maskBaseUrl(url: string) {
     const value = String(url || '').trim();
     return value.replace(/([?&](?:key|token|api_key|apiKey|apikey)=)[^&]*/gi, '$1***');
 }
+function 拆曾用名(raw: unknown): string[] {
+    return String(raw ?? '').split(/[、,，；;/|]/).map(s => s.trim()).filter(Boolean);
+}
+
 /**
  * 处理 NPC 改名合并: AI 输出状态卡时若带「曾用名」, 且该曾用名正好是已建档的旧卡 key,
  * 说明正文揭示了同一角色的真实姓名(如"林姐"→"林淑仪")。此时:
@@ -30,13 +34,17 @@ function maskBaseUrl(url: string) {
  * 返回 { name, oldCard } 供调用方 合并 使用; 无改名时返回原 name + 原旧卡。
  */
 function resolveRenamedNpc(newData: 彼方数据, name: string, card: Record<string, any> | undefined, playerName: string | null): { name: string; oldCard: Record<string, any> | undefined } {
-    const alias = String(card?.['曾用名'] ?? '').trim();
-    if (alias && alias !== name && alias !== playerName && newData.NPC[alias] && !newData.NPC[name]) {
-        console.info(`[彼方] NPC改名合并: ${alias} → ${name}, 旧卡状态并入新卡`);
-        const oldCard = newData.NPC[alias];
-        delete newData.NPC[alias];
-        newData.名单 = newData.名单.map((n: string) => (n === alias ? name : n));
-        return { name, oldCard };
+    const rawAlias = String(card?.['曾用名'] ?? '').trim();
+    if (rawAlias && !newData.NPC[name]) {
+        const aliases = 拆曾用名(rawAlias);
+        const matched = aliases.find(旧名 => 旧名 !== name && 旧名 !== playerName && Boolean(newData.NPC[旧名]));
+        if (matched) {
+            console.info(`[彼方] NPC改名合并: ${matched} → ${name}, 旧卡状态并入新卡`);
+            const oldCard = newData.NPC[matched];
+            delete newData.NPC[matched];
+            newData.名单 = newData.名单.map((n: string) => (n === matched ? name : n));
+            return { name, oldCard };
+        }
     }
     return { name, oldCard: newData.NPC[name] };
 }
@@ -221,21 +229,14 @@ function applyUpdate(data: 彼方数据, parsed: Record<string, any> | null, pla
         // 本轮变动(隐藏字段, 只给面板看): 让"事实档案"能标出这一轮哪条承诺变了。
         // 形状固定为 "T3:已完成;T5:新增", 读侧按冒号/分号解析; 没有变动就删掉字段, 不留空串。
         const 本轮变动: string[] = [];
-        const 视角错位: string[] = [];
-        const 逃逸名 = 名字.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-        const 错位正则 = 名字.length >= 2 ? new RegExp(`(?:给|帮|替|带给|送给|买给)${逃逸名}`) : null;
         for (const 事务 of 读取台账(合并后?.['未完成事项'])) {
             const 旧事务 = 旧台账.find(旧 => 旧.编号 === 事务.编号);
             if (!旧事务) {
                 本轮变动.push(`${事务.编号}:新增`);
-                if (错位正则 && 错位正则.test(事务.内容))
-                    视角错位.push(`${事务.编号}(${事务.内容})`);
             }
             else if (旧事务.状态 !== 事务.状态)
                 本轮变动.push(`${事务.编号}:${事务.状态}`);
         }
-        if (视角错位.length > 0)
-            console.warn(`[彼方] NPC「${名字}」本轮新增事务疑似写成他人视角（内容含「给/帮${名字}」），建议写成该角色本人视角（如「等主角…」）: ${视角错位.join(' / ')}`);
         if (本轮变动.length > 0)
             合并后['未完成事项变动'] = 本轮变动.join(';');
         else if (合并后?.['未完成事项变动'] !== undefined)
@@ -254,10 +255,12 @@ function applyUpdate(data: 彼方数据, parsed: Record<string, any> | null, pla
             skippedNewNpcs.push(name);
             continue;
         }
-        // 防诈尸护栏：更新前已故的角色，忽略模型意外返回的状态卡覆盖，保持其已故档案不变
-        const alias = String(card?.['曾用名'] ?? '').trim();
-        if (是已故(newData.NPC[name]) || (alias && alias !== name && !newData.NPC[name] && 是已故(newData.NPC[alias]))) {
-            console.info(`[彼方] NPC「${是已故(newData.NPC[name]) ? name : alias}」已故，忽略模型本轮返回的状态卡覆盖`);
+        // 防诈尸护栏：更新前已故的角色（含多别名 曾用名 命中），在改名合并前拦截，防止先删旧卡再 continue 造成档案丢失
+        const 匹配已故别名 = !newData.NPC[name]
+            ? 拆曾用名(card?.['曾用名']).find(旧名 => 旧名 !== name && 旧名 !== playerName && 是已故(newData.NPC[旧名]))
+            : undefined;
+        if (是已故(newData.NPC[name]) || 匹配已故别名) {
+            console.info(`[彼方] NPC「${是已故(newData.NPC[name]) ? name : 匹配已故别名}」已故，忽略模型本轮返回的状态卡覆盖`);
             continue;
         }
         const resolved = resolveRenamedNpc(newData, name, card, playerName);
@@ -341,9 +344,15 @@ function applyUpdate(data: 彼方数据, parsed: Record<string, any> | null, pla
             // 本轮 A 改过名时, B 的 `人际关系` 里很可能还是**旧名**那条
             // （`曾用名` 正是这个桥, 见 resolveRenamedNpc）。用旧名再试一次 ——
             // 否则改名那一轮的派生会静默丢掉, 而 B 卡上的旧名要等它自己下一轮才改。
-            const 曾用名 = String(新卡['曾用名'] ?? '').trim();
-            if (新关系 === String(原关系 ?? '') && 曾用名 && 曾用名 !== 名)
-                新关系 = 回写人际近况(原关系, 曾用名, 近况);
+            if (新关系 === String(原关系 ?? '')) {
+                for (const 旧名 of 拆曾用名(新卡['曾用名'])) {
+                    if (旧名 === 名)
+                        continue;
+                    新关系 = 回写人际近况(原关系, 旧名, 近况);
+                    if (新关系 !== String(原关系 ?? ''))
+                        break;
+                }
+            }
             // 逐字没变 = 没有这一条 / 这一条没有「，」/ 已经写过同样的近况 → 一个字节都不写
             if (新关系 === String(原关系 ?? ''))
                 continue;

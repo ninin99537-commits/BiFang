@@ -337,6 +337,8 @@ export const 此前动向键 = '此前动向';
 export const 动向时间键 = '动向时间';
 /** 「此前动向」滚动历史保留上限（FIFO，旧→新） */
 export const 此前动向上限 = 5;
+/** 本轮幕后 NPC 主动联系/拜访主角的显式声明键（逐轮现报、不粘连） */
+export const 主动交汇键 = '主动交汇';
 /** 字段名 → 逐条格式校验(只含声明了 条目校验 的字段) */
 export const 条目校验表: Record<string, NonNullable<字段描述['条目校验']>> = Object.fromEntries(
     字段表.filter(字段 => !!字段.条目校验).map(字段 => [字段.名, 字段.条目校验 as NonNullable<字段描述['条目校验']>]),
@@ -675,6 +677,9 @@ const 角色例外: Record<string, Partial<卡键角色>> = {
     最后提及楼层: { 持久化: true, 进轨迹diff: false, 发模型: false },
     /** 最后一次在正文里被提到的剧情日期（YYYY-MM-DD），供自动沉寂休眠双阈值（楼层+天数）判定 */
     最后提及日期: { 持久化: true, 进轨迹diff: false, 发模型: false },
+    /** 本轮幕后 NPC 主动联系/拜访主角的显式声明（替代正则猜语义）：
+     *  随快照持久化与回退，不进轨迹 diff，不发旧值给模型（逐轮现报、不粘连）。 */
+    [主动交汇键]: { 持久化: true, 进轨迹diff: false, 发模型: false },
     /**
      * 刚被挤出「近期关键事件」、等着并进「往事」的旧事件（2026-11-22，卡合并.ts 写入）。
      *

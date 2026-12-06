@@ -2,7 +2,7 @@
   <section v-if="有恋爱" class="bf-block bf-block-love" aria-labelledby="bf-love-title">
     <header class="bf-section-head">
       <h3 id="bf-love-title">关系</h3>
-      <span class="bf-block-aside">名分 <b>{{ card['名分'] || '未定' }}</b><template v-if="card['情感倾向']">　倾向 <b>{{ card['情感倾向'] }}</b></template></span>
+      <span class="bf-block-aside">名分 <b>{{ card['名分'] || '未定' }}</b><template v-if="card['情感倾向']">&emsp;倾向 <b>{{ card['情感倾向'] }}</b></template></span>
     </header>
     <div class="bf-love-panel">
       <div class="bf-love-row">
@@ -41,7 +41,7 @@
       <span v-else class="bf-block-aside">周期 {{ 周期?.长 }} 天</span>
     </header>
     <template v-if="孕期">
-      <p class="bf-body-stage">孕期　孕 {{ 孕期.周 }} 周<template v-if="孕期.日"> + {{ 孕期.日 }} 天</template></p>
+      <p class="bf-body-stage">孕期&emsp;孕 {{ 孕期.周 }} 周<template v-if="孕期.日"> + {{ 孕期.日 }} 天</template></p>
       <div class="bf-preg-bar" role="img" :aria-label="`孕程 ${孕程比例}%`"><i :style="{ width: `${孕程比例}%` }"></i></div>
       <p class="bf-body-note">{{ 迹象 }}</p>
     </template>
@@ -51,12 +51,12 @@
         <i v-for="日 in 周期.长" :key="日" :class="[`bf-cycle-${阶段(日)}`, { 'is-today': 日 === 周期.日 }]" :title="`Day ${日}`"></i>
       </div>
       <p class="bf-cycle-legend"><span class="bf-lg-men">月经</span><span class="bf-lg-fol">卵泡</span><span class="bf-lg-ovu">排卵</span><span class="bf-lg-lut">黄体</span></p>
-      <p class="bf-body-note">{{ [card['周期影响'], 迹象, card['当前防护'] && `防护：${card['当前防护']}`].filter(Boolean).join('　') }}</p>
+      <p class="bf-body-note">{{ [card['周期影响'], 迹象, card['当前防护'] && `防护：${card['当前防护']}`].filter(Boolean).join(' · ') }}</p>
       <!-- ── 2026-11-26（P12）：受孕事件「防护」缺失/认不出 → 标黄 ──
            为什么标在"身体"块：那是玩家唯一会看到生理字段的地方，而缺陷本身是生理判定的。
            ⚠ 标黄只是**告知**，不阻止任何操作；合规轮会由代码把标记清掉，所以它不会恒亮。 -->
       <p v-if="card['__受孕判定_防护缺失已警告']" class="bf-body-warn">
-        上一次受孕事件的「防护」缺失或认不出，那一项**跳过了判定**。请让模型按枚举填防护（无/外射/避孕套/避孕药）—— 空 ≠ 无。
+        上一次受孕事件的「防护」缺失或认不出，那一项<strong>跳过了判定</strong>。请让模型按枚举填防护（无/外射/避孕套/避孕药）—— 空 ≠ 无。
       </p>
     </template>
   </section>

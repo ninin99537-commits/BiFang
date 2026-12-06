@@ -18,7 +18,8 @@ export function 名字出现(text: string, name: string): boolean {
         return false;
     if (trimmed.length >= 2)
         return String(text ?? '').includes(trimmed);
-    return new RegExp(`(^|[^\\p{L}])${trimmed}([^\\p{L}]|$)`, 'u').test(String(text ?? ''));
+    const escaped = trimmed.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return new RegExp(`(^|[^\\p{L}])${escaped}([^\\p{L}]|$)`, 'u').test(String(text ?? ''));
 }
 
 /** 这一轮要追踪谁: 名单里的(排除已休眠/已故的) + (可选)当前角色卡的角色名 */
