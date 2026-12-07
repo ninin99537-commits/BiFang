@@ -284,7 +284,7 @@ function 本轮有变化(name: string): boolean {
 function 进行中数(name: string): number {
   return 读取台账(data.value.NPC?.[name]?.['未完成事项']).filter(事务 => 事务.状态 === '进行中').length;
 }
-/** 过期 = 该人「进行中」里约定日期已过(或挂满门限)的条数 —— 与事实档案同一口径 */
+/** 过期 = 该人「进行中」里明确约定日期已过的条数 —— 与事实档案同一口径 */
 function 过期数(name: string): number {
   return 事实档案({ NPC: { [name]: data.value.NPC?.[name] }, 剧情时间: data.value.剧情时间 }).过期数;
 }

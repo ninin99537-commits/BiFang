@@ -71,7 +71,7 @@
       </dl>
 
       <div class="bf-led-tools">
-        <span class="bf-aside">涉及 {{ 人数 }} 人 · 过期门限：约定日期已过或挂满 {{ 老化天数 }} 天 · 最近了结保留 6 条</span>
+        <span class="bf-aside">涉及 {{ 人数 }} 人 · 过期门限：仅约定日期已过（无具体日期/条件约定不自动过期） · 最近了结保留 6 条</span>
         <div class="bf-seg" role="group" aria-label="分组方式">
           <button
             class="bf-seg-btn"
@@ -100,7 +100,7 @@
           v-for="行 in 组.行"
           :key="行.键"
           class="bf-led-row"
-          :class="[行.类, 行.紧迫 && !行.逾期 ? 'is-soon' : '']"
+          :class="[行.类, 行.剩余 !== null && !行.逾期 ? 'is-soon' : '']"
           :title="`点击去 ${行.名} 的人物页`"
           @click="去人物页(行.名)"
         >
@@ -134,7 +134,6 @@
 // 分组方式(按紧迫 / 按人物)是纯视图选择, 放在这里; 排序与紧迫文案仍由 事实档案() 决定。
 import { computed, ref } from 'vue';
 import { use一致性面板 } from './一致性面板';
-import { 老化天数 } from './事务台账';
 
 const { 分组, 总条数, 人数, 进行中数, 过期数, 去人物页, 头像色号 } = use一致性面板();
 

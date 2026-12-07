@@ -10,7 +10,7 @@
 
 import { computed, inject } from 'vue';
 import type { ComputedRef, InjectionKey, Ref } from 'vue';
-import { 承诺紧迫度, 老化天数, 变动标记, 显示台账, 状态类, 台账字段 } from './事务台账';import type { 幕后事务, 事务状态 } from './事务台账';
+import { 承诺紧迫度, 变动标记, 显示台账, 状态类, 台账字段 } from './事务台账';import type { 幕后事务, 事务状态 } from './事务台账';
 
 /** 一条承诺一行 */
 export type 事实行 = {
@@ -63,7 +63,8 @@ function 紧迫度文案(事务: 幕后事务, 剧情时间: string): { 紧迫: 
       紧迫 = '';
     }
     else if (度.已挂天数 !== null) {
-      逾期 = 度.已挂天数 >= 老化天数;
+      // 无具体日历日期（如"等结婚以后…"条件型约定）绝不按已挂天数判逾期，仅中性提示已挂天数
+      逾期 = false;
       紧迫 = `已挂 ${度.已挂天数} 天`;
     }
   }
@@ -131,7 +132,7 @@ export function 事实档案(数据: { NPC?: Record<string, any>, 剧情时间?:
     {
       key: 'late',
       标题: '已过期',
-      说明: `约定日期已过，或挂满 ${老化天数} 天`,
+      说明: '约定日期已过',
       行: [...过期].sort((甲, 乙) => (甲.剩余 ?? 0) - (乙.剩余 ?? 0)),
     },
     {
