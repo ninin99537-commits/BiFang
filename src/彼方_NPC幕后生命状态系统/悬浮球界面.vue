@@ -454,6 +454,10 @@ const tab = ref<'dashboard' | 'npc' | 'consistency' | 'logs' | 'settings'>('dash
 const showKey = ref(false);
 const fetchingModels = ref(false);
 const testing = ref(false);
+const showSubKey = ref(false);
+const fetchingSubModels = ref(false);
+const testingSub = ref(false);
+const selectedSubPreset = ref('');
 /** 更新进行中: 直接取自 updatingStore —— updateNpcStates 内部 start/stop 维护它,
  *  球上的转圈(updatingActive)与更新弹窗同源; 用本地 ref 会导致自动更新进行中面板按钮仍可点 */
 const updating = computed(() => updatingActive.value);
@@ -482,6 +486,16 @@ function loadApiPreset() {
   }
   settings.value.接口 = klona(settings.value.接口预设[name]);
   toastSuccess(`已加载接口配置预设「${name}」`);
+}
+function applySubApiPreset() {
+  const name = String(selectedSubPreset.value).trim();
+  if (!name || !settings.value.接口预设?.[name]) {
+    toastWarning('请选择要填充到副接口的预设');
+    return;
+  }
+  const prevTimeout = settings.value.副接口?.超时秒数 ?? 40;
+  settings.value.副接口 = { ...klona(settings.value.接口预设[name]), 超时秒数: prevTimeout };
+  toastSuccess(`已将预设「${name}」填充到生理副接口`);
 }
 function deleteApiPreset() {
   const name = String(selectedPreset.value).trim();
@@ -818,6 +832,11 @@ const 模型候选开 = ref(false);
 function 选模型(名: string) {
   settings.value.接口.模型 = 名;
   模型候选开.value = false;
+}
+const 副模型候选开 = ref(false);
+function 选副模型(名: string) {
+  settings.value.副接口.模型 = 名;
+  副模型候选开.value = false;
 }
 const ready = computed(() => Boolean(settings.value.接口.地址 && settings.value.接口.模型));
 const statusTitle = computed(() =>
@@ -1940,6 +1959,56 @@ async function testConnection() {
   }
 }
 
+async function loadSubModels() {
+  if (!settings.value.副接口?.地址) {
+    toastWarning('请先填写副接口地址');
+    return;
+  }
+  fetchingSubModels.value = true;
+  try {
+    const list = await fetchModelList(host, { 接口: settings.value.副接口 });
+    settings.value.副接口.模型列表 = list;
+    if (!settings.value.副接口.模型) {
+      settings.value.副接口.模型 = list[0] ?? '';
+    }
+    if (list.length === 0) {
+      toastWarning('副接口没返回模型列表, 请直接手填模型名, 再用「测试连接」实测');
+      return;
+    }
+    toastSuccess(`副接口获取到 ${list.length} 个模型`);
+  } catch (error) {
+    console.error('[彼方] 获取副接口模型列表失败:', error);
+    toastError(
+      `${error instanceof Error ? error.message : String(error)}\n拉不到列表不代表接口不能用——可直接手填模型名, 再用「测试连接」实测`,
+      '彼方·副接口获取模型失败',
+    );
+  } finally {
+    fetchingSubModels.value = false;
+  }
+}
+
+async function testSubConnection() {
+  if (!settings.value.副接口?.地址 || !settings.value.副接口?.模型) {
+    toastWarning('请先填写副接口地址并选择模型');
+    return;
+  }
+  testingSub.value = true;
+  try {
+    const timeoutMs = Math.max(10, Math.min(180, Number(settings.value.副接口.超时秒数 ?? 40) || 40)) * 1000;
+    const reply = await chatCompletion(host, [{ role: 'user', content: '请只回复两个字: 正常' }], {
+      接口: settings.value.副接口,
+      max_tokens: 16,
+      timeoutMs,
+    });
+    toastSuccess(`副接口连接正常, 模型回复: ${reply.trim().slice(0, 50)}`);
+  } catch (error) {
+    console.error('[彼方] 测试副接口连接失败:', error);
+    toastError(error instanceof Error ? error.message : String(error), '彼方·副接口测试失败');
+  } finally {
+    testingSub.value = false;
+  }
+}
+
 async function manualUpdate() {
   if (!settings.value.启用幕后) {
     toastWarning('幕后系统已关闭(设置→启用幕后), 如需更新请先开启');
@@ -2055,6 +2124,15 @@ provide(设置面板键, 建设置面板({
   testing,
   loadModels,
   testConnection,
+  showSubKey,
+  副模型候选开,
+  选副模型,
+  fetchingSubModels,
+  testingSub,
+  loadSubModels,
+  testSubConnection,
+  selectedSubPreset,
+  applySubApiPreset,
   presetName,
   selectedPreset,
   saveApiPreset,

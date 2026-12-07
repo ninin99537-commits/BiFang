@@ -1,6 +1,6 @@
 // 依赖按实际用到的符号具名导入(形态守卫见 tests/no-bundle-artifacts.test.ts)
 import { chatCompletion } from './api';
-import { getSettings } from './settings';
+import { getSettings, isPhysioSubApiActive } from './settings';
 import { 报告世界书失败, syncNpcStatesWorldbook } from './worldbook-inject';
 import { 锚点之后的快照楼层 } from './快照';
 // 落盘 + 更新界面走同一个入口（C2）：**先落盘，成功了才更新界面；失败回滚**。
@@ -13,6 +13,7 @@ import { toastError, toastInfo, toastSuccess, toastWarning, 设提示条模式 }
 import { 请求并校验 } from './模型请求';
 import { applyUpdate, maskBaseUrl } from './应用更新';
 import { 收集本轮输入 } from './更新输入';
+import { 请求生理副模型 } from './生理副模型';
 import { 正文过滤, 名字出现 } from './聊天取料';
 import { 记录提及, 自动沉寂休眠NPC, 提及名字们 } from './提及';
 import { 写入日志 } from './日志落盘';
@@ -73,51 +74,84 @@ async function updateNpcStates(host: Host, force = false) {
         const 输入 = await 收集本轮输入({ host, settings, force, timing, debugStore });
         if (!输入) return; // 前置条件不满足(如没有可用的 AI 回复): 上面已经提示过用户
         检查有效();
-        const { data, messages, playerName, recent } = 输入;
+        const { data, messages, playerName, recent, storySpan } = 输入;
+        const 生理走副接口 = isPhysioSubApiActive(settings);
         logAnchorFloor = recent[recent.length - 1]?.message_id;
         let 请求结果;
-        try {
-            // 取模型输出这一段已独立成模块(模型请求.ts): 发请求 → 解析 → 校验, 不合格就原样重试
-            请求结果 = await 请求并校验({
-                messages,
-                预填充: settings.更新.预填充,
-                现有卡: data.NPC ?? {},
-                名单: data.名单 ?? [],
-                玩家名: playerName,
-                自动建档: settings.更新.自动建档 !== false,
-                // 2026-11-21（需求方 #671）：生理开关要传进校验层 ——
-                // 用来判断"新建 + 生理开 + 一个生理字段都没写"这一档（以前完全静默）
-                生理监测: settings.更新.生理监测,
+        let subPhysioParsed: Record<string, any> | null = null;
+        const mainTask = 请求并校验({
+            messages,
+            预填充: settings.更新.预填充,
+            现有卡: data.NPC ?? {},
+            名单: data.名单 ?? [],
+            玩家名: playerName,
+            自动建档: settings.更新.自动建档 !== false,
+            // 2026-11-21（需求方 #671）：生理开关要传进校验层 ——
+            // 用来判断"新建 + 生理开 + 一个生理字段都没写"这一档（以前完全静默）
+            // 开启生理独立副接口时主模型已剥离生理指令，校验层不要求主模型写生理字段
+            生理监测: 生理走副接口 ? false : settings.更新.生理监测,
+            signal: abortSignal,
+            最多尝试: (settings.更新.重试次数 ?? 2) + 1,
+            发请求: (messages, options) => {
+                检查有效();
+                return chatCompletion(host, messages, options);
+            },
+            记日志: (partial) => {
+                if (!已切聊天())
+                    debugStore.record(partial);
+            },
+            报进度: (文字) => { updatingStore.message = 文字; },
+            // 共用请求层在每个出口(成功/失败/中断)都会通知, 失败日志因此不会写成 0 次 0 秒
+            记录请求统计: (统计) => {
+                timing.请求 = 统计.请求耗时;
+                timing.请求次数 = 统计.请求次数;
+            },
+        });
+        if (生理走副接口) {
+            const subTask = 请求生理副模型({
+                host,
+                settings,
+                data,
+                recent,
+                force,
+                storySpan,
                 signal: abortSignal,
-                最多尝试: (settings.更新.重试次数 ?? 2) + 1,
-                发请求: (messages, options) => {
-                    检查有效();
-                    return chatCompletion(host, messages, options);
-                },
-                记日志: (partial) => {
-                    if (!已切聊天())
-                        debugStore.record(partial);
-                },
-                报进度: (文字) => { updatingStore.message = 文字; },
-                // 共用请求层在每个出口(成功/失败/中断)都会通知, 失败日志因此不会写成 0 次 0 秒
-                记录请求统计: (统计) => {
-                    timing.请求 = 统计.请求耗时;
-                    timing.请求次数 = 统计.请求次数;
-                },
             });
+            const [mainSettled, subSettled] = await Promise.allSettled([mainTask, subTask]);
+            检查有效();
+            if (mainSettled.status === 'rejected') {
+                // 主模型失败时原子丢弃副模型结果，不写快照/世界书/楼层
+                const err = mainSettled.reason;
+                parseError = err instanceof Error ? err : Error(String(err));
+                throw err;
+            }
+            请求结果 = mainSettled.value;
+            if (subSettled.status === 'fulfilled') {
+                subPhysioParsed = subSettled.value;
+            }
+            else {
+                console.warn('[彼方·生理副接口] 并行任务异常（已忽略，主模型照常落盘）:', subSettled.reason);
+                subPhysioParsed = null;
+            }
         }
-        catch (error) {
-            // 记下来给外层 catch 判定失败阶段用(与拆分前口径一致: 取模型输出这步失败就记作 JSON 解析)
-            parseError = error instanceof Error ? error : Error(String(error));
-            throw error;
+        else {
+            try {
+                // 取模型输出这一段已独立成模块(模型请求.ts): 发请求 → 解析 → 校验, 不合格就原样重试
+                请求结果 = await mainTask;
+            }
+            catch (error) {
+                // 记下来给外层 catch 判定失败阶段用(与拆分前口径一致: 取模型输出这步失败就记作 JSON 解析)
+                parseError = error instanceof Error ? error : Error(String(error));
+                throw error;
+            }
+            检查有效();
         }
-        检查有效();
         // 统计已由 记录请求统计 回调写入(成功/失败/中断都覆盖), 这里不再累加
         parsed = 请求结果.parsed;
         const applyStart = Date.now();
         const autoTrack = settings.更新.自动建档 !== false;
         // applyUpdate 一处算出"这轮发生了什么"(更新/移除/跳过/未回票), 这里只消费摘要
-        const { 数据: newData, 摘要 } = applyUpdate(data, parsed, playerName, autoTrack, settings.更新.生理监测);
+        const { 数据: newData, 摘要 } = applyUpdate(data, parsed, playerName, autoTrack, settings.更新.生理监测, subPhysioParsed);
         debugStore.record({ time: Date.now(), updatedNpcs: 摘要.更新, removedNpcs: 摘要.移除 });
         timing.解析应用 = Date.now() - applyStart;
         const finalizeStart = Date.now();

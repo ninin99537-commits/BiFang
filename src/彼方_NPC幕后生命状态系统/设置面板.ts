@@ -19,6 +19,17 @@ export type 设置面板 = {
   testing: Ref<boolean>;
   loadModels: () => Promise<void>;
   testConnection: () => Promise<void>;
+  /** 生理独立副接口配置与动作 */
+  showSubKey: Ref<boolean>;
+  subModelList: ComputedRef<string[]>;
+  副模型候选开: Ref<boolean>;
+  选副模型: (名: string) => void;
+  fetchingSubModels: Ref<boolean>;
+  testingSub: Ref<boolean>;
+  loadSubModels: () => Promise<void>;
+  testSubConnection: () => Promise<void>;
+  selectedSubPreset: Ref<string>;
+  applySubApiPreset: () => void;
   /** 接口预设(整套接口配置的存取) */
   presetName: Ref<string>;
   presetNames: ComputedRef<string[]>;
@@ -40,13 +51,14 @@ export type 设置面板 = {
   导入文本: Ref<string>;
 };
 
-export function 建设置面板(源: Omit<设置面板, 'modelList' | 'presetNames' | '世界书写入目标表' | '提示条模式列表'>): 设置面板 {
+export function 建设置面板(源: Omit<设置面板, 'modelList' | 'subModelList' | 'presetNames' | '世界书写入目标表' | '提示条模式列表'>): 设置面板 {
   const modelList = computed(() => (源.settings.value?.接口?.模型列表 ?? []) as string[]);
+  const subModelList = computed(() => (源.settings.value?.副接口?.模型列表 ?? []) as string[]);
   const presetNames = computed(() => Object.keys(源.settings.value?.接口预设 ?? {}));
   // ── 这里的 `...源` 摊开是**安全的**（2026-11-20 查过，需求方 #476）──
   //
-  //  入参类型是 `Omit<设置面板, 'modelList' | 'presetNames' | '世界书写入目标表' | '提示条模式列表'>`，
-  //  摊开之后补上这四个，**正好等于完整的 `设置面板`** —— 类型上不多不少。
+  //  入参类型是 `Omit<设置面板, 'modelList' | 'subModelList' | 'presetNames' | '世界书写入目标表' | '提示条模式列表'>`，
+  //  摊开之后补上这五个，**正好等于完整的 `设置面板`** —— 类型上不多不少。
   //
   //  而且实测：**全部键均被 `页面-设置.vue` 解构使用**，没有一个多余。
   //  所以这条摊开不会造成"接口自动膨胀"（那正是日志面板那条的问题：
@@ -54,7 +66,7 @@ export function 建设置面板(源: Omit<设置面板, 'modelList' | 'presetNam
   //
   //  ⚠ 但**将来往入参里加键时要留意**：摊开会自动把它漏进返回。
   //    加了新键而页面不用，面板契约判据（"解构 == 面板类型键"）会红 —— 那是它该红。
-  return { ...源, modelList, presetNames, 世界书写入目标表, 提示条模式列表 };
+  return { ...源, modelList, subModelList, presetNames, 世界书写入目标表, 提示条模式列表 };
 }
 
 export const 设置面板键: InjectionKey<设置面板> = Symbol('bifang-设置');

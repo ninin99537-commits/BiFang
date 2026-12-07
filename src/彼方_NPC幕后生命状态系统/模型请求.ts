@@ -39,8 +39,18 @@ function 像彼方载荷(text: string) {
         || text.includes('"已故NPC"') || text.includes("'已故NPC'")
         || text.includes('"NPC"') || text.includes("'NPC'");
 }
+/** 剥离推理模型输出的 <think>...</think> 以及从开头到孤立 </think> 的内容，防止思考区里的伪 JSON 被误捞 */
+function 剥离思考标签(text: string): string {
+    let s = String(text ?? '');
+    s = s.replace(/<think\b[^>]*>[\s\S]*?<\/think>/gi, '');
+    const orphanClose = s.search(/<\/think>/i);
+    if (orphanClose >= 0) {
+        s = s.slice(orphanClose + '</think>'.length);
+    }
+    return s.trim();
+}
 function parseModelResponse(content: string) {
-    let text = content.trim();
+    let text = 剥离思考标签(content);
     const fence = text.match(/^```(?:json|yaml)?\s*([\s\S]*?)\s*```$/);
     if (fence)
         text = fence[1].trim();
@@ -447,4 +457,88 @@ async function 请求并校验(params: 请求参数): Promise<{ parsed: any; 请
         },
     });
 }
-export { isReservedTopLevelKey, THINKING_FIELD_KEYS, validateParsedFormat, 请求并校验 };
+/**
+ * 生理副模型极简容错 JSON 解析器：
+ * - 先剥离 <think>...</think> 与孤立 </think> 以及上游工具信封；
+ * - 支持前后带说明文字的 Markdown 代码块或裸 JSON 对象（允许空对象 {}）；
+ * - 解析或形态校验失败时仅打 console.warn 并返回 null，绝不抛错阻断主模型更新。
+ */
+function parsePhysioSubResponse(content: string): Record<string, any> | null {
+    try {
+        let text = 剥离思考标签(content);
+        text = 去信封(text).trim();
+        if (!text) {
+            console.warn('[彼方·生理副接口] 响应为空，已跳过本轮副接口抽取');
+            return null;
+        }
+        const candidates: string[] = [];
+        // 1. 优先提取 Markdown 代码块中的内容（支持前后带说明文字）
+        for (const m of text.matchAll(/```(?:json5?|yaml)?\s*([\s\S]*?)\s*```/gi)) {
+            const inner = String(m[1] ?? '').trim();
+            if (inner)
+                candidates.push(inner);
+        }
+        // 2. 尝试裸文本本身
+        candidates.push(text);
+        // 3. 括号配平提取所有顶层 {...} 对象（支持前后带解释文字）
+        let start = text.indexOf('{');
+        let attempts = 0;
+        while (start !== -1 && ++attempts <= 100) {
+            let depth = 0;
+            let inString = false;
+            let escaped = false;
+            for (let i = start; i < text.length; i++) {
+                const ch = text[i];
+                if (inString) {
+                    if (escaped)
+                        escaped = false;
+                    else if (ch === '\\')
+                        escaped = true;
+                    else if (ch === '"')
+                        inString = false;
+                    continue;
+                }
+                if (ch === '"')
+                    inString = true;
+                else if (ch === '{')
+                    depth++;
+                else if (ch === '}') {
+                    depth--;
+                    if (depth === 0) {
+                        candidates.push(text.slice(start, i + 1));
+                        start = text.indexOf('{', i + 1);
+                        break;
+                    }
+                }
+            }
+            if (depth !== 0)
+                start = text.indexOf('{', start + 1);
+        }
+        for (const rawCandidate of candidates) {
+            const trimmed = rawCandidate.trim();
+            if (!trimmed.startsWith('{'))
+                continue;
+            const variants = [escapeRawControlCharsInStrings(trimmed), trimmed];
+            for (const v of variants) {
+                for (const parse of [(t: string) => JSON.parse(t) as unknown, (t: string) => JSON5.parse(t) as unknown]) {
+                    try {
+                        const parsed = parse(v);
+                        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed))
+                            return parsed as Record<string, any>;
+                    }
+                    catch {
+                        // 尝试下一个候选
+                    }
+                }
+            }
+        }
+        console.warn(`[彼方·生理副接口] 无法解析返回内容为合法 JSON 对象，已忽略副接口结果。原始内容摘要: ${content.slice(0, 200)}`);
+        return null;
+    }
+    catch (error) {
+        console.warn('[彼方·生理副接口] 解析异常，已忽略副接口结果:', error);
+        return null;
+    }
+}
+
+export { isReservedTopLevelKey, THINKING_FIELD_KEYS, validateParsedFormat, 请求并校验, 剥离思考标签, parseModelResponse, parsePhysioSubResponse };

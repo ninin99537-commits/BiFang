@@ -276,6 +276,138 @@
           <button class="bf-text-btn bf-text-btn-danger" type="button" @click="确认清空生理数据">清空生理数据</button>
         </div>
 
+        <div v-if="settings.更新.生理监测" class="bf-setting-sub">
+          <label class="bf-switch-row">
+            <span class="bf-switch-copy">
+              <b>生理使用独立副接口（并行极窄抽取，支持便宜/本地模型）</b>
+              <span>开启并填好副接口地址与模型后，主模型将剥离生理指令段，生理事实由副接口并行抽取并与主结果合流</span>
+            </span>
+            <input v-model="settings.更新.生理走副接口" type="checkbox" class="bf-switch" />
+          </label>
+
+          <div class="bf-setting-sub" :class="{ 'is-off': !settings.更新.生理走副接口 }">
+            <div v-if="presetNames.length > 0" class="bf-set-row bf-set-row-inline">
+              <label class="bf-form-label" for="bf-sub-preset-select">快速填充预设</label>
+              <select id="bf-sub-preset-select" v-model="selectedSubPreset" class="bf-select">
+                <option value="">（从已保存预设填充）</option>
+                <option v-for="name in presetNames" :key="name" :value="name">{{ name }}</option>
+              </select>
+              <button type="button" class="bf-btn bf-btn-sm" @click="applySubApiPreset">填充</button>
+            </div>
+
+            <div class="bf-set-row">
+              <label class="bf-form-label" for="bf-sub-api-url">副接口地址</label>
+              <input
+                id="bf-sub-api-url"
+                v-model="settings.副接口.地址"
+                class="bf-input bf-mono"
+                placeholder="http://127.0.0.1:11434/v1"
+              />
+            </div>
+
+            <div class="bf-set-row bf-set-row-inline">
+              <label class="bf-form-label" for="bf-sub-api-key">副接口密钥</label>
+              <input
+                id="bf-sub-api-key"
+                v-model="settings.副接口.密钥"
+                class="bf-input bf-mono"
+                :type="showSubKey ? 'text' : 'password'"
+                placeholder="本地服务（如 Ollama）可留空"
+              />
+              <button type="button" class="bf-btn bf-btn-sm" @click="showSubKey = !showSubKey">
+                {{ showSubKey ? '隐藏' : '显示' }}
+              </button>
+            </div>
+            <p class="bf-hint">本地服务（如 Ollama）密钥可留空；若开启浏览器直连，本地服务需允许跨域 CORS（例如设置 OLLAMA_ORIGINS=*）。</p>
+
+            <div class="bf-set-row">
+              <label class="bf-form-label" for="bf-sub-api-model">副接口模型</label>
+              <div class="bf-model-field">
+                <input
+                  id="bf-sub-api-model"
+                  v-model="settings.副接口.模型"
+                  class="bf-input bf-mono"
+                  autocomplete="off"
+                  placeholder="选择或直接手填模型名"
+                />
+                <button
+                  type="button"
+                  class="bf-btn bf-btn-sm bf-model-toggle"
+                  title="选择副接口模型"
+                  :aria-expanded="副模型候选开"
+                  aria-haspopup="listbox"
+                  @click="副模型候选开 = !副模型候选开"
+                >
+                  ▾
+                </button>
+                <div v-if="副模型候选开" class="bf-model-mask" @click="副模型候选开 = false"></div>
+                <ul v-if="副模型候选开" class="bf-model-cand" role="listbox" aria-label="副接口模型列表">
+                  <li
+                    v-for="model in subModelList"
+                    :key="model"
+                    role="option"
+                    tabindex="0"
+                    :aria-selected="model === settings.副接口.模型"
+                    @click="选副模型(model)"
+                    @keydown.enter.prevent="选副模型(model)"
+                    @keydown.space.prevent="选副模型(model)"
+                  >
+                    {{ model }}
+                  </li>
+                  <li v-if="!subModelList.length" class="bf-model-cand-empty">还没有候选，先点「获取模型」，或直接手填模型名</li>
+                </ul>
+              </div>
+            </div>
+
+            <div class="bf-set-pairs">
+              <div class="bf-set-row">
+                <span class="bf-form-label" id="bf-sub-direct-label">请求方式</span>
+                <div class="bf-seg" role="group" aria-labelledby="bf-sub-direct-label">
+                  <button
+                    type="button"
+                    class="bf-seg-btn"
+                    :class="{ active: !settings.副接口.直连 }"
+                    :aria-pressed="!settings.副接口.直连"
+                    @click="settings.副接口.直连 = false"
+                  >
+                    酒馆转发
+                  </button>
+                  <button
+                    type="button"
+                    class="bf-seg-btn"
+                    :class="{ active: settings.副接口.直连 }"
+                    :aria-pressed="settings.副接口.直连"
+                    @click="settings.副接口.直连 = true"
+                  >
+                    直连
+                  </button>
+                </div>
+              </div>
+              <div class="bf-set-row">
+                <label class="bf-form-label" for="bf-sub-timeout">超时秒数</label>
+                <input
+                  id="bf-sub-timeout"
+                  v-model.number="settings.副接口.超时秒数"
+                  class="bf-input bf-set-num"
+                  type="number"
+                  min="10"
+                  max="180"
+                />
+              </div>
+            </div>
+            <p class="bf-hint">超时默认 40s（范围 10~180s）；超时或失败不会阻断主模型更新，主卡仍会按剧情时间本地推进周期。</p>
+
+            <div class="bf-set-actions">
+              <button type="button" class="bf-btn bf-btn-sm" :disabled="fetchingSubModels" @click="loadSubModels">
+                {{ fetchingSubModels ? '获取中…' : '获取模型' }}
+              </button>
+              <button type="button" class="bf-btn bf-btn-sm" :disabled="testingSub" @click="testSubConnection">
+                {{ testingSub ? '测试中…' : '测试连接' }}
+              </button>
+            </div>
+          </div>
+        </div>
+
         <label class="bf-switch-row">
           <span class="bf-switch-copy">
             <b>联动烟火保密事件</b>
@@ -564,6 +696,8 @@ import { use设置面板 } from './设置面板';
 
 const {
   settings, showKey, modelList, 模型候选开, 选模型, fetchingModels, testing, loadModels, testConnection,
+  showSubKey, subModelList, 副模型候选开, 选副模型, fetchingSubModels, testingSub, loadSubModels, testSubConnection,
+  selectedSubPreset, applySubApiPreset,
   presetName, presetNames, selectedPreset, saveApiPreset, loadApiPreset, deleteApiPreset,
   worldbookAlwaysDraft, worldbookExcludeDraft, tagDraft, 世界书写入目标表, 提示条模式列表,
   导出数据, 导入数据, 导入文本, 清空生理数据,

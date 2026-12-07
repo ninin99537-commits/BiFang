@@ -28,10 +28,15 @@ function normalizeBaseUrl(url: string) {
     // 路径中已包含版本段（如 /v1、/v2/tokenplan/personal、/v1beta/openai、/api/v3）时不再强行补 /v1
     return /\/v\d+(?:[a-z]+\d*)?(?:\/|$)/i.test(trimmed) ? trimmed : `${trimmed}/v1`;
 }
-/** 请求上下文(脱敏), 附加到错误信息方便排查 */
-function requestContext(host: 接口宿主) {
-    const { 模型, 最大token, 直连 } = getSettings(host).接口;
-    return `模型=${模型 || '(未选)'}, 最大token=${最大token}, 方式=${直连 ? '直连' : '酒馆转发'}`;
+/** 请求上下文(脱敏), 附加到错误信息方便排查；支持 options.接口 覆盖(供副接口使用) */
+function requestContext(host: 接口宿主, options?: any) {
+    const baseCfg = getSettings(host).接口;
+    const rawUrl = String(options?.接口?.地址 ?? baseCfg.地址 ?? '').trim();
+    const maskedUrl = rawUrl.replace(/([?&](?:key|token|api_key|apiKey|apikey)=)[^&]*/gi, '$1***');
+    const 模型 = options?.接口?.模型 ?? baseCfg.模型;
+    const 最大token = options?.max_tokens ?? options?.接口?.最大token ?? baseCfg.最大token;
+    const 直连 = options?.接口?.直连 ?? baseCfg.直连;
+    return `地址=${maskedUrl || '(未填)'}, 模型=${模型 || '(未选)'}, 最大token=${最大token}, 方式=${直连 ? '直连' : '酒馆转发'}`;
 }
 /** 检测接口/模型的成人内容政策拦截(如 Google Gemini 的 Prohibited Use policy), 返回友好提示 */
 function policyBlockHint(message: string) {
@@ -93,18 +98,21 @@ function describeEmptyContent(choice: any, data: any) {
     }
     return `choices 数量=${choicesCount}, finish_reason=${finish}, content 为空。请检查模型名是否正确、是否支持当前参数。\n响应摘要: ${detail}`;
 }
-async function fetchModelList(host: 接口宿主) {
-    const { 地址, 密钥, 直连 } = getSettings(host).接口;
+async function fetchModelList(host: 接口宿主, options?: any) {
+    const baseCfg = getSettings(host).接口;
+    const 地址 = options?.接口?.地址 ?? baseCfg.地址;
+    const 密钥 = String(options?.接口?.密钥 ?? baseCfg.密钥 ?? '');
+    const 直连 = options?.接口?.直连 ?? baseCfg.直连;
     const base = normalizeBaseUrl(地址);
     if (!base)
         throw Error('请先填写接口地址');
     // 走酒馆服务器转发(绕开浏览器跨域)
     if (!直连) {
         try {
-            return await host.model.list({ apiurl: base, key: 密钥 });
+            return await host.model.list({ apiurl: base, key: 密钥.trim() });
         }
         catch (error) {
-            throw Error('通过酒馆服务器获取模型列表失败, 请检查地址与密钥', { cause: error });
+            throw Error(`通过酒馆服务器获取模型列表失败(${requestContext(host, options)}), 请检查地址与密钥`, { cause: error });
         }
     }
     // 直连: 浏览器自己请求 /models
@@ -113,10 +121,10 @@ async function fetchModelList(host: 接口宿主) {
         response = await fetch(`${base}/models`, { headers: buildHeaders(密钥) });
     }
     catch (error) {
-        throw Error('无法连接到接口地址, 请检查地址是否正确或是否允许跨域(CORS)', { cause: error });
+        throw Error(`无法连接到接口地址(${requestContext(host, options)}), 请检查地址是否正确或是否允许跨域(CORS)`, { cause: error });
     }
     if (!response.ok) {
-        throw Error(`获取模型列表失败 (${readableError(response.status, await response.text())})`);
+        throw Error(`获取模型列表失败(${requestContext(host, options)}) (${readableError(response.status, await response.text())})`);
     }
     const data = await response.json();
     return (data?.data ?? [])
@@ -140,7 +148,7 @@ async function chatCompletion(host: 接口宿主, messages: any[], options?: any
 async function chatCompletionInner(host: 接口宿主, messages: any[], options?: any) {
     const baseCfg = getSettings(host).接口;
     const 地址 = options?.接口?.地址 ?? baseCfg.地址;
-    const 密钥 = options?.接口?.密钥 ?? baseCfg.密钥;
+    const 密钥 = String(options?.接口?.密钥 ?? baseCfg.密钥 ?? '');
     const 模型 = options?.接口?.模型 ?? baseCfg.模型;
     const 温度 = options?.接口?.温度 ?? baseCfg.温度;
     const 最大token = options?.接口?.最大token ?? baseCfg.最大token;
@@ -180,9 +188,10 @@ async function chatCompletionInner(host: 接口宿主, messages: any[], options?
         orderedPrompts.pop();
     }
     // generateRaw 不支持 signal: 用 generation_id + stopGenerationById 取消后台请求,
-    // 并用 Promise.race 让"取消信号"立即中断等待(否则要等服务器端请求自然结束, 反馈很慢)
+    // 并用 Promise.race 让"取消信号/超时"立即中断等待(否则要等服务器端请求自然结束, 反馈很慢)
     const generationId = `bifang_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-    const abortSignal = options?.signal;
+    const abortSignal = options?.signal as AbortSignal | undefined;
+    const timeoutMs = typeof options?.timeoutMs === 'number' && options.timeoutMs > 0 ? options.timeoutMs : 0;
     if (abortSignal?.aborted)
         throw Error('用户已中断本次更新');
     const stopHandler = () => {
@@ -193,53 +202,69 @@ async function chatCompletionInner(host: 接口宿主, messages: any[], options?
             // 忽略
         }
     };
+    let timeoutTimer: ReturnType<typeof setTimeout> | null = null;
+    let timedOut = false;
     const cancelBlocker = new Promise((_, reject) => {
         if (!abortSignal)
             return;
         abortSignal.addEventListener('abort', () => reject(Error('用户已中断本次更新')), { once: true });
     });
+    const racers: Promise<any>[] = [
+        host.model.raw({
+            generation_id: generationId,
+            user_input: userInput,
+            should_silence: true,
+            // 流式接收: 上游边生成边返回, 避免长时间无响应触发网关超时(504/499)
+            should_stream: 流式,
+            max_chat_history: 0,
+            custom_api: {
+                apiurl: base,
+                key: 密钥.trim(),
+                model: 模型,
+                source: 'openai',
+                temperature: options?.temperature ?? 温度,
+                max_tokens: options?.max_tokens ?? 最大token,
+            },
+            ordered_prompts: orderedPrompts,
+        }),
+        cancelBlocker,
+    ];
+    if (timeoutMs > 0) {
+        racers.push(new Promise((_, reject) => {
+            timeoutTimer = setTimeout(() => {
+                timedOut = true;
+                stopHandler();
+                reject(Error(`请求超时(${Math.round(timeoutMs / 1000)}s)`));
+            }, timeoutMs);
+        }));
+    }
     if (abortSignal)
         abortSignal.addEventListener('abort', stopHandler, { once: true });
     try {
-        const result = await Promise.race([
-            host.model.raw({
-                generation_id: generationId,
-                user_input: userInput,
-                should_silence: true,
-                // 流式接收: 上游边生成边返回, 避免长时间无响应触发网关超时(504/499)
-                should_stream: 流式,
-                max_chat_history: 0,
-                custom_api: {
-                    apiurl: base,
-                    key: 密钥.trim(),
-                    model: 模型,
-                    source: 'openai',
-                    temperature: options?.temperature ?? 温度,
-                    max_tokens: options?.max_tokens ?? 最大token,
-                },
-                ordered_prompts: orderedPrompts,
-            }),
-            cancelBlocker,
-        ]);
+        const result = await Promise.race(racers);
         const content = typeof result === 'string' ? result : (result as any)?.content ?? '';
         if (!content) {
-            throw Error(`响应中没有找到有效的正文内容(${requestContext(host)})。可能是推理模型把最大输出Token用尽(无正文), 或模型不支持当前参数。请调大「最大输出Token」或更换模型后重试。`);
+            throw Error(`响应中没有找到有效的正文内容(${requestContext(host, options)})。可能是推理模型把最大输出Token用尽(无正文), 或模型不支持当前参数。请调大「最大输出Token」或更换模型后重试。`);
         }
         return content;
     }
     catch (error) {
         if (abortSignal?.aborted)
             throw Error('用户已中断本次更新', { cause: error });
+        if (timedOut)
+            throw Error(`请求超时(${Math.round(timeoutMs / 1000)}s, ${requestContext(host, options)})`, { cause: error });
         if (error instanceof Error && /无法连接到|接口返回错误|响应中|获取模型/.test(error.message))
             throw error;
         // 超时通常是推理模型把时间花在思考上, 或接口负载高: 提示调小最大输出Token或换模型
         if (error instanceof Error && /Gateway|timeout|time-out|超时/i.test(error.message)) {
-            throw Error(`生成超时(可能是推理模型的思考时间过长, 或接口负载高)。可调小「最大输出Token」或换更快的模型后重试。原始错误: ${error.message}`, { cause: error });
+            throw Error(`生成超时(${requestContext(host, options)}，可能是推理模型的思考时间过长, 或接口负载高)。可调小「最大输出Token」或换更快的模型后重试。原始错误: ${error.message}`, { cause: error });
         }
         const errText = error instanceof Error ? error.message : String(error);
-        throw Error(`通过酒馆服务器请求失败(${requestContext(host)}): ${errText}${policyBlockHint(errText)}`, { cause: error });
+        throw Error(`通过酒馆服务器请求失败(${requestContext(host, options)}): ${errText}${policyBlockHint(errText)}`, { cause: error });
     }
     finally {
+        if (timeoutTimer !== null)
+            clearTimeout(timeoutTimer);
         if (abortSignal)
             abortSignal.removeEventListener('abort', stopHandler);
     }
@@ -271,15 +296,20 @@ async function 直连请求(host: 接口宿主, p: {
     if (外部?.aborted)
         throw Error('用户已中断本次更新');
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 直连超时);
+    const timeoutMs = typeof p.options?.timeoutMs === 'number' && p.options.timeoutMs > 0 ? p.options.timeoutMs : 直连超时;
+    let timedOut = false;
+    const timer = setTimeout(() => {
+        timedOut = true;
+        controller.abort();
+    }, timeoutMs);
     const onAbort = () => controller.abort();
     外部?.addEventListener('abort', onAbort, { once: true });
     /** 把 fetch/读取阶段的中断与超时翻译成彼方的文案 */
     const 翻译中断 = (error: unknown): never => {
         if (外部?.aborted)
             throw Error('用户已中断本次更新', { cause: error });
-        if (error instanceof Error && error.name === 'AbortError')
-            throw Error('请求超时', { cause: error });
+        if (timedOut || (error instanceof Error && error.name === 'AbortError'))
+            throw Error(`请求超时(${Math.round(timeoutMs / 1000)}s, ${requestContext(host, p.options)})`, { cause: error });
         throw error;
     };
     try {
@@ -293,9 +323,9 @@ async function 直连请求(host: 接口宿主, p: {
             });
         }
         catch (error) {
-            if (外部?.aborted || (error instanceof Error && error.name === 'AbortError'))
+            if (外部?.aborted || timedOut || (error instanceof Error && error.name === 'AbortError'))
                 return 翻译中断(error);
-            throw Error(`无法连接到接口地址(${requestContext(host)})。请检查地址是否正确或是否允许跨域(CORS)`, { cause: error });
+            throw Error(`无法连接到接口地址(${requestContext(host, p.options)})。请检查地址是否正确或是否允许跨域(CORS)`, { cause: error });
         }
         if (!response.ok) {
             const bodyText = await response.text();
@@ -357,7 +387,7 @@ async function 直连请求(host: 接口宿主, p: {
             if (!content) {
                 throw Error(reasoning.length > 0
                     ? `响应中没有找到有效的正文内容。模型只返回了推理内容(${reasoning.length}字)而没有正文, 通常是「最大输出Token」被推理占满, 请调大最大输出Token。`
-                    : `响应中没有找到有效的正文内容(${requestContext(host)})。请检查模型名是否正确、是否支持当前参数。`);
+                    : `响应中没有找到有效的正文内容(${requestContext(host, p.options)})。请检查模型名是否正确、是否支持当前参数。`);
             }
             return content;
         }
@@ -378,5 +408,5 @@ async function 直连请求(host: 接口宿主, p: {
     }
 }
 
-export { chatCompletion, fetchModelList, normalizeBaseUrl };
+export { chatCompletion, fetchModelList, normalizeBaseUrl, requestContext };
 export type { 接口宿主 };

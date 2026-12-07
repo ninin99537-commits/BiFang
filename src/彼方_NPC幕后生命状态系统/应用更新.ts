@@ -9,6 +9,7 @@ import { 是休眠, 已故键, 死亡原因键, 死亡时间键, 休眠键, 是�
 import { 新建立场诊断, 立场值键 } from './立场规则';
 import { parseStoryTimeRange } from './剧情时间';
 import { 认出NPC } from './模型请求';
+import { 对齐副模型生理补丁 } from './生理副模型';
 import { 读取台账, 未回票编号, 新建台账诊断, 待核对事务 } from './事务台账';
 import type { 幕后事务 } from './事务台账';
 import type { 彼方数据 } from './快照';
@@ -148,7 +149,7 @@ function 归一已故NPC(raw: unknown): 已故条目[] {
  * 更新输入.ts → buildPrompts → `时间跳跃: ...`, 与本函数无关)。按**位置**传参的调用点
  * 需要同步去掉那一位, 否则后面的实参会整体左移(`autoTrack` 会收到 `null`, 等价于"自动建档关闭")。
  */
-function applyUpdate(data: 彼方数据, parsed: Record<string, any> | null, playerName: string | null = null, autoTrack = true, 生理监测 = true): 更新结果 {
+function applyUpdate(data: 彼方数据, parsed: Record<string, any> | null, playerName: string | null = null, autoTrack = true, 生理监测 = true, subPhysioParsed: Record<string, any> | null = null): 更新结果 {
     const newData: 彼方数据 = {
         ...data,
         名单: [...data.名单],
@@ -243,6 +244,17 @@ function applyUpdate(data: 彼方数据, parsed: Record<string, any> | null, pla
             delete 合并后['未完成事项变动'];
         return 合并后;
     };
+    const removedNpcs: string[] = [];
+    if (typeof parsed['移除NPC'] !== 'undefined') {
+        removedNpcs.push(...(Array.isArray(parsed['移除NPC']) ? parsed['移除NPC'].map(String).filter(Boolean) : []));
+    }
+    const removedSet = new Set(removedNpcs);
+    const deceasedEntries = 归一已故NPC(parsed['已故NPC']);
+    const deceasedSet = new Set(deceasedEntries.map(e => e.名));
+
+    // 阶段 1：先完成主角剔除、autoTrack、防诈尸、resolveRenamedNpc 改名迁移（尚未跑 合并一张卡 / 一致化生理），
+    // 以便在存在生理副模型输出时，先用主模型最终存活 NPC 做权威白名单交集并入补丁，确保每张卡每轮只跑一遍 一致化生理。
+    const 待合并列表: Array<{ name: string; oldCard: Record<string, any> | undefined; card: Record<string, any>; isNew: boolean }> = [];
     for (const { 名: name, 卡: card } of 认出NPC(parsed)) {
         // 主角: 跳过合并, 并清理误建的主角卡/名单项
         if (playerName && name === playerName) {
@@ -268,15 +280,60 @@ function applyUpdate(data: 彼方数据, parsed: Record<string, any> | null, pla
             console.info(`[彼方] NPC「${resolved.name}」已故，忽略模型本轮返回的状态卡覆盖`);
             continue;
         }
-        newData.NPC[resolved.name] = 合并一张卡(resolved.name, resolved.oldCard, card);
-        旧卡表[resolved.name] = resolved.oldCard;
-        updatedNames.push(resolved.name);
-        if (!newData.名单.includes(resolved.name))
-            newData.名单.push(resolved.name);
+        待合并列表.push({ name: resolved.name, oldCard: resolved.oldCard, card: { ...card }, isNew: !resolved.oldCard });
     }
-    const removedNpcs: string[] = [];
-    if (typeof parsed['移除NPC'] !== 'undefined') {
-        removedNpcs.push(...(Array.isArray(parsed['移除NPC']) ? parsed['移除NPC'].map(String).filter(Boolean) : []));
+
+    // 阶段 1.5：生理副模型白名单交集（在 resolveRenamedNpc 之后、合并一张卡 / 一致化生理 之前并入）
+    const 副模型对齐补丁: Record<string, Record<string, any>> = {};
+    if (生理监测 && subPhysioParsed && typeof subPhysioParsed === 'object' && !Array.isArray(subPhysioParsed)) {
+        const 名称索引 = new Map<string, string>();
+        const 本轮新建集合 = new Set<string>();
+        const 登记权威名 = (authName: string, cardA?: Record<string, any>, cardB?: Record<string, any>) => {
+            if (!authName || removedSet.has(authName) || deceasedSet.has(authName))
+                return;
+            if (是已故(cardA) || 是已故(cardB))
+                return;
+            名称索引.set(authName, authName);
+            for (const alias of [...拆曾用名(cardA?.['曾用名']), ...拆曾用名(cardB?.['曾用名'])]) {
+                if (alias && !名称索引.has(alias))
+                    名称索引.set(alias, authName);
+            }
+        };
+        for (const [existingName, existingCard] of Object.entries(newData.NPC)) {
+            登记权威名(existingName, existingCard);
+        }
+        for (const item of 待合并列表) {
+            登记权威名(item.name, item.oldCard, item.card);
+            if (item.isNew && !removedSet.has(item.name) && !deceasedSet.has(item.name))
+                本轮新建集合.add(item.name);
+        }
+        Object.assign(副模型对齐补丁, 对齐副模型生理补丁(subPhysioParsed, { 名称索引, 本轮新建集合 }));
+    }
+
+    // 阶段 2：单遍 合并一张卡（含唯一一遍 一致化生理）
+    const 主模型已合 = new Set<string>();
+    for (const item of 待合并列表) {
+        const subPatch = 副模型对齐补丁[item.name];
+        const mergedInputCard = subPatch ? { ...item.card, ...subPatch } : item.card;
+        newData.NPC[item.name] = 合并一张卡(item.name, item.oldCard, mergedInputCard);
+        旧卡表[item.name] = item.oldCard;
+        updatedNames.push(item.name);
+        主模型已合.add(item.name);
+        if (!newData.名单.includes(item.name))
+            newData.名单.push(item.name);
+    }
+    // 已有存活 NPC 本轮主模型未返回、但副模型抽到明确生理补丁时，补跑唯一一遍 合并一张卡
+    if (生理监测) {
+        for (const [targetName, subPatch] of Object.entries(副模型对齐补丁)) {
+            if (主模型已合.has(targetName) || removedSet.has(targetName) || deceasedSet.has(targetName))
+                continue;
+            const existingCard = newData.NPC[targetName];
+            if (!existingCard || 是已故(existingCard))
+                continue;
+            newData.NPC[targetName] = 合并一张卡(targetName, existingCard, subPatch);
+            旧卡表[targetName] = existingCard;
+            updatedNames.push(targetName);
+        }
     }
     for (const name of removedNpcs) {
         delete newData.NPC[name];
@@ -286,7 +343,7 @@ function applyUpdate(data: 彼方数据, parsed: Record<string, any> | null, pla
     }
     // 处理顶层「已故NPC」：仅作用于已存在角色，保留原有档案与名单项，写入已故标记/原因/时间（零截断）并与休眠互斥
     const deceasedNpcs: string[] = [];
-    for (const entry of 归一已故NPC(parsed['已故NPC'])) {
+    for (const entry of deceasedEntries) {
         const card = newData.NPC[entry.名];
         if (!card)
             continue;

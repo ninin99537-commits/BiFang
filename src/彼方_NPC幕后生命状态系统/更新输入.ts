@@ -5,6 +5,7 @@
 
 // 依赖按实际用到的符号具名导入(形态守卫见 tests/no-bundle-artifacts.test.ts)
 import { buildUpdateMessages } from './prompts';
+import { isPhysioSubApiActive } from './settings';
 import { 名字出现, 上下文, 最近回复, 正文过滤, 时间提示, 补全中文月日时间, 追踪NPC } from './聊天取料';
 import { 剧情跨度 } from './剧情时间';
 import { getPersonaTextForNpc, 创建本轮求值环境, 建世界书索引, 读取世界书段 } from './worldbook';
@@ -206,6 +207,7 @@ export async function 收集本轮输入(参数: 取料参数) {
     // 全局跨度回答"这次更新离上次更新过了多久"; 这里回答"这个 NPC 自己多久没被更新过"。
     // 卡上没这个键(存量卡)就**用本轮时刻补写** —— 照 `确保周期长度` 的范式:
     // 改的是发给模型/写回数据的**副本**, 但同步回写 data, 让后续合并直接沿用, 不每轮重算。
+    const 生理走副接口 = isPhysioSubApiActive(settings);
     const 本轮剧情时刻 = storyTimeHint;
     for (const name of tracked) {
         const oldCard = data.NPC[name];
@@ -234,6 +236,7 @@ export async function 收集本轮输入(参数: 取料参数) {
             剧情时间: 跨度基准时刻 || data.剧情时间,
             // 非出场、非刚唤醒且全局跨度为短档(≤6h)时省略未触发归档的「往事」，保住更新 AI 有效上下文
             精简往事: !inSceneHint.includes(name) && !本轮唤醒集合.has(name) && spanResult?.档 === '短',
+            ...(生理走副接口 ? { 隐藏生理: true } : {}),
         });
     }
     // 人设注入: 对每个已追踪 NPC, 收集**该 NPC 名字能触发的绿灯(关键词)条目**作为"人设参考"附在卡旁。
@@ -312,7 +315,7 @@ export async function 收集本轮输入(参数: 取料参数) {
         inSceneHint,
         currentCards,
         autoTrackEnabled: settings.更新.自动建档 !== false,
-        physioEnabled: settings.更新.生理监测,
+        physioEnabled: 生理走副接口 ? false : settings.更新.生理监测,
         // 恋爱子系统: 标记即开关——只有被玩家标记为恋爱对象的 NPC 才进恋爱说明段。
         // 没有任何标记时是空数组, 恋爱段输出空串, 提示词与改动前逐字节相同(零成本、零回归)。
         恋爱对象名单: tracked.filter((name: string) => 是恋爱对象(currentCards[name])),
@@ -369,7 +372,7 @@ export async function 收集本轮输入(参数: 取料参数) {
     });
     console.info(`[彼方] 开始更新幕后NPC状态 (使用最近 ${recent.length} 条回复: #${recent.map(message => message.message_id).join(', #')})`);
 
-    return { data, messages, playerName, recent };
+    return { data, messages, playerName, recent, storySpan };
 }
 
 

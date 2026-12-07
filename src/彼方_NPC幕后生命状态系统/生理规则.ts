@@ -230,6 +230,12 @@ function applyConceptionCheck(merged: Record<string, any>, oldCard: Record<strin
         const oldEvents = asList(oldCard?.['受孕事件']);
         const range = parseStoryTimeRange(storyTimeText);
         for (const item of events) {
+            // 副模型/主模型显式标注的「回忆过去」事件直接跳过，防止回忆描写触发误掷骰
+            const nature = String(item['事件性质'] ?? '').trim();
+            if (nature === '回忆过去' || nature.includes('回忆')) {
+                console.info(`[彼方] 受孕事件标注为「${nature}」, 非本轮新发生, 跳过判定`);
+                continue;
+            }
             const way = String(item['方式'] ?? '').trim();
             const isConceptive = way.includes('阴道内射') || way.includes('阴道外射');
             if (!isConceptive)
@@ -270,14 +276,36 @@ function applyConceptionCheck(merged: Record<string, any>, oldCard: Record<strin
             }
             // 旧事件过滤(防反复判定): AI 每次更新会把旧卡里的受孕事件原样带上(如剧情已过了一晚),
             // 若事件时间明显早于本次剧情开始(或晚于剧情结束), 说明不是本次新发生的行为, 跳过判定。
-            const evTs = parsePregnancyEventTime(item['时间'], storyTimeText);
+            // 并行副模型对齐：显式标注「本轮新发生」或来自副模型时，若因并行微差导致 evTs 缺失或略微落出主模型权威窗口，
+            // 钳位到 [range.startTs, range.endTs] 内再交由后续受孕率与当日幂等检查处理。
+            const rawEventTime = item['时间'] ?? item['时间描述'];
+            let evTs = parsePregnancyEventTime(rawEventTime, storyTimeText);
+            const needWindowClamp = nature === '本轮新发生' || item['__来自副模型'] === true;
+            if (needWindowClamp && range.startTs !== null && range.endTs !== null) {
+                if (evTs === null) {
+                    evTs = range.endTs;
+                    console.info(`[彼方] 并行副接口新发生事件缺少可解析时间(${rawEventTime ?? '空'}), 已钳位到主模型窗口结束时刻=${fmtStoryTime(evTs)}`);
+                }
+                else if (evTs < range.startTs) {
+                    console.info(`[彼方] 并行副接口新发生事件时间(${rawEventTime})略早于主模型窗口起点, 已钳位到 ${fmtStoryTime(range.startTs)}`);
+                    evTs = range.startTs;
+                }
+                else if (evTs > range.endTs) {
+                    console.info(`[彼方] 并行副接口新发生事件时间(${rawEventTime})略晚于主模型窗口终点, 已钳位到 ${fmtStoryTime(range.endTs)}`);
+                    evTs = range.endTs;
+                }
+            }
+            else if (needWindowClamp && evTs === null && range.endTs !== null) {
+                evTs = range.endTs;
+                console.info(`[彼方] 并行副接口新发生事件缺少可解析时间(${rawEventTime ?? '空'}), 已钳位到主模型窗口结束时刻=${fmtStoryTime(evTs)}`);
+            }
             if (evTs !== null && range.startTs !== null && (evTs < range.startTs || (range.endTs !== null && evTs > range.endTs))) {
-                console.info(`[彼方] 受孕事件为旧事件(不在本次剧情时间窗口内), 跳过判定: 事件=${item['时间']} 剧情=${storyTimeText}`);
+                console.info(`[彼方] 受孕事件为旧事件(不在本次剧情时间窗口内), 跳过判定: 事件=${rawEventTime} 剧情=${storyTimeText}`);
                 continue;
             }
             // 事件时间无法解析时, 若与旧卡里的受孕事件时间完全相同, 视为旧事件被沿用, 同样跳过
-            if (evTs === null && storyTimeText && item['时间']
-                && oldEvents.some(oldEv => oldEv['时间'] && String(oldEv['时间']) === String(item['时间']))) {
+            if (evTs === null && storyTimeText && rawEventTime
+                && oldEvents.some(oldEv => oldEv['时间'] && String(oldEv['时间']) === String(rawEventTime))) {
                 console.info(`[彼方] 受孕事件时间无法解析且与旧卡相同, 视为旧事件, 跳过判定`);
                 continue;
             }
@@ -948,8 +976,53 @@ function 一致化生理(参数: {
         卡['是否怀孕'] = 'true';
         console.warn(`[彼方] ${卡['曾用名'] || ''} 生理周期为孕期但"是否怀孕"未标记, 已补标记`);
     }
+    // 5.5 孕期超程兜底（参考哺乳期超期逻辑）：当未描写分娩的大跨度时间跳跃导致已孕天数远超「孕程周数 ?? 40」周（超程 > 14 天）时由代码安全收尾
+    {
+        const curPhy = String(卡['生理周期'] ?? '');
+        if (curPhy.includes('孕期')) {
+            const gestationWeeks = extractGestationWeeks(卡) ?? GESTATION_WEEKS_HUMAN;
+            const physioEndNow = parseStoryTimeRange(剧情时间).endTs;
+            const pregDateRaw = String(卡['受孕日期'] ?? '').trim();
+            const pregTs = pregDateRaw ? 解析旧日期文本(pregDateRaw) : null;
+            let totalPregDays: number | null = null;
+            if (pregTs !== null && physioEndNow !== null && physioEndNow > pregTs) {
+                totalPregDays = 日差自时间戳(physioEndNow, pregTs);
+            }
+            else {
+                const m = curPhy.match(/孕\s*(\d+)\s*周(?:\s*\+\s*(\d+)\s*天)?/);
+                if (m)
+                    totalPregDays = (+m[1]) * 7 + (m[2] ? +m[2] : 0);
+            }
+            const gestationDays = gestationWeeks * 7;
+            if (totalPregDays !== null && totalPregDays > gestationDays + 14) {
+                const overdueDays = totalPregDays - gestationDays;
+                const lactMonths = extractLactationMonths(卡) ?? 6;
+                卡['是否怀孕'] = 'false';
+                delete 卡['受孕日期'];
+                delete 卡['怀孕知晓'];
+                if (overdueDays > lactMonths * 30) {
+                    卡['生理周期'] = `月经期 Day 1/${卡['周期长度'] || 28}`;
+                    delete 卡['哺乳期开始日期'];
+                    if (typeof 卡['周期影响'] === 'string' && /孕|妊娠/.test(卡['周期影响']))
+                        卡['周期影响'] = CYCLE_STAGE_INFLUENCE['月经期'];
+                    console.warn(`[彼方] ${卡['曾用名'] || ''} 孕期已超程(已孕${totalPregDays}天, 孕程${gestationWeeks}周)且越过哺乳期, 已自动恢复普通周期(月经期 Day 1)`);
+                }
+                else {
+                    卡['生理周期'] = '哺乳期';
+                    if (pregTs !== null)
+                        卡['哺乳期开始日期'] = fmtStoryTime(pregTs + gestationDays * 86400000);
+                    else if (physioEndNow !== null)
+                        卡['哺乳期开始日期'] = fmtStoryTime(physioEndNow);
+                    if (typeof 卡['周期影响'] === 'string' && /孕|妊娠/.test(卡['周期影响']))
+                        卡['周期影响'] = '产后哺乳期, 身体处于恢复阶段';
+                    console.warn(`[彼方] ${卡['曾用名'] || ''} 孕期已超程(已孕${totalPregDays}天, 孕程${gestationWeeks}周), 已自动收尾转入哺乳期`);
+                }
+            }
+        }
+    }
     // 6. 结束孕期后的清理: 既非孕期也非哺乳期(已恢复普通周期)时, 受孕日期不应残留
-    if (!phyNow.includes('孕期') && !phyNow.includes('哺乳期'))
+    const phyAfterOverdue = String(卡['生理周期'] ?? '');
+    if (!phyAfterOverdue.includes('孕期') && !phyAfterOverdue.includes('哺乳期'))
         delete 卡['受孕日期'];
     // 7. 怀孕知晓: 只接受合法取值; 单向闸(只能 未知→疑似→已确认 前进, 不能倒退)
     if (本轮更新['怀孕知晓'] !== undefined) {

@@ -19,8 +19,7 @@ const 世界书写入目标表 = ['关闭', '角色卡主世界书', '聊天世�
 type 世界书写入目标 = (typeof 世界书写入目标表)[number];
 
 /** 一套完整的接口配置(当前配置与预设共用同一结构) */
-const ApiConfigSchema = z
-    .object({
+const ApiConfigObject = z.object({
     地址: z.string().default(''),
     密钥: z.string().default(''),
     模型: z.string().default(''),
@@ -33,7 +32,13 @@ const ApiConfigSchema = z
     流式: z.boolean().default(false),
     温度: z.coerce.number().default(0.7).transform(value => _.clamp(value, 0, 2)),
     最大token: z.coerce.number().default(60000).transform(value => Math.max(1, Math.min(131072, Math.round(value)))),
-})
+});
+const ApiConfigSchema = ApiConfigObject.prefault({});
+/** 独立生理副接口配置(复用 ApiConfigSchema 结构，额外支持超时秒数 10~180，默认 40s；允许空密钥与本地地址) */
+const SubApiConfigSchema = ApiConfigObject
+    .extend({
+        超时秒数: z.coerce.number().default(40).transform(value => Math.max(10, Math.min(180, Math.round(value)))),
+    })
     .prefault({});
 const Settings = z
     .object({
@@ -42,6 +47,8 @@ const Settings = z
     接口: ApiConfigSchema,
     /** 保存的多套接口配置预设(名字 → 完整接口配置), 用于快速切换不同 AI */
     接口预设: z.record(z.string(), ApiConfigSchema).default({}),
+    /** 生理监测独立副接口(并行极窄抽取，支持便宜/本地模型) */
+    副接口: SubApiConfigSchema,
     更新: z
         .object({
         自动更新: z.boolean().default(true),
@@ -61,6 +68,8 @@ const Settings = z
             z.enum(世界书写入目标表).default('关闭'),
         ),
         生理监测: z.boolean().default(false),
+        /** 生理监测使用独立副接口（并行极窄抽取，主模型剥离生理指令段） */
+        生理走副接口: z.boolean().default(false),
         注入世界书: z.boolean().default(true),
         /** 注入世界书时排除的条目名(列表): 填条目名(或其关键词)即不注入该条目, 如 "【彼方】NPC幕后生活" */
         注入世界书排除: z.array(z.string()).default([]),
@@ -150,6 +159,7 @@ function 清理废弃设置键(raw: unknown): boolean {
     };
     const 接口废弃键 = ['工具通道', '请求打散'] as const;
     删键(obj.接口, 接口废弃键);
+    删键(obj.副接口, 接口废弃键);
     if (obj.接口预设 && typeof obj.接口预设 === 'object' && !Array.isArray(obj.接口预设)) {
         for (const preset of Object.values(obj.接口预设))
             删键(preset, 接口废弃键);
@@ -412,6 +422,16 @@ function getSettings(host: 设置宿主) {
     return globalReadCache ?? useSettingsStore().settings;
 }
 
-export { getSettings, invalidateReadCache, useSettingsStore, 世界书写入目标表, 提示条模式列表 };
+/** 判断本轮是否启用生理独立副接口：生理监测、生理走副接口开关、副接口地址与模型四项同时有效才激活 */
+function isPhysioSubApiActive(settings: any): boolean {
+    return Boolean(
+        settings?.更新?.生理监测
+        && settings?.更新?.生理走副接口
+        && String(settings?.副接口?.地址 ?? '').trim()
+        && String(settings?.副接口?.模型 ?? '').trim(),
+    );
+}
+
+export { Settings, getSettings, invalidateReadCache, isPhysioSubApiActive, useSettingsStore, 世界书写入目标表, 提示条模式列表 };
 export type { 设置宿主, 世界书写入目标 };
 
