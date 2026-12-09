@@ -1,15 +1,4 @@
-// 彼方 · 卡合并: 把「这一轮新返回的值」与「卡上已有的值」合成一张新卡。
-//
-// 以前这段挤在 应用更新.ts 的 mergeCard 里: 一个 150 行的循环 + 十来段按字段名写的 if 分支,
-// 而同一个字段的规则在玩家手改路径(数据变更.ts 的 合并草稿)上又写了一遍。现在:
-//   - **怎么合**由 卡字段.ts 的 `合并方式` 决定(覆盖 / 追加 / 台账 / 词表 / 按类目), 这里只执行;
-//   - **按什么顺序**只写在下面 合并() 里 —— 有几条顺序是语义要求, 不是习惯(见每段注释);
-//   - **「空」由写入方给**: 模型漏写 = 跳过(沿用旧值), 玩家清空 = 删掉该字段(见 空值语义);
-//   - **钩子分两档**: '全部' = 判定型钩子也跑(AI 路径); '仅清理' = 只把不该留在卡上的东西拿掉(玩家手改)。
-//
-// 不进表的东西不在这里硬塞: 受孕事件 / 恋爱事件 是"一张卡"级的事件载荷, 曾用名是改名的桥,
-// 种族时间尺度是带校验的窄字段 —— 它们是下面 合并() 的固定尾部, 不是某个字段的合并方式。
-
+// 彼方 · 卡合并：按 卡字段.ts 的合并方式把新值合入旧卡，并执行清理/判定钩子。
 import { CARD_FIELDS, 字段分组表, 废弃键, 改名字段, 合并方式表, 不进快照的键, 上限条数表, 条目校验表, 挤出归档字段, 待归档键, 待归档上限, 此前动向键, 动向时间键, 此前动向上限, 已锁字段, 补日期字段, 是恋爱对象, 允许AI清空字段, 主动交汇键 } from './卡字段';
 import { 解析知情条目 } from './知情';
 import type { NpcStateCard } from './卡字段';
@@ -22,555 +11,209 @@ import type { 立场诊断 } from './立场规则';
 import { 合并台账, 读取台账 } from './事务台账';
 import type { 台账诊断 } from './事务台账';
 import { 合并生活状态, 规范化生活状态 } from './生活状态';
-// 2026-11-14: lodash 是 webpack externals 注入的全局（webpack.config.ts:4），不在 auto-imports 里 ——
-// 一旦把 no-undef 开成 error 就会报悬空，所以显式写出来（default 形式，与 设置.ts 一致）。
 import _ from 'lodash';
 
-/** 「空」的语义由**写入方**给：模型漏写一个字段 ≠ 玩家清空一个字段。 */
 export type 空值语义 = '跳过' | '删除';
-/** 钩子档位：判定型钩子(受孕掷骰 / 生理自洽 / 恋爱结算)只服务 AI 路径 —— 玩家手改本来就是在说"这次我裁决"。 */
 export type 钩子档位 = '全部' | '仅清理';
-/** 送进来的是**增量**还是**整份**：模型每轮只写有变化的字段(增量), 玩家表单把整格内容传回来(整份)。
- *  同一个"追加/台账/按类目"字段, 两种来源的处理完全不同 —— 增量要并进去, 整份是替换。 */
 export type 写入语义 = '增量' | '整份';
-
 export type 合并语境 = {
-    /** 本轮剧情时间(生理推进 / 台账紧迫度 / 相对时刻补全的基准) */
-    剧情时间: string;
-    /** 送进来的是增量还是整份 */
-    写入: 写入语义;
-    /** 给了但内容是空的(空串 / 空数组)时: 删掉这一格, 还是当没给 */
-    空值: 空值语义;
-    /** 判定型钩子跑不跑 */
-    钩子: 钩子档位;
-    /** 生理监测关着: AI 路径下不推进生理、也不接受模型返回的生理字段(数据留着, 只是停) */
-    生理关闭?: boolean;
-    /** 当前玩家/主角名（用于过滤误写进「人际关系」的主角条目，不占 3 人名额） */
-    主角名?: string;
-    /** 可选出参：收集本轮立场结算诊断（供应用更新层汇总日志） */
-    立场诊断?: 立场诊断;
+    剧情时间: string; 写入: 写入语义; 空值: 空值语义; 钩子: 钩子档位;
+    生理关闭?: boolean; 主角名?: string; 立场诊断?: 立场诊断;
 };
 
-/** 列表型字段(近期关键事件 / 恋爱态度)的条目分隔符(硬分隔符): 「；」「;」换行
- *  ——逗号在事件正文里很常见, 不当条目分隔符。 */
+// ── 字符串切分 / 规范化 / 去重 / 截断原语 ──
 const EVENT_SEPARATORS = '；;\n';
-/**
- * 「、」是**弱分隔符**: 只有后面紧跟日期(YYYY-MM-DD)时才切 —— 2026-11-22 真机数据。
- *
- * 以前「、」与「；」同级, 一律切。可事件正文里"阿强、阿蓝""老胡阵亡、阿木重伤缺药、燃烧瓶掺水"
- * 这种并列极常见: 一条事件被劈成两三段碎片, 白占 FIFO 的 3 个名额, 把更早的真事件挤掉。
- * 真机实例(2026-11-22 用户导出的快照): 一条事件被劈成 3 段, 正好占满 3 格,
- * 把更早的三条真事件全挤出了「近期关键事件」。
- *
- * 模型用顿号串多条事件的写法("2025-09-07 甲事、2025-09-08 乙事")后面跟着日期, 照旧切开。
- * 恋爱态度不带时间戳, 所以它里面的「、」永远不切(以前也会被劈碎)。
- */
 const EVENT_WEAK_SEPARATORS = '、,，';
-/** 弱分隔符后面"紧跟日期"的判据 —— 与补日期 / 去重 / 往事归档同一处认日期(剧情日期.ts)。
- *  用 以日期开头 而不是 开头日期: 切分发生在补日期之前, 这时条目还可能是没年份的「9月17日」,
- *  而「要不要在这里切」只需要知道后面是不是日期, 不需要知道是哪一年 */
-const 日期开头 = { test: (文本: string) => 以日期开头(文本) };
-/** 括号字符(都算括号, 按深度计数): 括号内的分隔符是描述的一部分, 不能当条目分隔符 */
 const OPEN_BRACKETS = '([{（【';
 const CLOSE_BRACKETS = ')]}）】';
+const 关系近况分隔符 = '，';
+const 非空串 = (值: unknown): string => String(值 ?? '').trim();
+const 剧情今天 = (语境: 合并语境): string => 读日期文本(区间末(语境.剧情时间));
+const 归一分隔词 = (text: string): string => String(text ?? '').replace(/顿号/g, '、').replace(/逗号/g, ',').replace(/分号/g, '；');
 
-/**
- * 把 AI 照抄提示词写进数据的「顿号/逗号/分号」三个**词**还原成对应符号。
- * 提示词里写"用顿号分隔"时, 模型会把"顿号"两个字直接写进字段
- * (真机数据: "发旧长条小枕头(睡觉贴身抱着用)顿号软底室内鞋(…)"), 不还原就整串切不开。
- */
-function normalizeSeparatorWords(text: string): string {
-    return String(text ?? '')
-        .replace(/顿号/g, '、')
-        .replace(/逗号/g, ',')
-        .replace(/分号/g, '；');
+function splitListItems(text: string, separators: string, weakSeparators = ''): string[] {
+    const items: string[] = [];
+    let depth = 0, current = '';
+    const chars = Array.from(归一分隔词(text));
+    for (let i = 0; i < chars.length; i++) {
+        const c = chars[i];
+        if (OPEN_BRACKETS.includes(c)) depth++;
+        else if (CLOSE_BRACKETS.includes(c)) depth = Math.max(0, depth - 1);
+        else if (depth === 0 && (separators.includes(c) || (weakSeparators.includes(c) && 以日期开头(chars.slice(i + 1, i + 16).join(''))))) {
+            items.push(current); current = ''; continue;
+        }
+        current += c;
+    }
+    items.push(current);
+    return items.map(s => s.trim()).filter(Boolean);
 }
 
-/**
- * 按分隔符切条目, 但**只在括号外切**。
- * 括号里的顿号/逗号是描述的一部分(如 "旧运动外套(2025-09-18 身上套着、袖子挽到手肘)"),
- * 当成分隔符会把它劈成 "…身上套着" 与 "袖子挽到手肘)" 两条碎片, 碎片再被逐轮追加, 字段就越滚越长。
- * ()（）[]【】{} 都算括号(深度计数); 括号没闭合时宁可整条留着, 也不在"看起来像括号内"的位置切。
- */
-/**
- * 声明了 条目补日期 的字段: 模型增量写入的每条都**统一成「YYYY-MM-DD 事件」**(2026-11-22):
- *   · 开头是别的写法(「2039年9月17日」「0137-8-5」「9月17日」)→ 改写成 YYYY-MM-DD
- *   · 开头没有日期 → 补本轮剧情日期(区间末 = 这场戏的「今天」)
- * 为什么要统一而不是「认得出就放过」: 往事归档(已并入往事)按日期在往事里找这件事, 两边写法不同就永远对不上 ——
- * 「9月17日 甲事」会一直堆在待归档里, 直到积压兜底按原文塞进往事。认日期只有 剧情日期.ts 的 开头日期 一处。
- * 全都不用改时原样返回(不重拼分隔符); 剧情时间认不出日期时, 无日期的条目原样留着。只管增量 —— 玩家整份写入不动。
- */
-/** 这场戏的「今天」("YYYY-MM-DD", 取剧情时间区间末); 认不出为空串。补日期 / 去重借年份都用它, 只此一处 */
-function 剧情今天(语境: 合并语境): string {
-    return 读日期文本(区间末(语境.剧情时间));
-}
+export const 拆列表条目 = (text: unknown): string[] => splitListItems(String(text ?? ''), EVENT_SEPARATORS, EVENT_WEAK_SEPARATORS);
+export const 拆关系条目 = (text: unknown): string[] => splitListItems(String(text ?? ''), EVENT_SEPARATORS);
+const 截断条目 = (文本: string, 上限: number): string => {
+    const 条 = 拆关系条目(文本);
+    return 条.length > 上限 ? 条.slice(0, 上限).join('；') : 文本;
+};
+const 去重追加 = (目标: string[], 新增: string[]): string[] => {
+    for (const 条 of 新增) if (!目标.includes(条)) 目标.push(条);
+    return 目标;
+};
+const 提取事件数组 = (原始: unknown): Record<string, any>[] => Array.isArray(原始)
+    ? 原始.filter(x => !!x && typeof x === 'object' && !Array.isArray(x))
+    : (原始 && typeof 原始 === 'object' ? [原始 as Record<string, any>] : []);
 
 function 条目补日期(名: string, 新值: unknown, 语境: 合并语境): unknown {
-    if (语境.写入 !== '增量' || !补日期字段.includes(名) || typeof 新值 !== 'string')
-        return 新值;
+    if (语境.写入 !== '增量' || !补日期字段.includes(名) || typeof 新值 !== 'string') return 新值;
     const 今天 = 剧情今天(语境);
-    const 条们 = splitListItems(新值, EVENT_SEPARATORS, EVENT_WEAK_SEPARATORS);
-    const 规范 = 条们.map((条) => {
+    const 条们 = 拆列表条目(新值);
+    const 规范 = 条们.map(条 => {
         const 头 = 开头日期(条, 今天);
-        if (头)
-            return `${头.日期} ${条.slice(头.长度).trim()}`.trim();
-        return 今天 ? `${今天} ${条}` : 条;
+        return 头 ? `${头.日期} ${条.slice(头.长度).trim()}`.trim() : (今天 ? `${今天} ${条}` : 条);
     });
     return 规范.every((条, i) => 条 === 条们[i]) ? 新值 : 规范.join('；');
 }
 
-/** 面板展示用: 按「；」/换行切条目(顿号后跟日期也切), 与合并时同一口径, 括号里的分隔符不切 */
-export function 拆列表条目(text: unknown): string[] {
-    return splitListItems(String(text ?? ''), EVENT_SEPARATORS, EVENT_WEAK_SEPARATORS);
-}
-
-/**
- * 只按**硬**分隔符（「；」「;」换行）切条目 —— 「、」永远不切（2026-11-26, P11）。
- *
- * `人际关系` 的条目是 `名字：关系，态度/近况`，里面的「、」是**并列**
- * （"嘴上嫌他固执、心里最信他"），切开就会把一条关系劈成两条，白占「最多 3 人」的名额。
- * 这和 `近期关键事件` 的处境相反：那边「、」后面跟日期就确实是新事件。
- *
- * ⚠ 与 `拆列表条目` 的差别**只有**"传不传弱分隔符"这一点 —— 两者共用同一个 `splitListItems`，
- *   不是第二份切分实现。回写路径必须走这里，否则「、」会被切碎（见 回写人际近况）。
- */
-export function 拆关系条目(text: unknown): string[] {
-    return splitListItems(String(text ?? ''), EVENT_SEPARATORS);
-}
-
-/** `人际关系` 条目里"名字：关系"与"态度/近况"之间的分隔符。只认全角「，」：
- *  提示词写的就是全角, 既有数据也全是全角; 半角逗号在中文文本里几乎只出现在括号里的英文/数字中,
- *  把它当分隔符会误改。**找不到它 → 整条不动**（不许整条替换, 也不许猜"整条都是近况"）。 */
-const 关系近况分隔符 = '，';
-
-/**
- * 把 `发起方` 的事办完之后, 回写进**这张卡**的 `人际关系`（2026-11-26, P11）。
- *
- * ── 它只做一件事 ──
- *
- *  在 `人际关系` 里找 `名字：关系，态度/近况` 中**名字等于 `发起方`** 的那一条,
- *  把**第一个「，」之后**的部分换成 `近况`。`名字：关系` 那段**逐字不动**。
- *
- * ── 三条边界（都是"不做"，且每条都能被违反）──
- *
- *  ① **不新增条目**: 没有 `发起方` 那一条 → 原样返回。
- *     （`人际关系` 有「最多 3 人」上限, 而超限是 `截断条目` 的 `slice(0, 上限)`
- *      —— 代码写第 4 条会被**静默丢掉**, 所以宁可不写。）
- *  ② **没有「，」→ 不写**: 不许整条替换（会把 `名字：关系` 一起覆盖 = 数据丢失）,
- *     也不许猜"整条都是近况"。
- *  ③ **不改冒号之前**: 改那里等于把"关系"覆盖成"近况"。
- *
- * ── 返回值 ──
- *
- *  **没有任何改动时原样返回入参**（字符串同一性由调用方用 `===` 判断要不要写回卡）。
- *  有改动时按「；」重拼 —— 这与 `截断条目` 的 `join('；')` 同一口径。
- *
- * 纯函数: 不改入参, 也不碰卡上任何别的字段。
- */
+/** 回写 `人际关系` 中 `发起方` 那一条第一个全角「，」之后的近况，其余逐字节保留。 */
 export function 回写人际近况(人际关系: unknown, 发起方: string, 近况: string): string {
-    const 原文 = String(人际关系 ?? '');
-    const 目标 = String(发起方 ?? '').trim();
-    const 新近况 = String(近况 ?? '').trim();
-    if (!原文 || !目标 || !新近况)
-        return 原文;
+    const 原文 = String(人际关系 ?? ''), 目标 = 非空串(发起方), 新近况 = 非空串(近况);
+    if (!原文 || !目标 || !新近况) return 原文;
     const 条们 = 拆关系条目(原文);
-    if (条们.length === 0)
-        return 原文;
-    /** 这一条是不是"名字正好是 `目标`、且有一个「，」可改"的那条 */
     const 可改 = (条: string) => {
         const 冒号 = 条.search(/[：:]/);
-        if (冒号 < 0 || 条.slice(0, 冒号).trim() !== 目标)
-            return -1;
-        return 条.indexOf(关系近况分隔符, 冒号);
+        return 冒号 >= 0 && 条.slice(0, 冒号).trim() === 目标 ? 条.indexOf(关系近况分隔符, 冒号) : -1;
     };
-    // 只改**第一条**命中的: 同一个人写两条是模型的手滑, 改第一条、留第二条原样,
-    // 比"两条都改"更容易在面板上看出来(两条内容会不一致)。
-    let 目标序号 = -1;
-    for (let i = 0; i < 条们.length; i++) {
-        if (可改(条们[i]) >= 0) {
-            目标序号 = i;
-            break;
-        }
-    }
-    if (目标序号 < 0)
-        return 原文;
-    // ── 只替换目标那一条的"近况"片段, 其余**逐字节保留** ──
-    //
-    //  为什么不像 `截断条目` 那样 `join('；')` 重拼: 那会把别的条目的分隔符
-    //  （模型/玩家可能写的是「;」或换行）一起换成「；」—— 明明只改了一个人,
-    //  另外两个人的那几行也跟着变, 而玩家在面板上看不出为什么。
-    //  这里按 `条们` 在原文里的实际位置切开, 只换目标那一段。
+    const 目标序号 = 条们.findIndex(条 => 可改(条) >= 0);
+    if (目标序号 < 0) return 原文;
     let 游标 = 0;
     for (let i = 0; i < 条们.length; i++) {
-        const 条 = 条们[i];
-        const 位置 = 原文.indexOf(条, 游标);
-        // 认不出位置 = 我对原文的理解和它不一致 → **一个字节都不动**（保守方向）
-        if (位置 < 0)
-            return 原文;
+        const 条 = 条们[i], 位置 = 原文.indexOf(条, 游标);
+        if (位置 < 0) return 原文;
         游标 = 位置 + 条.length;
-        if (i !== 目标序号)
-            continue;
-        const 逗号 = 可改(条);
-        return `${原文.slice(0, 位置)}${条.slice(0, 逗号 + 1)}${新近况}${原文.slice(游标)}`;
+        if (i === 目标序号) return `${原文.slice(0, 位置)}${条.slice(0, 可改(条) + 1)}${新近况}${原文.slice(游标)}`;
     }
     return 原文;
 }
 
-function splitListItems(text: string, separators: string, weakSeparators = ''): string[] {
-    const items: string[] = [];
-    let depth = 0;
-    let current = '';
-    const chars = Array.from(normalizeSeparatorWords(text));
-    for (let i = 0; i < chars.length; i++) {
-        const char = chars[i];
-        if (OPEN_BRACKETS.includes(char)) {
-            depth++;
-        }
-        else if (CLOSE_BRACKETS.includes(char)) {
-            if (depth > 0)
-                depth--;
-        }
-        else if (depth === 0 && (separators.includes(char)
-            // 弱分隔符: 只在后面紧跟日期时切(见 EVENT_WEAK_SEPARATORS)
-            || (weakSeparators.includes(char) && 日期开头.test(chars.slice(i + 1, i + 16).join(''))))) {
-            items.push(current);
-            current = '';
-            continue;
-        }
-        current += char;
-    }
-    items.push(current);
-    return items.map(item => item.trim()).filter(Boolean);
+export function 过滤人际主角(文本: string, 主角名?: string): string {
+    const 原文 = 非空串(文本);
+    if (!原文) return '';
+    const 禁用名 = new Set<string>(['主角']);
+    if (非空串(主角名)) 禁用名.add(非空串(主角名));
+    const 条们 = 拆关系条目(原文);
+    if (条们.length === 0) return 原文;
+    const 留下 = 条们.filter(条 => {
+        const 冒号 = 条.search(/[：:]/);
+        return 冒号 < 0 || !禁用名.has(条.slice(0, 冒号).trim());
+    });
+    return 留下.length === 条们.length ? 原文 : 留下.join('；');
 }
 
-/**
- * 近期关键事件的语义近似去重。
- *
- * AI 常把同一件事换一种说法再次返回，例如：
- * - 2026-05-20 因诊所宣传日需提早出门，临走前叮嘱家中孩子们
- * - 2026-05-20 因诊所宣传日提早出门上班
- *
- * 精确字符串去重认不出这种重复。这里用“同日期 + 最长公共连续文本占较短事件正文 >= 60%”
- * 判断为同一事件，并保留信息更完整（正文更长）的一条。不同日期永不合并。
- */
-function dedupeRecentEvents(text: unknown, 今天 = ''): string {
-    return 事件去重列表(splitListItems(String(text ?? ''), EVENT_SEPARATORS, EVENT_WEAK_SEPARATORS), 今天).slice(-3).join('；');
-}
-
-/** dedupeRecentEvents 的去重部分(不截断): 2026-11-22 拆出来, 让追加合并能拿到"被挤出的是哪几条"。
- *  `今天`("YYYY-MM-DD")给没年份的「9月17日」借年份, 只用来**比较**, 不改写条目原文(旧数据与玩家写的照原样留) */
 function 事件去重列表(items: string[], 今天 = ''): string[] {
     const parse = (item: string) => {
-        // 认日期走 开头日期(统一成 YYYY-MM-DD): 「0137-8-4」与「0137-08-04」是同一天, 去重时要认成一样
         const 头 = 开头日期(item, 今天);
         const 去头 = String(头 ? item.slice(头.长度) : item)
             .replace(/^\s*(?:\d{1,2}:\d{2}|[子丑寅卯辰巳午未申酉戌亥][初正末]?|清晨|早间|上午|中午|午后|下午|傍晚|晚间|深夜)\s*/g, '');
-        return {
-            date: 头?.日期 ?? '',
-            body: 去头.replace(/[\s，。！？、；;,.!?：:的了需]/g, ''),
-        };
+        return { date: 头?.日期 ?? '', body: 去头.replace(/[\s，。！？、；;,.!?：:的了需]/g, '') };
     };
     const bigramOverlap = (a: string, b: string) => {
-        if (a.length < 10 || b.length < 10)
-            return false;
-        const setA = new Set<string>();
-        for (let i = 0; i < a.length - 1; i++) setA.add(a.slice(i, i + 2));
-        const setB = new Set<string>();
-        for (let i = 0; i < b.length - 1; i++) setB.add(b.slice(i, i + 2));
+        if (a.length < 10 || b.length < 10) return false;
+        const setA = new Set(Array.from({ length: a.length - 1 }, (_, i) => a.slice(i, i + 2)));
+        const setB = new Set(Array.from({ length: b.length - 1 }, (_, i) => b.slice(i, i + 2)));
         let shared = 0;
-        for (const bg of setA) {
-            if (setB.has(bg)) shared++;
-        }
+        for (const bg of setA) if (setB.has(bg)) shared++;
         const minSize = Math.min(setA.size, setB.size);
         return shared >= 10 && minSize > 0 && shared / minSize >= 0.5;
     };
-    const longestCommonSubstringLength = (a: string, b: string) => {
-        if (!a || !b)
-            return 0;
-        const previous = new Array(b.length + 1).fill(0);
-        let longest = 0;
+    const lcsLen = (a: string, b: string) => {
+        if (!a || !b) return 0;
+        let prev = new Array(b.length + 1).fill(0), longest = 0;
         for (let i = 1; i <= a.length; i++) {
-            const current = new Array(b.length + 1).fill(0);
-            for (let j = 1; j <= b.length; j++) {
-                if (a[i - 1] === b[j - 1]) {
-                    current[j] = previous[j - 1] + 1;
-                    longest = Math.max(longest, current[j]);
-                }
-            }
-            for (let j = 0; j <= b.length; j++)
-                previous[j] = current[j];
+            const curr = new Array(b.length + 1).fill(0);
+            for (let j = 1; j <= b.length; j++) if (a[i - 1] === b[j - 1]) longest = Math.max(longest, curr[j] = prev[j - 1] + 1);
+            prev = curr;
         }
         return longest;
     };
     const result: string[] = [];
     for (const item of items) {
         const candidate = parse(item);
-        // 显式标注: 回调里的 `existing` 来自 `result`(此时还没定类型), TS 会绕成自引用推断(TS7022)
-        const duplicateIndex = result.findIndex((existing: string) => {
+        const idx = result.findIndex((existing: string) => {
             const prior = parse(existing);
-            if (!candidate.date || candidate.date !== prior.date)
-                return false;
+            if (!candidate.date || candidate.date !== prior.date) return false;
             const shorter = Math.min(candidate.body.length, prior.body.length);
-            if (shorter > 0 && longestCommonSubstringLength(candidate.body, prior.body) / shorter >= 0.6)
-                return true;
-            return bigramOverlap(candidate.body, prior.body);
+            return (shorter > 0 && lcsLen(candidate.body, prior.body) / shorter >= 0.6) || bigramOverlap(candidate.body, prior.body);
         });
-        if (duplicateIndex === -1) {
-            result.push(item);
-        }
-        else if (item.length > result[duplicateIndex].length) {
-            result[duplicateIndex] = item;
-        }
+        if (idx === -1) result.push(item);
+        else if (item.length > result[idx].length) result[idx] = item;
     }
     return result;
 }
+const dedupeRecentEvents = (text: unknown, 今天 = ''): string => 事件去重列表(拆列表条目(text), 今天).slice(-3).join('；');
 
-/** 给了这一格、但内容是空的：空串，或台账的空数组。
- *  注意这和"没给"是两件事 —— 没给(undefined)两条路径都不动它, 空的才由 空值 决定删不删。 */
-function 是显式空(名: string, 值: unknown): boolean {
-    if (合并方式表[名] === '台账')
-        return Array.isArray(值) && 值.length === 0;
-    return typeof 值 === 'string' && !值.trim();
+function 追加合并结果(旧值: unknown, 新值: string, 今天 = ''): { 保留: string[]; 挤出: string[] } {
+    const 旧文 = 非空串(旧值), 新文 = 非空串(新值);
+    const 去重后 = 事件去重列表(旧文 ? 去重追加(拆列表条目(旧文), 拆列表条目(新文)) : 拆列表条目(新文), 今天);
+    return { 保留: 去重后.slice(-3), 挤出: 去重后.slice(0, -3) };
 }
+const 是显式空 = (名: string, 值: unknown): boolean =>
+    合并方式表[名] === '台账' ? (Array.isArray(值) && 值.length === 0) : (typeof 值 === 'string' && !值.trim());
 
-/**
- * 把一张卡上的**旧字段名搬到新字段名**, 并清掉旧键(批2·B1 的 V15 三件套)。
- *
- * 为什么需要它: `快照.ts` 的 `成数据()` 是 `{ ...snapshot.NPC }` 整包展开 ——
- * 存量卡与历史快照里的旧键(心里惦记/秘密想法/隐藏目标)原样留在卡上;
- * 而 `字段表` 改名后旧名不在任何分组里 → **内容对玩家不可见, 但仍占每层快照的体积**。
- *
- * **三件一起做**(缺一件就出问题):
- * - 只改名不搬值 → 玩家的存量内容消失;
- * - 只搬值不清旧键 → 旧键继续占体积, 且下次读还是它;
- * - 搬值时不处理"新旧都有" → 丢掉其中一个(见下面的合并规则)。
- *
- * **新旧都有时怎么合**: 新键优先, 旧键内容**追加**在后面(用 `；` 分隔, 去重)。
- * 理由: 两个都可能是真的(旧键是历史、新键是这轮模型写的), 丢掉任何一个都是数据丢失。
- * 追加而不是覆盖, 让"迁移"这一步不产生信息损失。
- *
- * **幂等**: 旧键被删掉之后, 再调一次不会做任何事 —— 所以读取路径每次都可以放心调。
- */
 function 迁移旧字段名(卡: Record<string, any> | undefined): Record<string, any> | undefined {
-    if (!卡 || typeof 卡 !== 'object')
-        return 卡;
+    if (!卡 || typeof 卡 !== 'object') return 卡;
     let 有改动 = false;
     const 结果: Record<string, any> = { ...卡 };
     for (const [旧名, 新名] of Object.entries(改名字段)) {
-        if (!(旧名 in 结果))
-            continue;
-        const 旧值 = String(结果[旧名] ?? '').trim();
-        const 新值 = String(结果[新名] ?? '').trim();
+        if (!(旧名 in 结果)) continue;
+        const 旧值 = 非空串(结果[旧名]), 新值 = 非空串(结果[新名]);
         delete 结果[旧名];
         有改动 = true;
-        if (!旧值)
-            continue;
-        if (!新值) {
-            结果[新名] = 旧值;
-            continue;
-        }
-        // 新旧都有: 新值优先, 旧值追加在后面(同一句不重复)
-        if (新值.includes(旧值))
-            continue;
-        结果[新名] = `${新值}；${旧值}`;
+        if (旧值 && (!新值 || !新值.includes(旧值))) 结果[新名] = 新值 ? `${新值}；${旧值}` : 旧值;
     }
     return 有改动 ? 结果 : 卡;
 }
-
-/**
- * 列表型「覆盖」字段的条数兜底（2026-11-22: 人际关系 / 知情 的「最多 3 条」以前只写在提示词里，
- * 模型写 5 条就原样入库 —— 对比 近期关键事件 有 slice(-3)、恋爱标签 有 校验标签 截到 5）。
- *
- * 留**前** N 条（不是后 N 条）：提示词要求按要紧程度挑，模型写在前面的是它认为最要紧的。
- * 没超限时**原样返回**，不重拼 —— 免得只因为过了一遍合并就改写了分隔符。
- * 两条写入路径（模型增量 / 玩家整份）都走这里，与 近期关键事件 同一口径。
- */
-/**
- * 过滤掉误写入「人际关系」的主角条目（规则要求「主角不写在这里」，但模型常会把主角塞进 3 人名额里）。
- * 仅移除对象名精确等于「主角」或当前主角名的条目，其余原样保留；全部被过滤时返回空串。
- */
-export function 过滤人际主角(文本: string, 主角名?: string): string {
-    const 原文 = String(文本 ?? '').trim();
-    if (!原文)
-        return '';
-    const 禁用名 = new Set<string>(['主角']);
-    const 净主角名 = String(主角名 ?? '').trim();
-    if (净主角名)
-        禁用名.add(净主角名);
-    const 条们 = 拆关系条目(原文);
-    if (条们.length === 0)
-        return 原文;
-    const 留下 = 条们.filter(条 => {
-        const 冒号 = 条.search(/[：:]/);
-        if (冒号 < 0)
-            return true;
-        const 对象 = 条.slice(0, 冒号).trim();
-        return !禁用名.has(对象);
-    });
-    if (留下.length === 条们.length)
-        return 原文;
-    return 留下.join('；');
-}
-
-function 截断条目(文本: string, 上限: number): string {
-    const 条 = splitListItems(文本, EVENT_SEPARATORS);
-    return 条.length > 上限 ? 条.slice(0, 上限).join('；') : 文本;
-}
-
-/** 追加式合并：新条目追加到末尾，去重后 FIFO 最多 3 条 */
-function 合并追加(旧值: unknown, 新值: string, 今天 = ''): string {
-    return 追加合并结果(旧值, 新值, 今天).保留.join('；');
-}
-
-/**
- * 追加式合并的完整结果: 保留下来的 3 条 + **被 FIFO 挤出的**那几条(2026-11-22, 给「往事」归档用)。
- * 近义去重合并掉的不算挤出(它们并进了保留的那条)。与改动前 合并追加 的产物逐字一致。
- */
-function 追加合并结果(旧值: unknown, 新值: string, 今天 = ''): { 保留: string[]; 挤出: string[] } {
-    const 旧文 = String(旧值 ?? '').trim();
-    const 新文 = String(新值 ?? '').trim();
-    let 合并: string[];
-    if (!旧文) {
-        // 与改动前一致: 旧值为空时不做精确去重, 直接走近义去重
-        合并 = splitListItems(新文, EVENT_SEPARATORS, EVENT_WEAK_SEPARATORS);
-    }
-    else {
-        合并 = splitListItems(旧文, EVENT_SEPARATORS, EVENT_WEAK_SEPARATORS);
-        for (const 条 of splitListItems(新文, EVENT_SEPARATORS, EVENT_WEAK_SEPARATORS)) {
-            if (!合并.includes(条))
-                合并.push(条);
-        }
-    }
-    const 去重后 = 事件去重列表(合并, 今天);
-    return { 保留: 去重后.slice(-3), 挤出: 去重后.slice(0, -3) };
-}
-
-/**
- * 把本轮被挤出的旧事件记进「待归档事件」(2026-11-22)。只在模型增量写入时调用。
- *
- *  · 模型本轮返回了「往事」→ 视为已经归档过, 先清空旧的待归档, 再记本轮新挤出的(它们模型还没见过)
- *  · 积压超过 待归档上限 → 溢出的(较早的)直接按原文并进「往事」末尾, 往事没空位就丢弃并告警 ——
- *    宁可原文入档, 也不让"模型连着几轮没归档"变成静默丢失
- */
-/**
- * 待归档的一条能否在「往事」里找到痕迹 —— 判"模型到底并进去了没有"。
- *
- * 有日期就查日期（事件条目格式 `YYYY-MM-DD …`）；没日期退回正文前 12 字的子串匹配。
- * 为什么用"痕迹"而不是精确相等：模型被要求**改写结论而不是逐条追加**，
- * 所以原文不会逐字出现 —— 能对上日期就已经证明它处理过这条。
- */
-function 已并入往事(条: string, 往事文: string): boolean {
-    // ── 只认**日期**这一种信号 ──
-    //
-    // 试过"正文 4 字滑窗"的第二判据，被实测否掉（需求方 #793 → 验收 #794 实测）：
-    //   概括命中: "验晨尿确认怀孕" vs 往事「自己：确认怀孕」→ 4 字 true ✓
-    //   误命中①: "去医疗站打针"   vs 往事「去医疗站复查伤口」→ 4 字 true ✗ **不同的事**
-    //   误命中②: "找老周谈心"     vs 往事「和老周谈了一次」 → 4 字 true ✗ **不同的事**
-    //   5 字版:   概括那条反而抓不住（概括只有 4 字时窗口永远滑不到）
-    // ⇒ 单一滑窗长度无解: 短了误清（**静默丢数据**），长了抓不住概括。
-    //
-    // 两个方向的代价不对称 —— 误清 = 数据没了；漏判 = 留着，积压后由兜底按原文并进往事，
-    // 而往事满了先截后面的（保留前面的），损害有界。所以**只留最有把握的信号：日期**。
-    //
-    // ⚠ 已知偏差: 模型把几条合并成一句、只保留了一个日期时（如往事写"0137-08-15 确认怀孕九周，
-    //   跟家里坦白后被勒令在家养胎"），另一条（09-16）会被判未归档、留下、下一轮再给它看。
-    //   这是刻意的保守方向。代价是往事尾部可能多几条原文（兜底塞的），不是丢数据。
-    // 两边都过 剧情日期.ts 的同一套认法再比(2026-11-22): 待归档里可能是旧数据的「0137-8-5」「2039年9月17日」,
-    // 往事里模型也可能这么写 —— 统一成 YYYY-MM-DD 才比得上。没年份的「9月17日」在往事里不算(认不出是哪年, 宁可漏判)。
-    const 头 = 开头日期(条);
-    return !!头 && 全部日期文本(往事文).includes(头.日期);
-}
+const 已并入往事 = (条: string, 往事文: string): boolean => { const 头 = 开头日期(条); return !!头 && 全部日期文本(往事文).includes(头.日期); };
 
 function 归档挤出(merged: NpcStateCard, 本轮往事: string, 挤出: string[]): void {
-    const 往事已返回 = !!本轮往事.trim();
-    const 旧待 = splitListItems(String(merged[待归档键] ?? ''), EVENT_SEPARATORS);
-    // ── 2026-11-22 修：**"返回了往事" ≠ "并了待归档"** ──
-    //
-    //  以前这里是 `往事已返回 ? [] : 旧待` —— 无条件清空。清空的依据只有"模型返回了往事"，
-    //  而代码无法验证它真把待归档并进去了。模型每轮都返回往事（格式合规、内容却只写自己想到的）
-    //  时，待归档每轮被清空、永远不积压 → 「积压超过 6 条」的兜底**一次都不会触发** → 持续静默丢数据。
-    //
-    //  修法：**按条核对**，只有日期能在**本轮返回的往事**里找到的那几条才算归档过（判据见 已并入往事 的注释）。
-    //  2026-11-29 补强：按「对象：」增量覆盖后，若改核对 `merged['往事']` 整串，旧卡已有同日期的其他对象往事
-    //  会在模型仅更新无关对象时误清空未见过的同日待归档；改核对 `本轮往事` 后彻底杜绝跨对象误清。
-    //
-    //  ⚠ 为什么"按条"不是"整批"：整批太粗 —— 往事命中一条就把其余全清，反而丢得更多。
-    //  ⚠ 为什么不加"片段匹配"：实测会误清不同的事（见 已并入往事 注释）。
+    const 往事已返回 = !!本轮往事.trim(), 旧待 = 拆关系条目(merged[待归档键]);
     const 已归档 = new Set(往事已返回 ? 旧待.filter(条 => 已并入往事(条, 本轮往事)) : []);
-    if (往事已返回 && 旧待.length > 0 && 已归档.size < 旧待.length) {
-        const 没归的 = 旧待.filter(条 => !已归档.has(条));
-        console.warn(`[彼方] 模型返回了「往事」，但 ${没归的.length}/${旧待.length} 条待归档里找不到对应日期 —— 视为未归档, 保留等下一轮(积压超 ${待归档上限} 条后由兜底按原文并入): ${没归的.join(' | ')}`);
-    }
-    let 待 = 往事已返回 ? 旧待.filter(条 => !已归档.has(条)) : 旧待;
-    for (const 条 of 挤出) {
-        if (!待.includes(条))
-            待.push(条);
-    }
+    if (往事已返回 && 旧待.length > 0 && 已归档.size < 旧待.length)
+        console.warn(`[彼方] 模型返回了「往事」，但 ${旧待.length - 已归档.size}/${旧待.length} 条待归档里找不到对应日期 —— 保留等下一轮(超 ${待归档上限} 条兜底并入): ${旧待.filter(条 => !已归档.has(条)).join(' | ')}`);
+    let 待 = 去重追加(往事已返回 ? 旧待.filter(条 => !已归档.has(条)) : [...旧待], 挤出);
     if (待.length > 待归档上限) {
         const 溢出 = 待.slice(0, 待.length - 待归档上限);
         待 = 待.slice(-待归档上限);
-        const 往事条 = splitListItems(String(merged['往事'] ?? ''), EVENT_SEPARATORS);
+        const 往事条 = 拆关系条目(merged['往事']);
         const 空位 = Math.max(0, (上限条数表['往事'] ?? 0) - 往事条.length);
-        // 留较新的溢出(更早的更可能已经不要紧了)
         const 并入 = 空位 > 0 ? 溢出.slice(Math.max(0, 溢出.length - 空位)) : [];
         const 丢弃 = 溢出.slice(0, 溢出.length - 并入.length);
         if (并入.length > 0) {
             merged['往事'] = [...往事条, ...并入].join('；');
-            console.info(`[彼方] 「待归档事件」积压超过 ${待归档上限} 条, ${并入.length} 条按原文并进「往事」: ${并入.join(' | ')}`);
+            console.info(`[彼方] 「待归档事件」积压超 ${待归档上限} 条, ${并入.length} 条按原文并进「往事」: ${并入.join(' | ')}`);
         }
-        if (丢弃.length > 0)
-            console.warn(`[彼方] 「待归档事件」积压且「往事」已满, 丢弃 ${丢弃.length} 条: ${丢弃.join(' | ')}`);
+        if (丢弃.length > 0) console.warn(`[彼方] 「待归档事件」积压且「往事」已满, 丢弃 ${丢弃.length} 条: ${丢弃.join(' | ')}`);
     }
-    if (待.length > 0)
-        merged[待归档键] = 待.join('；');
-    else
-        delete merged[待归档键];
+    if (待.length > 0) merged[待归档键] = 待.join('；'); else delete merged[待归档键];
 }
 
-/** 闭合词表字段：一个合法词都没有时**保留旧值**（旧值也过一遍归一，全非法才算空） */
-function 归一标签(旧值: unknown, 新值: string): string | undefined {
-    const 归一 = 校验标签(新值);
-    if (归一)
-        return 归一;
-    return 校验标签(String(旧值 ?? '')) || undefined;
-}
-
-/** 从一条「往事」里认出开头的「对象名：」；日期开头或纯数字前缀（如 2019-09-21 原始兜底行）返回空串 */
-function 往事对象键(条: string): string {
-    if (以日期开头(条))
-        return '';
+const 往事对象键 = (条: string): string => {
+    if (以日期开头(条)) return '';
     const m = 条.match(/^([^：:；;\n]{1,16})[：:]/);
-    if (!m)
-        return '';
-    const 键 = m[1].trim();
-    return /^\d+$/.test(键) ? '' : 键;
-}
-
-/** 往事「对象：无/删除/空」判定：模型增量写入时显式删除某对象的往事 */
-function 是往事删除体(条: string): boolean {
+    const 键 = m ? m[1].trim() : '';
+    return !键 || /^\d+$/.test(键) ? '' : 键;
+};
+const 是往事删除体 = (条: string): boolean => {
     const 冒号 = 条.search(/[：:]/);
-    if (冒号 < 0)
-        return false;
+    if (冒号 < 0) return false;
     const 正文 = 条.slice(冒号 + 1).trim().replace(/[。！!.]+$/u, '');
     return !正文 || /^(?:无|暂无|删除|已删除|清空)$/.test(正文);
-}
+};
 
-/**
- * 「往事」按对象增量覆盖（upsert）：
- * - 玩家整份写入：以表单为准，直接截断到上限；
- * - 模型增量写入：按「对象：」前缀精准替换旧卡里对应对象的那一条，未提及的对象原样保留；
- *   若本轮返回了带对象前缀的条目，顺手清掉同日期的无前缀原始兜底行（避免溢出原文与归档结论重复占坑）。
- */
 function 合并往事(旧值: unknown, 新值: string, 写入: 写入语义, 上限?: number): string {
-    const 文本 = String(新值 ?? '').trim();
-    if (写入 === '整份')
-        return 上限 ? 截断条目(文本, 上限) : 文本;
-    const 旧条们 = splitListItems(String(旧值 ?? ''), EVENT_SEPARATORS);
-    const 新条们 = splitListItems(文本, EVENT_SEPARATORS);
-    if (新条们.length === 0)
-        return String(旧值 ?? '');
-    if (旧条们.length === 0)
-        return 上限 ? 截断条目(文本, 上限) : 文本;
+    const 文本 = 非空串(新值);
+    if (写入 === '整份') return 上限 ? 截断条目(文本, 上限) : 文本;
+    const 旧条们 = 拆关系条目(旧值), 新条们 = 拆关系条目(文本);
+    if (新条们.length === 0) return String(旧值 ?? '');
+    if (旧条们.length === 0) return 上限 ? 截断条目(文本, 上限) : 文本;
     const 结果 = [...旧条们];
     let 有对象条 = false;
     for (const 新条 of 新条们) {
@@ -578,102 +221,62 @@ function 合并往事(旧值: unknown, 新值: string, 写入: 写入语义, 上
         if (键) {
             有对象条 = true;
             const 索引 = 结果.findIndex(x => 往事对象键(x) === 键);
-            if (是往事删除体(新条)) {
-                if (索引 >= 0)
-                    结果.splice(索引, 1);
-                continue;
-            }
+            if (是往事删除体(新条)) { if (索引 >= 0) 结果.splice(索引, 1); continue; }
             if (索引 >= 0) {
-                const 旧日期们 = 全部日期文本(结果[索引]).sort();
-                const 新条日期们 = 全部日期文本(新条).sort();
-                if (旧日期们.length > 0 && 新条日期们.length > 0 && 新条日期们[0] > 旧日期们[0]) {
-                    console.warn(`[彼方] 「往事」按对象覆盖「${键}」时丢掉了更早日期 ${旧日期们[0]}（新值最早仅到 ${新条日期们[0]}），请确认模型已把旧里程碑合并进新句`);
-                }
+                const 旧日期 = 全部日期文本(结果[索引]).sort(), 新日期 = 全部日期文本(新条).sort();
+                if (旧日期.length > 0 && 新日期.length > 0 && 新日期[0] > 旧日期[0])
+                    console.warn(`[彼方] 「往事」按对象覆盖「${键}」时丢掉了更早日期 ${旧日期[0]}（新值最早仅到 ${新日期[0]}），请确认模型已把旧里程碑合并进新句`);
                 结果[索引] = 新条;
             }
-            else
-                结果.push(新条);
+            else 结果.push(新条);
         }
-        else if (!结果.includes(新条)) {
-            结果.push(新条);
-        }
+        else if (!结果.includes(新条)) 结果.push(新条);
     }
     if (有对象条) {
         const 新日期集 = new Set(全部日期文本(文本));
-        if (新日期集.size > 0) {
-            for (let i = 结果.length - 1; i >= 0; i--) {
-                if (往事对象键(结果[i]))
-                    continue;
-                const 头 = 开头日期(结果[i]);
-                if (头 && 新日期集.has(头.日期))
-                    结果.splice(i, 1);
-            }
+        for (let i = 结果.length - 1; 新日期集.size > 0 && i >= 0; i--) {
+            const 头 = !往事对象键(结果[i]) ? 开头日期(结果[i]) : null;
+            if (头 && 新日期集.has(头.日期)) 结果.splice(i, 1);
         }
     }
-    if (上限 && 结果.length > 上限) {
-        // 优先从最早开始淘汰无「对象：」前缀的旧溢出原始行，绝不让旧兜底行把新写入的「对象：」或最新条目挤掉（彻底阻断归档死循环）
-        for (let i = 0; i < 结果.length && 结果.length > 上限;) {
-            if (!往事对象键(结果[i]))
-                结果.splice(i, 1);
-            else
-                i++;
-        }
+    for (let i = 0; 上限 && i < 结果.length && 结果.length > 上限;) {
+        if (!往事对象键(结果[i])) 结果.splice(i, 1); else i++;
     }
-    const 截断 = 上限 && 结果.length > 上限 ? 结果.slice(0, 上限) : 结果;
-    return 截断.join('；');
+    return (上限 && 结果.length > 上限 ? 结果.slice(0, 上限) : 结果).join('；');
 }
 
-/** 非空新值按字段声明的 合并方式 算出落库值；返回 undefined = 这一格不动（保留旧值） */
 function 按方式合(名: string, 旧值: unknown, 新值: unknown, 语境: 合并语境, 诊断?: 台账诊断): unknown {
     switch (合并方式表[名]) {
         case '追加':
-            // 整份(玩家表单) = 这串就是新的全部; 增量(模型) = 往后追加
             return 语境.写入 === '整份'
                 ? dedupeRecentEvents(String(新值), 剧情今天(语境))
-                : 合并追加(旧值, String(新值), 剧情今天(语境));
+                : 追加合并结果(旧值, String(新值), 剧情今天(语境)).保留.join('；');
         case '台账': {
-            // 整份(玩家表单) = 传回来的就是整本账 → 直接换; 增量(模型) = 只报变动的条目 → 并进去
-            const 台账 = 语境.写入 === '整份'
-                ? 读取台账(新值)
-                : 合并台账(读取台账(旧值), 新值, 语境.剧情时间, 诊断);
+            const 台账 = 语境.写入 === '整份' ? 读取台账(新值) : 合并台账(读取台账(旧值), 新值, 语境.剧情时间, 诊断);
             return 台账.length > 0 ? 台账 : undefined;
         }
         case '词表':
-            return 归一标签(旧值, String(新值));
-        case '按类目':
-            // 生活状态: AI 写的"今天/昨天 HH:mm"先补成剧情日期, 再按类目合并(模型只回一条时另外两类的时刻不能丢),
-            // 最后剥掉「已用/已洗/没吃」这类状态词 —— 判断依据只该是时刻 + 注入时算的"约 N 小时前"(见 生活状态.ts)
-            // 整份(玩家手改)不按类目合并: 玩家写的这一格就是他想要的全部。
-            return 规范化生活状态(语境.写入 === '整份'
-                ? withStoryDate(String(新值).trim(), 语境.剧情时间)
-                : 合并生活状态(旧值, withStoryDate(String(新值).trim(), 语境.剧情时间)));
+            return 校验标签(String(新值)) || 校验标签(String(旧值 ?? '')) || undefined;
+        case '按类目': {
+            const 补日 = withStoryDate(非空串(新值), 语境.剧情时间);
+            return 规范化生活状态(语境.写入 === '整份' ? 补日 : 合并生活状态(旧值, 补日));
+        }
         case '按对象':
-            return 合并往事(旧值, String(新值).trim(), 语境.写入, 上限条数表[名]);
-        case '覆盖':
+            return 合并往事(旧值, 非空串(新值), 语境.写入, 上限条数表[名]);
         default: {
-            let 文本 = String(新值).trim();
-            // 逐条格式校验(2026-11-22: 知情的来源分类)。只管模型增量写入 —— 玩家整份写入是玩家的裁决, 不拦。
-            // 先校验再截断: 被丢弃的条目不占上限名额。
+            let 文本 = 非空串(新值);
             if (条目校验表[名] === '知情来源' && 语境.写入 === '增量') {
-                const 条们 = splitListItems(文本, EVENT_SEPARATORS);
-                const 解析 = 条们.map(条 => ({ 条, 结果: 解析知情条目(条) }));
+                const 解析 = 拆关系条目(文本).map(条 => ({ 条, 结果: 解析知情条目(条) }));
                 const 留下 = 解析.filter(项 => 项.结果.合格).map(项 => 项.条);
                 const 丢弃 = 解析.filter(项 => !项.结果.合格);
-                if (丢弃.length > 0)
-                    console.warn(`[彼方] 「${名}」丢弃 ${丢弃.length} 条格式不合格的条目: ${丢弃.map(项 => `${项.条}（${项.结果.原因}）`).join(' | ')}`);
-                // 一条合格的都没有: 保留旧值(与「恋爱标签」词表同一口径 —— 不因模型写错格式就抹掉旧记录)
-                if (留下.length === 0)
-                    return undefined;
-                if (丢弃.length > 0)
-                    文本 = 留下.join('；');
+                if (丢弃.length > 0) console.warn(`[彼方] 「${名}」丢弃 ${丢弃.length} 条格式不合格的条目: ${丢弃.map(项 => `${项.条}（${项.结果.原因}）`).join(' | ')}`);
+                if (留下.length === 0) return undefined;
+                if (丢弃.length > 0) 文本 = 留下.join('；');
             }
-            // 人际关系禁止混入主角：在截断到 3 人之前先过滤，避免主角占掉有效名额（仅 AI 增量写入时自动过滤，玩家手改不拦）
             if (名 === '人际关系' && 语境.写入 === '增量') {
                 const 过滤后 = 过滤人际主角(文本, 语境.主角名);
-                if (过滤后 !== 文本)
-                    console.info(`[彼方] 「人际关系」自动剔除混入的主角条目`);
-                if (!过滤后)
-                    return undefined;
+                if (过滤后 !== 文本) console.info('[彼方] 「人际关系」自动剔除混入的主角条目');
+                if (!过滤后) return undefined;
                 文本 = 过滤后;
             }
             const 上限 = 上限条数表[名];
@@ -682,21 +285,22 @@ function 按方式合(名: string, 旧值: unknown, 新值: unknown, 语境: 合
     }
 }
 
-/**
- * 合并一张卡。
- *
- * 顺序里带 **必须** 的几条（改顺序会真的坏）：
- *   ① 受孕事件 必须在 一致化生理 之前复制进卡 —— 掷骰要读 merged['受孕事件']，一致化生理会消费掉它；
- *   ② 恋爱闸 必须在"复制恋爱事件入卡"之前 —— 恋爱事件不在 CARD_FIELDS 里，进了卡就没有任何路径会删它；
- *   ③ 一致化生理 在字段合并之后 —— 它要看到合完的字段才谈得上"自洽"。
- *
- * 判定型钩子（受孕事件 / 种族尺度 / 曾用名 / 一致化生理 / 恋爱结算）只在 钩子='全部' 时跑；
- * 清理型（废弃键 / 不该落卡的键 / 生活状态与近期关键事件的自愈归一）两档都跑。
- *
- * **两个写入方走同一个入口**，差别全在交给它的东西上：
- *   AI 路径: 写入='增量'(模型只报有变化的)、空值='跳过'、钩子='全部'、字段们=CARD_FIELDS
- *   玩家手改: 写入='整份'(表单传整格)、空值='删除'、钩子='仅清理'、字段们=CARD_FIELDS + 可手编
- */
+function 维护此前动向(merged: NpcStateCard, 旧在做: string, 旧位置: string, 旧动向时间: string, 当前时间: string): void {
+    const 新在做 = 非空串(merged['当前在做']), 新位置 = 非空串(merged['位置']);
+    if (!旧在做 && 新在做) { if (当前时间) merged[动向时间键] = 当前时间; return; }
+    if (!旧在做 || !新在做 || (新在做 === 旧在做 && (!旧位置 || !新位置 || 新位置 === 旧位置))) return;
+    if (旧动向时间 && 当前时间 && 旧动向时间 === 当前时间) { merged[动向时间键] = 当前时间; return; }
+    const 前缀 = 旧动向时间 && 旧位置 ? `[${旧动向时间} @ ${旧位置}] ` : 旧动向时间 ? `[${旧动向时间}] ` : 旧位置 ? `[${旧位置}] ` : '';
+    const 旧条目 = `${前缀}${旧在做}`;
+    const 历史 = Array.isArray(merged[此前动向键]) ? merged[此前动向键].map((x: unknown) => 非空串(x)).filter(Boolean) : [];
+    const 末条 = 历史[历史.length - 1] ?? '';
+    if (旧动向时间 && (末条.startsWith(`[${旧动向时间}]`) || 末条.startsWith(`[${旧动向时间} @ `))) 历史[历史.length - 1] = 旧条目;
+    else if (末条 !== 旧条目) 历史.push(旧条目);
+    merged[此前动向键] = 历史.slice(-此前动向上限);
+    if (当前时间) merged[动向时间键] = 当前时间; else delete merged[动向时间键];
+}
+
+/** 合并一张卡（顺序契约：受孕事件→一致化生理；恋爱闸→恋爱事件；立场事件无条件删除）。 */
 export function 合并(
     旧卡: NpcStateCard | null | undefined,
     新卡: Record<string, any>,
@@ -705,374 +309,143 @@ export function 合并(
     字段们: readonly string[] = CARD_FIELDS,
 ): NpcStateCard {
     const merged: NpcStateCard = { ...(旧卡 ?? {}) };
-
-    // ==== 清理型: 卡上不该有的键 ====
-    // 废弃键(见 卡字段.ts): 退休字段 + 当年就地 delete 的那几个, 一次清干净
-    for (const 废弃 of 废弃键)
-        delete merged[废弃];
-    // ── 运行时/临时键：**从角色表派生**（2026-11-20 C4，需求方 #478）──
-    //
-    //  原来这里是一行字面量 `delete merged['人设参考']`。
-    //  它删的是"AI 误回写的临时载荷" —— 与 `快照.ts` 删是**同一语义**（不入库），
-    //  而那边早就在 C10 里改成读表了，这里一直是 C10 的**唯一漏网**。
-    //
-    //  补上之后，"新增一个临时键只改 `卡字段.ts` 一行"才真的成立：
-    //  快照 / 轨迹 / 发模型 / 合并清理**四处自动跟上**。
-    //
-    //  ⚠ 只删 `持久化 === false` 的 —— 普通状态字段一个都不许碰。
-    for (const 临时 of 不进快照的键())
-        delete merged[临时];
-    // 旧字段名迁移(批2·B1): 改名 + 搬值 + 清旧键。放在"清理型"这一档而不是读取路径里,
-    // 是因为**写回也要干净** —— 只在读时兜底的话, 旧键会一直留在卡上, 每次写快照都带着它(V6 的体积)。
-    // 读取路径(快照.ts 的 成数据)另有一处同样的兜底, 两处都调同一个 迁移旧字段名。
-    //
-    // ⚠️ **新卡里也可能带旧名**(批2 探针发现的真缺陷):
-    //   - 模型偶发返回旧字段名(它记得旧提示词)
-    //   - **导入旧备份**走的是 写入='整份', 载荷里就是旧名
-    // 只迁 `merged`(旧卡) 的话, 新卡里的旧名**不在 `字段们` 循环里**(CARD_FIELDS 只有新名)
-    // → 值被 `delete merged[废弃]` 之后的清理逻辑漏掉, 然后旧键在最后也被清 → **值直接丢失**。
-    // 所以先把新卡也过一遍迁移, 让新卡的旧名变成新名, 后面字段循环才认得它。
-    {
-        const 迁移后 = 迁移旧字段名(merged);
-        if (迁移后 !== merged) {
-            for (const 键 of Object.keys(merged))
-                delete merged[键];
-            Object.assign(merged, 迁移后);
-        }
+    for (const 废弃 of 废弃键) delete merged[废弃];
+    for (const 临时 of 不进快照的键()) delete merged[临时];
+    const 迁移后 = 迁移旧字段名(merged);
+    if (迁移后 !== merged) {
+        for (const 键 of Object.keys(merged)) delete merged[键];
+        Object.assign(merged, 迁移后);
     }
     const 迁过的新卡 = 迁移旧字段名(新卡) ?? 新卡;
-    // 增量更新前记录旧动向快照，供逐字段合并后维护「此前动向」滚动历史
-    const 旧在做 = String(merged['当前在做'] ?? '').trim();
-    const 旧位置 = String(merged['位置'] ?? '').trim();
-    const 旧动向时间 = String(merged[动向时间键] ?? '').trim();
+    const 旧在做 = 非空串(merged['当前在做']), 旧位置 = 非空串(merged['位置']), 旧动向时间 = 非空串(merged[动向时间键]);
 
-    // ==== 开关闸: 关掉的功能不推进、也不吃模型返回的字段(数据留着, 重开再接着走) ====
     const AI路径 = 语境.钩子 === '全部';
     const 生理字段 = new Set(字段分组表['生理'] ?? []);
     const 恋爱字段 = new Set(字段分组表['恋爱'] ?? []);
     const 生理关 = AI路径 && !!语境.生理关闭;
     const 恋爱关 = AI路径 && !是恋爱对象(merged);
-    const 丢弃: string[] = [];
-    /** 本轮被 FIFO 挤出、要进「待归档事件」的旧事件(2026-11-22) */
-    const 本轮挤出: string[] = [];
-    /** 玩家锁住的字段(2026-11-22): 只挡模型增量写入, 玩家整份写入就是在改它 */
+    const 丢弃: string[] = [], 本轮挤出: string[] = [], 锁拦下: string[] = [];
     const 锁住 = 语境.写入 === '增量' ? new Set(已锁字段(merged)) : new Set<string>();
-    const 锁拦下: string[] = [];
 
-    // ==== 逐字段: 怎么合由 合并方式 决定 ====
     for (const 名 of 字段们) {
-        if (生理关 && 生理字段.has(名)) {
-            丢弃.push(名);
-            continue;
-        }
-        if (恋爱关 && 恋爱字段.has(名)) {
-            丢弃.push(名);
-            continue;
-        }
-        // 补日期在最前: 下面的「保留」与「挤出」两处都用这一份, 不会一处有日期一处没有
+        if ((生理关 && 生理字段.has(名)) || (恋爱关 && 恋爱字段.has(名))) { 丢弃.push(名); continue; }
         const 新值 = 条目补日期(名, 迁过的新卡?.[名], 语境);
         if (锁住.has(名)) {
-            if (新值 !== undefined && 新值 !== null && String(新值).trim() && String(新值).trim() !== String(merged[名] ?? '').trim())
-                锁拦下.push(名);
+            if (新值 !== undefined && 新值 !== null && 非空串(新值) && 非空串(新值) !== 非空串(merged[名])) 锁拦下.push(名);
             continue;
         }
         const 方式 = 合并方式表[名];
-        // 这一格"没给": 两条路径都不动它(模型没写 = 沿用旧值; 玩家表单没带这一格 = 不改)
         if (新值 === undefined || 新值 === null) {
-            // 例外: 台账是**自愈型**字段 —— 旧卡里可能还是旧格式字符串(读取台账 负责迁移成 T1,
-            // 整句"无"会落成空账), 每次合并都过一遍, 否则那一串会一直以字符串形态躺在卡上,
-            // 而注入侧读的是台账数组。旧值也没有时不写空数组(不给每张卡新增一个恒空的字段)。
             if (方式 === '台账' && merged[名] !== undefined)
                 merged[名] = 合并台账(读取台账(merged[名]), undefined, 语境.剧情时间, 诊断);
             continue;
         }
-        // 这一格"给了但是空的": 按 空值 语义删掉或当没给（声明了 允许AI清空 的字段在模型显式返回空串时同样删掉旧值）
         if (是显式空(名, 新值)) {
-            if (语境.空值 === '删除' || 允许AI清空字段.includes(名))
-                delete merged[名];
+            if (语境.空值 === '删除' || 允许AI清空字段.includes(名)) delete merged[名];
             continue;
         }
-        // 挤出归档: 在旧值被覆盖之前算出会被 FIFO 挤掉的那几条(只管模型增量 —— 玩家手删是有意的)
         if (语境.写入 === '增量' && 挤出归档字段.includes(名))
             本轮挤出.push(...追加合并结果(merged[名], String(新值), 剧情今天(语境)).挤出);
         const 值 = 按方式合(名, merged[名], 新值, 语境, 诊断);
-        if (值 !== undefined)
-            merged[名] = 值;
+        if (值 !== undefined) merged[名] = 值;
     }
-    if (锁拦下.length > 0)
-        console.info(`[彼方] 玩家锁定的字段本轮不接受模型改写: ${锁拦下.join('、')}`);
+    if (锁拦下.length > 0) console.info(`[彼方] 玩家锁定的字段本轮不接受模型改写: ${锁拦下.join('、')}`);
     if (语境.写入 === '增量') {
         const 本轮往事 = typeof 迁过的新卡?.['往事'] === 'string' ? 迁过的新卡['往事'] : '';
-        if (本轮往事.trim() || 本轮挤出.length > 0 || merged[待归档键] !== undefined)
-            归档挤出(merged, 本轮往事, 本轮挤出);
-
-        const 新在做 = String(merged['当前在做'] ?? '').trim();
-        const 新位置 = String(merged['位置'] ?? '').trim();
-        const 当前时间 = String(语境.剧情时间 ?? '').trim();
-        if (!旧在做 && 新在做) {
-            if (当前时间)
-                merged[动向时间键] = 当前时间;
-        }
-        else if (旧在做 && 新在做 && (新在做 !== 旧在做 || (旧位置 && 新位置 && 新位置 !== 旧位置))) {
-            if (旧动向时间 && 当前时间 && 旧动向时间 === 当前时间) {
-                merged[动向时间键] = 当前时间;
-            }
-            else {
-                let 旧条目: string;
-                if (旧动向时间 && 旧位置)
-                    旧条目 = `[${旧动向时间} @ ${旧位置}] ${旧在做}`;
-                else if (旧动向时间)
-                    旧条目 = `[${旧动向时间}] ${旧在做}`;
-                else if (旧位置)
-                    旧条目 = `[${旧位置}] ${旧在做}`;
-                else
-                    旧条目 = 旧在做;
-
-                const 历史 = Array.isArray(merged[此前动向键])
-                    ? merged[此前动向键].map((x: unknown) => String(x ?? '').trim()).filter(Boolean)
-                    : [];
-                const 末条 = 历史[历史.length - 1] ?? '';
-                if (旧动向时间 && (末条.startsWith(`[${旧动向时间}]`) || 末条.startsWith(`[${旧动向时间} @ `)))
-                    历史[历史.length - 1] = 旧条目;
-                else if (末条 !== 旧条目)
-                    历史.push(旧条目);
-                merged[此前动向键] = 历史.slice(-此前动向上限);
-
-                if (当前时间)
-                    merged[动向时间键] = 当前时间;
-                else
-                    delete merged[动向时间键];
-            }
-        }
+        if (本轮往事.trim() || 本轮挤出.length > 0 || merged[待归档键] !== undefined) 归档挤出(merged, 本轮往事, 本轮挤出);
+        维护此前动向(merged, 旧在做, 旧位置, 旧动向时间, 非空串(语境.剧情时间));
     }
 
-    // ==== 清理型: 沿用下来的值也自愈一遍（AI 这轮没返回也照样跑） ====
-    // 旧卡里可能还带着"已洗/没吃"这类状态词、或同一天两条近义事件 —— 每次合并都清一次。
+    // 清理型自愈（两档都跑）
     if (typeof merged['生活状态'] === 'string' && merged['生活状态'].trim())
         merged['生活状态'] = 规范化生活状态(withStoryDate(merged['生活状态'], 语境.剧情时间));
-    if (merged['近期关键事件'])
-        merged['近期关键事件'] = dedupeRecentEvents(merged['近期关键事件'], 剧情今天(语境));
+    if (merged['近期关键事件']) merged['近期关键事件'] = dedupeRecentEvents(merged['近期关键事件'], 剧情今天(语境));
     if (语境.写入 === '增量' && typeof merged['人际关系'] === 'string' && merged['人际关系'].trim()) {
         const 清理人际 = 过滤人际主角(merged['人际关系'], 语境.主角名);
-        if (!清理人际)
-            delete merged['人际关系'];
-        else if (清理人际 !== merged['人际关系'])
-            merged['人际关系'] = 清理人际;
+        if (!清理人际) delete merged['人际关系'];
+        else if (清理人际 !== merged['人际关系']) merged['人际关系'] = 清理人际;
     }
 
-    // ==== 「取消恋爱标记」→ 立场重置（P10，2026-11-26 需求位 01:00 裁定）====
-    //
-    // ⚠ **必须在 `钩子 !== '全部'` 那个提前 return 之前** —— 这是本批第二个结构性错：
-    //
-    //   真实的"取消标记"走**玩家路径**（`数据变更.ts:233` 的 `套用草稿`：
-    //   `写入: '整份'` / `空值: '删除'` / **`钩子: '仅清理'`**）。
-    //   我第一版把它放在 `if (语境.钩子 === '全部')` 块里 → **玩家取消标记时永远跑不到**。
-    //   而 AI 路径的 `空值: '跳过'` 又不会删掉旧值（`merged['恋爱对象']` 仍是 `'是'`），
-    //   所以"取消"这件事**只可能从玩家路径发生** —— 那这条判断就只能在提前 return 之前。
-    //
-    // ── 为什么必须做这一条 ──
-    //
-    //  取消标记后互斥闸放开、立场列**恢复注入**，而它用的是**冻结的旧值** ——
-    //  那个值可能是"三年前她还是恋人时的立场"，正是设计要避免的东西。
-    //  不做 = 留一个**已知错误行为**。
-    //
-    // ── 为什么是"重置成初始 50 + 待重判"，而不是"从好感阶段映射" ──
-    //
-    //  映射会让用户**刚否定掉的那段关系**换个名字写回去（详见 `方案-对主角立场-v2.md`）。
-    //  「待重判」= 从初始值重新开始，靠**报事件**重建 —— 不是让 AI 直接报档名。
-    //
-    // ── ⚠ 为什么判「新卡有没有提这个键」而不是判 `merged` ──
-    //
-    //  · 判 `merged`：它在 AI 路径下永远是旧值（`空值: '跳过'`）→ **永远看不到取消**。
-    //  · 判"新卡值 !== '是'"：任何**没带这个键**的更新都会被当成取消
-    //    （"恋爱对象只报立场事件"这种调用会把值重置掉）。
-    //  ⇒ 只有"新卡**显式带了这个键**、且值不是「是」"才是取消。
-    {
-        const 曾是恋爱 = 是恋爱对象(旧卡);
-        const 新卡提了 = !!新卡 && typeof 新卡 === 'object' && Object.hasOwn(新卡, '恋爱对象');
-        const 现是恋爱 = 是恋爱对象(merged);
-        if (曾是恋爱 && 新卡提了 && !现是恋爱) {
-            merged[立场值键] = 立场格式数值(初始立场值);
-            merged[立场档键] = 立场推算档(初始立场值);
-            merged[立场待重判键] = '是';
-            // 两条日期基准一并清掉：它们描述的是"旧那段关系"，对重置后的值没有意义
-            delete merged[立场基准日期键];
-            delete merged[立场上次互动日期键];
-            delete merged[立场日涨键];
-            console.info(`[彼方] ${merged['曾用名'] || ''} 取消了恋爱标记 → 立场重置为 ${初始立场值}（路人），已标记「待重判」`);
-        }
+    // 取消恋爱标记 → 立场重置（必须在 钩子 !== '全部' 提前 return 之前）
+    if (是恋爱对象(旧卡) && !!新卡 && typeof 新卡 === 'object' && Object.hasOwn(新卡, '恋爱对象') && !是恋爱对象(merged)) {
+        merged[立场值键] = 立场格式数值(初始立场值);
+        merged[立场档键] = 立场推算档(初始立场值);
+        merged[立场待重判键] = '是';
+        delete merged[立场基准日期键]; delete merged[立场上次互动日期键]; delete merged[立场日涨键];
+        console.info(`[彼方] ${merged['曾用名'] || ''} 取消了恋爱标记 → 立场重置为 ${初始立场值}（路人），已标记「待重判」`);
     }
 
-    if (语境.钩子 !== '全部')
-        return merged;
-    // ==== 判定型钩子: 只有 AI 路径跑 ====
-    // 受孕事件: AI 报告的结构化对象(时间/对象/方式/防护/次数)或事件数组, 整块覆盖; 未报告则保留旧值
+    if (语境.钩子 !== '全部') return merged;
+
+    // 判定型钩子（仅 AI 路径）
     let 本次有新受孕事件 = false;
     const 事件更新 = 新卡?.['受孕事件'];
-    const 事件合法 = !!事件更新 && typeof 事件更新 === 'object'
-        && (!Array.isArray(事件更新) || 事件更新.some(item => item && typeof item === 'object' && !Array.isArray(item)));
-    // 生理关着时既不判定也不留载荷: 受孕事件只由 一致化生理 消费删除, 跳过它就会把这个临时键
-    // 一路带进快照(快照只防御性清理 恋爱事件)。所以关闭时直接丢掉, 不复制进卡。
-    if (事件合法 && !生理关) {
-        merged['受孕事件'] = _.cloneDeep(事件更新);
-        本次有新受孕事件 = true;
-    }
-    if (生理关)
-        delete merged['受孕事件'];
-    // 种族时间尺度(「孕程周数」「哺乳期月数」): AI 按 NPC 种族/世界书设定填写, 只接受范围内的正整数。
-    // 非法/缺失一律**保留原值**并告警——缺数字时彼方没有依据, 下游按"不推断、不改写"处理, 绝不默认人类。
+    const 事件合法 = !!事件更新 && typeof 事件更新 === 'object' && (!Array.isArray(事件更新) || 事件更新.some(x => x && typeof x === 'object' && !Array.isArray(x)));
+    if (事件合法 && !生理关) { merged['受孕事件'] = _.cloneDeep(事件更新); 本次有新受孕事件 = true; }
+    if (生理关) delete merged['受孕事件'];
     for (const scaleField of RACE_SCALE_FIELDS) {
         const rawScale = 新卡?.[scaleField];
-        if (rawScale === undefined)
-            continue;
+        if (rawScale === undefined) continue;
         const normalized = normalizeRaceScale(scaleField, rawScale);
-        if (normalized === null) {
-            console.warn(`[彼方] ${merged['曾用名'] || ''} 「${scaleField}」取值不合法(${rawScale}), 已忽略并保留原值`);
-            continue;
-        }
-        merged[scaleField] = normalized;
+        if (normalized === null) console.warn(`[彼方] ${merged['曾用名'] || ''} 「${scaleField}」取值不合法(${rawScale}), 已忽略并保留原值`);
+        else merged[scaleField] = normalized;
     }
-    // 曾用名: AI 在改名时标注的旧名(如"林姐"其实是"林淑仪"), 保留供彼方识别与合并
-    if (typeof 新卡?.['曾用名'] === 'string' && 新卡['曾用名'].trim())
-        merged['曾用名'] = 新卡['曾用名'].trim();
-    // 主动交汇: 逐轮现报、绝不沿用旧轮次粘连
+    if (typeof 新卡?.['曾用名'] === 'string' && 新卡['曾用名'].trim()) merged['曾用名'] = 新卡['曾用名'].trim();
     delete merged[主动交汇键];
-    if (typeof 新卡?.[主动交汇键] === 'string' && 新卡[主动交汇键].trim())
-        merged[主动交汇键] = 新卡[主动交汇键].trim();
-    // 生理一致性(周期长度/受孕判定/孕期-周期互校/怀孕知晓/阶段名/生理周期日期)全部收进 生理规则.ts:
-    // 这里只负责"字段怎么合", 不负责"合完是否自洽"。
+    if (typeof 新卡?.[主动交汇键] === 'string' && 新卡[主动交汇键].trim()) merged[主动交汇键] = 新卡[主动交汇键].trim();
+
     if (生理关) {
-        if (丢弃.length > 0)
-            console.info(`[彼方] ${merged['曾用名'] || ''} 生理监测已关闭: 本轮丢弃 ${丢弃.length} 个生理字段(数据仍在卡上, 重开开关继续)`);
+        if (丢弃.length > 0) console.info(`[彼方] ${merged['曾用名'] || ''} 生理监测已关闭: 本轮丢弃 ${丢弃.length} 个生理字段(数据仍在卡上, 重开开关继续)`);
     }
-    else {
-        一致化生理({ 卡: merged, 旧卡, 剧情时间: 语境.剧情时间, 本轮更新: 新卡, 本次有新受孕事件 });
-    }
-    // ==== 恋爱子系统(标记即开关: 没有 恋爱对象="是" 的卡一个字段都不碰) ====
-    // 一整块自包含代码: 只读写恋爱字段, 与上面的生理块零字段交集, 所以放末尾没有任何顺序顾虑。
-    // **闸必须在"复制恋爱事件入卡"之前**: 恋爱事件不在 CARD_FIELDS 里, 上面的字段循环不管它——
-    // 一旦进了卡就没有任何路径会删它, 会随每份快照一路膨胀。未标记时连复制都不做。
-    //
-    // ⚠ P10（2026-11-26）：判据改走 `是恋爱对象` 唯一构造点（原来这里是内联的同一个判据）。
+    else 一致化生理({ 卡: merged, 旧卡, 剧情时间: 语境.剧情时间, 本轮更新: 新卡, 本次有新受孕事件 });
+
+    // 恋爱子系统（闸在复制事件之前）
     if (是恋爱对象(merged)) {
-        const 恋爱事件 = 新卡?.['恋爱事件'];
-        const 事件数组 = Array.isArray(恋爱事件)
-            ? 恋爱事件.filter(item => item && typeof item === 'object' && !Array.isArray(item))
-            : (恋爱事件 && typeof 恋爱事件 === 'object' ? [恋爱事件] : []);
-        if (事件数组.length > 0)
-            merged['恋爱事件'] = _.cloneDeep(事件数组);
-        else if (恋爱事件 !== undefined && 恋爱事件 !== null)
-            console.warn(`[彼方] ${merged['曾用名'] || ''} 「恋爱事件」形态不合法(应为事件数组), 已忽略`);
-        // 情感倾向: 只在开局窗口还开着、卡上还没有倾向(或只是惰性补齐的"常规")时接受 AI 按人设报的值;
-        // 玩家在开局对话框里选过的不会被覆盖(对话框选了就不是空, 且选"手动"会关窗)
-        //
-        // ⚠ 2026-11-22（需求方 #767 P2-2）：这里原来是 `情感倾向表[AI倾向]` ——
-        //   经**原型链**，`'constructor'` / `'toString'` / `'__proto__'` / `'hasOwnProperty'`
-        //   都返回 truthy → 放行 → 写进卡 → 下一轮 `折算事件` 拿
-        //   `情感倾向表['constructor'].敏感度` = undefined → 变化量 NaN → 污染好感/情欲值。
-        //   与 `恋爱规则.提取情感倾向改写` 是**同一个洞的两处**，必须一起改。
-        //   现在统一走 `是合法情感倾向`（`Object.hasOwn`）—— 判据钉住全库不再有
-        //   `情感倾向表[` 的下标查值。
-        const AI倾向 = String(新卡?.['情感倾向'] ?? '').trim();
-        const 卡倾向 = String(merged['情感倾向'] ?? '').trim();
+        const 恋爱事件 = 新卡?.['恋爱事件'], 事件数组 = 提取事件数组(恋爱事件);
+        if (事件数组.length > 0) merged['恋爱事件'] = _.cloneDeep(事件数组);
+        else if (恋爱事件 !== undefined && 恋爱事件 !== null) console.warn(`[彼方] ${merged['曾用名'] || ''} 「恋爱事件」形态不合法(应为事件数组), 已忽略`);
+        const AI倾向 = 非空串(新卡?.['情感倾向']), 卡倾向 = 非空串(merged['情感倾向']);
         if (AI倾向 && 是合法情感倾向(AI倾向) && String(merged['恋爱开局'] ?? '').trim() !== '是' && (!卡倾向 || 卡倾向 === '常规'))
             merged['情感倾向'] = AI倾向;
-        // 结算(纯函数返回补丁): 逐条折算 → 单轮上限只夹涨 → 时间回落 → 夹0-100 → 情欲地板 → 阶段重算 → 恋爱动向
         Object.assign(merged, 应用恋爱回合(merged, merged['恋爱事件'] ?? [], 语境.剧情时间));
-        // 「恋爱标签」的**新值**由字段循环按 合并方式='词表' 归一; 这里只管"本轮没报"的那一半:
-        // 沿用下来的旧值也过一遍归一(见 §3.7 v7: 归一化后为空不当清空, 但旧值本身全非法就不该留着)
         const 标签本轮 = typeof 新卡?.['恋爱标签'] === 'string' ? 新卡['恋爱标签'].trim() : '';
         if (!标签本轮 && merged['恋爱标签'] !== undefined) {
             const 归一 = 校验标签(String(merged['恋爱标签'] ?? ''));
-            if (归一)
-                merged['恋爱标签'] = 归一;
-            else
-                delete merged['恋爱标签'];
+            if (归一) merged['恋爱标签'] = 归一; else delete merged['恋爱标签'];
         }
-        delete merged['恋爱事件']; // 消费后删除, 永不落盘(照 受孕事件)
+        delete merged['恋爱事件'];
     }
-    else if (新卡?.['恋爱事件'] !== undefined && 新卡['恋爱事件'] !== null) {
+    else if (新卡?.['恋爱事件'] !== undefined && 新卡['恋爱事件'] !== null)
         console.warn(`[彼方] ${merged['曾用名'] || ''} 未标记为恋爱对象却返回了「恋爱事件」, 已忽略`);
-    }
 
-    // ==== 立场子系统（P10，2026-11-26）====
-    //
-    // ── 为什么放在恋爱块**之后**、且**不在它的 else 分支里** ──
-    //
-    //  立场与恋爱是**互斥**的（恋爱对象不生成立场列），但**互斥不等于可以跳过消费**：
-    //
-    //    · 恋爱对象：立场**不结算**，但 `立场事件` 这个临时载荷**必须删掉** ——
-    //      它不在 `CARD_FIELDS` 里，字段循环不管它；一旦进了卡，
-    //      **没有任何路径会删它**，会随每份快照**线性膨胀**（任务单 §二·3 的同一个机理）。
-    //    · 非恋爱对象：正常结算。
-    //
-    //  ⇒ 所以这里用 `if/else` 结构，**两个分支都 `delete`**。
-    //
-    // ── ⚠ 为什么必须在"字段循环"之后 ──
-    //
-    //  `立场值/立场档/…` 都是隐藏键（不在 `CARD_FIELDS`），字段循环不碰它们；
-    //  但它们**要读 `merged` 上的旧值**来算增量 —— 所以必须在字段循环把本轮新值合进去之后。
-    if (语境.钩子 === '全部') {
-        const 立场诊断 = 语境.立场诊断 ?? 新建立场诊断();
-        if (是恋爱对象(merged)) {
-            // 恋爱对象：立场列停发（注入侧有闸），卡上值**原地保留**；本轮报的立场事件直接丢弃
-            if (新卡?.['立场事件'] !== undefined && 新卡['立场事件'] !== null)
-                console.warn(`[彼方] ${merged['曾用名'] || ''} 是恋爱对象却返回了「立场事件」, 已忽略（互斥：恋爱对象的距离由好感阶段表达）`);
-        }
-        else {
-            const 立场事件 = 新卡?.['立场事件'];
-            const 事件数组 = Array.isArray(立场事件)
-                ? 立场事件.filter(item => item && typeof item === 'object' && !Array.isArray(item))
-                : (立场事件 && typeof 立场事件 === 'object' ? [立场事件] : []);
-            if (立场事件 !== undefined && 立场事件 !== null && 事件数组.length === 0) {
-                if (!Array.isArray(立场事件) || 立场事件.length > 0)
-                    立场诊断.非法丢弃 = (立场诊断.非法丢弃 ?? 0) + 1;
-                console.warn(`[彼方] ${merged['曾用名'] || ''} 「立场事件」形态不合法(应为事件数组), 已忽略`);
-            }
-            // ⚠ **必须先复制进 `merged` 再交给结算** —— 与恋爱事件同一个理由：
-            //   `应用立场回合` 读的是"卡上已有的值"，而事件列表是**本轮载荷**。
-            //   直接把 `事件数组` 传进去也对，但那样 `merged['立场事件']` 永远不存在，
-            //   下面那行 `delete` 就成了**死代码** —— 而它本来是"消费后必删"的护栏。
-            //   复制进来之后，`delete` 才真的在防"临时载荷落盘"（M16 的变异才红）。
-            if (事件数组.length > 0)
-                merged['立场事件'] = _.cloneDeep(事件数组);
-            const { 补丁, 清空 } = 应用立场回合(merged, 事件数组, 语境.剧情时间, 立场诊断);
-            Object.assign(merged, 补丁);
-            for (const 键 of 清空) delete merged[键];
-            // 本轮真报了事件 → 清掉「待重判」标记（它是"取消恋爱标记后必须重报一次"的催办）
-            if (事件数组.length > 0)
-                delete merged[立场待重判键];
-        }
-        if (立场诊断.其它计数 > 0 || 立场诊断.表外类型.length > 0) {
-            console.info(`[彼方] NPC「${merged['曾用名'] || ''}」立场事件：其它 ${立场诊断.其它计数} 条`
-                + `${立场诊断.表外类型.length ? `, 表外类型 ${立场诊断.表外类型.join('/')}` : ''}`);
-        }
+    // 立场子系统（与恋爱互斥；临时载荷无条件删除）
+    const 立场诊断 = 语境.立场诊断 ?? 新建立场诊断();
+    if (是恋爱对象(merged)) {
+        if (新卡?.['立场事件'] !== undefined && 新卡['立场事件'] !== null)
+            console.warn(`[彼方] ${merged['曾用名'] || ''} 是恋爱对象却返回了「立场事件」, 已忽略（互斥：恋爱对象的距离由好感阶段表达）`);
     }
-    // **无条件删除**：无论是恋爱对象、还是钩子档位不是'全部'，这个临时载荷都不许落盘。
-    // ⚠ 它不在 `CARD_FIELDS` 里 → 字段循环不管它 → 一旦留下，**没有任何路径会删它**，
-    //    会随每份快照**线性膨胀**（任务单 §二·3）。
+    else {
+        const 立场事件 = 新卡?.['立场事件'], 事件数组 = 提取事件数组(立场事件);
+        if (立场事件 !== undefined && 立场事件 !== null && 事件数组.length === 0) {
+            if (!Array.isArray(立场事件) || 立场事件.length > 0) 立场诊断.非法丢弃 = (立场诊断.非法丢弃 ?? 0) + 1;
+            console.warn(`[彼方] ${merged['曾用名'] || ''} 「立场事件」形态不合法(应为事件数组), 已忽略`);
+        }
+        if (事件数组.length > 0) merged['立场事件'] = _.cloneDeep(事件数组);
+        const { 补丁, 清空 } = 应用立场回合(merged, 事件数组, 语境.剧情时间, 立场诊断);
+        Object.assign(merged, 补丁);
+        for (const 键 of 清空) delete merged[键];
+        if (事件数组.length > 0) delete merged[立场待重判键];
+    }
+    if (立场诊断.其它计数 > 0 || 立场诊断.表外类型.length > 0)
+        console.info(`[彼方] NPC「${merged['曾用名'] || ''}」立场事件：其它 ${立场诊断.其它计数} 条${立场诊断.表外类型.length ? `, 表外类型 ${立场诊断.表外类型.join('/')}` : ''}`);
     delete merged['立场事件'];
 
     merged['最后更新'] = Date.now();
-    // 批2·B2: 逐 NPC 的剧情时刻(不是现实时间戳, 也不是给模型看的字段) —— 由代码维护。
-    // 写在这里而不是让模型返回: 它是"这一轮更新把该 NPC 推到了哪个剧情时刻"的事实,
-    // 模型没有可靠口径(它只看得到最近 N 条回复), 由代码从本轮剧情时间取更准。
     if (语境.剧情时间) {
-        // 语境.剧情时间 是 "开始 至 结束" 或单个时刻; 取结束端(与批1 的跨度口径一致)
-        //
-        // ⚠ 2026-11-20：这里原来是**私有副本** `split(/\s*(?:至|到|~)\s*/)` —— 缺 `—` / `－`。
-        //   模型用破折号转写"至"时（如 `0137-06-12 06:30 — 0137-06-13 08:00`），
-        //   那个 split 切不开 → 结束 = **整串** → `最后剧情时刻` 被塞进一整串文本。
-        //   验收侧实测确认过：这是**静默字段污染**，不报错。
-        //
-        //   现在改用 `剧情日期.ts` 的唯一口径（`/至|到|~|—|－/`）。
-        //   对 至/到/~ 三种输入产物逐字节不变；对 —/－ 从错变对。
         const 结束 = 区间末(语境.剧情时间);
-        if (结束)
-            merged['最后剧情时刻'] = 结束;
+        if (结束) merged['最后剧情时刻'] = 结束;
     }
     return merged;
 }
-
 
 export { 迁移旧字段名 };
