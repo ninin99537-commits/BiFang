@@ -256,17 +256,15 @@ const 当前页名 = computed(() => tabs.find(item => item.key === tab.value)?.l
 // 更新状态机
 const 运行状态 = ref<'idle' | 'running' | 'ok' | 'err'>('idle'), 已用秒 = ref(0);
 const 上次摘要 = ref({ 楼层: '', 人数: 0, 用时: 0 });
-let 运行起点 = 0, 秒表定时器: number | null = null, 回落定时器: number | null = null, 本轮出错 = false, 本轮中断 = false;
+let 运行起点 = 0, 秒表定时器: number | null = null, 回落定时器: number | null = null, 本轮中断 = false;
 const 停秒表 = () => { if (秒表定时器 !== null) window.clearInterval(秒表定时器); 秒表定时器 = null; };
 const 停回落 = () => { if (回落定时器 !== null) window.clearTimeout(回落定时器); 回落定时器 = null; };
-watch(() => debugLog.value, 日志 => { if (运行状态.value === 'running' && 日志?.error) 本轮出错 = true; });
 watch(updatingActive, active => {
   停回落();
   if (active) {
     运行状态.value = 'running';
     运行起点 = Date.now();
     已用秒.value = 0;
-    本轮出错 = false;
     本轮中断 = false;
     停秒表();
     秒表定时器 = window.setInterval(() => { 已用秒.value = Math.round((Date.now() - 运行起点) / 100) / 10; }, 200);
@@ -277,7 +275,7 @@ watch(updatingActive, active => {
   const 日志 = debugLog.value;
   本轮中断 = (日志?.备注 ?? []).some(行 => /中断/.test(行));
   if (本轮中断) { 运行状态.value = 'idle'; return; }
-  if (本轮出错) { 运行状态.value = 'err'; return; }
+  if (日志?.error) { 运行状态.value = 'err'; return; }
   上次摘要.value = {
     楼层: 日志?.replyIds?.length ? `第 ${日志.replyIds[日志.replyIds.length - 1]} 楼` : '',
     人数: 日志?.updatedNpcs?.length ?? 0,
