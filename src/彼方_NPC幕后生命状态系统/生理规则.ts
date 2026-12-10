@@ -447,7 +447,7 @@ function 一致化生理(参数: {
             const stage = cycleStageName(+dayOnly[1], lockedLen);
             const oldStage = finalPhy.match(CYCLE_STAGE_PREFIX_RE)?.[1] ?? '';
             卡['生理周期'] = oldStage ? finalPhy.replace(CYCLE_STAGE_PREFIX_RE, `${stage} `) : `${stage} ${finalPhy}`;
-            if (oldStage && oldStage !== stage && typeof 卡['周期影响'] === 'string' && 卡['周期影响'].includes(oldStage)) {
+            if (oldStage && oldStage !== stage && typeof 卡['周期影响'] === 'string' && 卡['周期影响'].trim() && (卡['周期影响'].includes(oldStage) || !String(本轮更新?.['周期影响'] ?? '').trim())) {
                 卡['周期影响'] = CYCLE_STAGE_INFLUENCE[stage];
                 console.warn(`[彼方] ${卡['曾用名'] || ''} 生理周期阶段被修正(${oldStage}→${stage}), "周期影响"已同步替换`);
             }

@@ -230,7 +230,9 @@ export function 应用立场回合(
     let 衰减扣 = 0;
     if (本轮日期ts !== null && 基准ts !== null && !有事件 && 起点值 === null) {
         const 上次raw = String(卡?.[立场上次互动日期键] ?? '').trim();
-        const 上次序 = 日序自时间戳(上次raw ? parseStoryTime(上次raw) : null);
+        const 原上次序 = 日序自时间戳(上次raw ? parseStoryTime(上次raw) : null);
+        const 提及序 = 日序自时间戳(parseStoryTime(String(卡?.['最后提及日期'] ?? '').trim()));
+        const 上次序 = 原上次序 !== null && 提及序 !== null ? Math.max(原上次序, 提及序) : 原上次序;
         if (上次序 !== null) {
             const 本轮闲置 = Math.max(0, (日差序(本轮日期ts, 上次序) ?? 0) - 立场衰减起算天数);
             const 上轮闲置 = Math.max(0, (日差序(基准ts, 上次序) ?? 0) - 立场衰减起算天数);
@@ -255,7 +257,9 @@ export function 渲染立场(卡: Record<string, any> | null | undefined, 剧情
     if (!档) return '';
     const 上次raw = String(卡?.[立场上次互动日期键] ?? '').trim();
     if (!上次raw) return 档;
-    const 上次序 = 日序自时间戳(parseStoryTime(上次raw));
+    const 原上次序 = 日序自时间戳(parseStoryTime(上次raw));
+    const 提及序 = 日序自时间戳(parseStoryTime(String(卡?.['最后提及日期'] ?? '').trim()));
+    const 上次序 = 原上次序 !== null && 提及序 !== null ? Math.max(原上次序, 提及序) : 原上次序;
     const 本轮ts = 日序自时间戳(parseStoryTimeRange(String(剧情时间 ?? '').trim()).endTs);
     if (本轮ts === null || 上次序 === null) return 档;
     const 闲置天 = Math.round((本轮ts - 上次序) / 86400000);
