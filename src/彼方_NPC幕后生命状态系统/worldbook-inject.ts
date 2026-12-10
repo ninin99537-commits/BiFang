@@ -141,9 +141,17 @@ function 获取渲染结果(目标: 世界书写入目标, 本轮上下文: 逐�
 }
 
 async function syncNpcStatesWorldbook(host: Pick<Host, 'worldbook'> & { persona?: Pick<Host['persona'], 'name'> }, data: 彼方数据, 目标: 世界书写入目标, 上下文: 逐轮上下文 = {}) {
-    if (目标 === '关闭') {
-        for (const name of 已有世界书(host))
-            await 串行写世界书(name, () => host.worldbook.remove(name, isBifangEntry));
+    const 全部条目 = Object.entries(data.NPC ?? {});
+    const npcEntries = 全部条目.filter(([, 卡]) => !是休眠(卡) && !是已故(卡));
+    const 自动休眠条目 = 全部条目.filter(([, 卡]) => !是已故(卡) && 是自动休眠(卡));
+    const 已故条目 = 全部条目.filter(([, 卡]) => 是已故(卡));
+    if (目标 === '关闭' || (npcEntries.length === 0 && 自动休眠条目.length === 0 && 已故条目.length === 0)) {
+        for (const name of 已有世界书(host)) {
+            await 串行写世界书(name, async () => {
+                if (目标 === '关闭' || (await host.worldbook.entries(name)).some(isBifangEntry))
+                    await host.worldbook.remove(name, isBifangEntry);
+            });
+        }
         return;
     }
     const wbName = await 目标世界书(host, 目标);
@@ -156,16 +164,6 @@ async function syncNpcStatesWorldbook(host: Pick<Host, 'worldbook'> & { persona?
             : '没能取到当前聊天的世界书；请先在聊天上绑定一本世界书');
     }
     return await 串行写世界书(wbName, async () => {
-        const 全部条目 = Object.entries(data.NPC ?? {});
-        const npcEntries = 全部条目.filter(([, 卡]) => !是休眠(卡) && !是已故(卡));
-        const 自动休眠条目 = 全部条目.filter(([, 卡]) => !是已故(卡) && 是自动休眠(卡));
-        const 已故条目 = 全部条目.filter(([, 卡]) => 是已故(卡));
-        if (npcEntries.length === 0 && 自动休眠条目.length === 0 && 已故条目.length === 0) {
-            const 全部空检 = await host.worldbook.entries(wbName);
-            if (全部空检.some(isBifangEntry))
-                await host.worldbook.remove(wbName, isBifangEntry);
-            return;
-        }
         const 本轮上下文: 逐轮上下文 = {
             ...上下文,
             剧情时间: 上下文.剧情时间 ?? String(data?.剧情时间 ?? ''),

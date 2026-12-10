@@ -3,7 +3,7 @@ import { getSettings } from './settings';
 import { useStateStore } from './数据仓';
 import { captureConsole, restoreConsole, useDebugStore } from './日志仓';
 import { 楼层变动后校准日志 } from './日志落盘';
-import { updateNpcStates, 取消幕后更新, 等待在途更新 } from './update';
+import { updateNpcStates, 取消幕后更新, 等待在途更新, 当前更新锚点, 切分支应忽略 } from './update';
 import { 全部AI楼层, 正文过滤 } from './聊天取料';
 import { resetWorldbookCaches } from './worldbook';
 import { maybeInjectNpcStates } from './worldbook-inject';
@@ -106,7 +106,18 @@ $(function () {
         const ticket = epoch;
         refreshTimer = setTimeout(() => { refreshTimer = null; if (ticket === epoch) refreshAfterFloorChange(host); }, 2000);
     }));
-    registerDisposer(host.events.onMessageSwiped(() => { invalidateWork(); refreshAfterFloorChange(host); }));
+    registerDisposer(host.events.onMessageSwiped((messageId?: number) => {
+        let lastId = -1;
+        try { lastId = host.chat.lastMessageId(); } catch { /* 忽略 */ }
+        if (切分支应忽略(messageId, {
+            activeAnchor: 当前更新锚点(),
+            loadedAnchor: useStateStore().data.锚点楼层,
+            slowStep: getSettings(host).更新.慢一步,
+            lastMessageId: lastId,
+        })) return;
+        invalidateWork();
+        refreshAfterFloorChange(host);
+    }));
     const offGen = host.events.onGenerationAfterCommands(() => { maybeInjectNpcStates(host); });
     registerDisposer(offGen);
     let lastChatId = host.chat.currentChatId();

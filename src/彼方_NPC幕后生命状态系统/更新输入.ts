@@ -16,7 +16,7 @@ import { 计算规模 } from './规模';
 import { 格式化烟火保密切片, 读取烟火保密切片 } from './烟火联动';
 import { 提及名字们, 自动唤醒休眠NPC, 自动沉寂休眠NPC } from './提及';
 
-type 取料参数 = { host: any; settings: any; force: any; timing: any; debugStore: any };
+type 取料参数 = { host: any; settings: any; force: any; timing: any; debugStore: any; onAnchor?: (anchor: number) => void };
 
 export async function 收集本轮输入(参数: 取料参数) {
     const { host, settings, force, timing, debugStore } = 参数;
@@ -62,6 +62,7 @@ export async function 收集本轮输入(参数: 取料参数) {
         .map((m: any, i: number) => `【${i === recent.length - 1 ? '最新回复' : `较早回复 ${i + 1}`}】\n${filter(m.message)}`)
         .join('\n\n');
     const 锚点楼层 = recent[recent.length - 1]?.message_id;
+    if (typeof 锚点楼层 === 'number') 参数.onAnchor?.(锚点楼层);
 
     const 唤醒结果 = 自动唤醒休眠NPC(data.NPC ?? {}, reply);
     const 本轮唤醒名单 = 唤醒结果.唤醒;

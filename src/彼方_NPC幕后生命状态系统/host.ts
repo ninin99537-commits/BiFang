@@ -29,7 +29,7 @@ interface HostChat {
 interface HostEvents {
     onMessageReceived(listener: (messageId: number) => void): EventOnReturn;
     onMessageDeleted(listener: () => void): EventOnReturn;
-    onMessageSwiped(listener: () => void): EventOnReturn;
+    onMessageSwiped(listener: (messageId?: number) => void): EventOnReturn;
     onGenerationAfterCommands(listener: () => void): EventOnReturn;
     onChatChanged(listener: (chatId: string) => void): EventOnReturn;
     emit?(eventName: string, payload?: unknown): void;

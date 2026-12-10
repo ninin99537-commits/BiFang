@@ -15,12 +15,22 @@ import { 记录提及, 自动沉寂休眠NPC, 提及名字们 } from './提及';
 import { 写入日志 } from './日志落盘';
 import type { Host } from './host';
 
-let isUpdating = false, generation = 0, activeUpdatePromise: Promise<void> | null = null;
+let isUpdating = false, generation = 0, activeUpdatePromise: Promise<void> | null = null, activeAnchor: number | null = null;
 const secs = (ms: number) => (ms / 1000).toFixed(1);
 const toErr = (e: unknown) => (e instanceof Error ? e : Error(String(e)));
 
 function 等待在途更新(): Promise<void> { return activeUpdatePromise ?? Promise.resolve(); }
 function 取消幕后更新(): void { generation++; useUpdatingStore().cancel('幕后'); }
+function 当前更新锚点(): number | null { return activeAnchor; }
+function 切分支应忽略(
+    messageId: number | undefined,
+    state: { activeAnchor: number | null; loadedAnchor: number; slowStep: boolean; lastMessageId: number },
+): boolean {
+    if (typeof messageId !== 'number' || !Number.isFinite(messageId)) return false;
+    if (state.loadedAnchor >= messageId) return false;
+    if (state.activeAnchor !== null) return messageId > state.activeAnchor;
+    return state.slowStep && messageId > 0 && messageId >= state.lastMessageId;
+}
 
 async function updateNpcStates(host: Host, force = false) {
     if (isUpdating) { console.warn('[彼方] 上一次更新尚未完成, 已跳过本次更新'); return; }
@@ -46,7 +56,7 @@ async function updateNpcStates(host: Host, force = false) {
                 toastWarning('彼方: 尚未配置接口地址或模型, 请先在设置中完成配置', '彼方');
                 return;
             }
-            const 输入 = await 收集本轮输入({ host, settings, force, timing, debugStore });
+            const 输入 = await 收集本轮输入({ host, settings, force, timing, debugStore, onAnchor: a => { activeAnchor = a; } });
             if (!输入) return;
             检查有效();
             const { data, messages, playerName, recent, storySpan } = 输入;
@@ -132,7 +142,7 @@ async function updateNpcStates(host: Host, force = false) {
             debugStore.record({ time: Date.now(), error: detail });
             toastError(message, '彼方更新失败');
         } finally {
-            done = true; isUpdating = false; activeUpdatePromise = null; updatingStore.stop('幕后');
+            done = true; isUpdating = false; activeUpdatePromise = null; activeAnchor = null; updatingStore.stop('幕后');
             const 当前日志 = !已切聊天() ? debugStore.log : null;
             if (当前日志 && !写入日志(host, { 时间: 当前日志.time, 请求: 当前日志.request, 响应: 当前日志.response, 错误: 当前日志.error, ...(logAnchorFloor !== undefined ? { 楼层: logAnchorFloor } : {}) }))
                 host.toast.warn('彼方: 日志没能存进聊天变量, 重载后这一轮的记录会消失', '彼方');
@@ -142,5 +152,5 @@ async function updateNpcStates(host: Host, force = false) {
     return task;
 }
 
-export { updateNpcStates, 取消幕后更新, 等待在途更新 };
+export { updateNpcStates, 取消幕后更新, 等待在途更新, 当前更新锚点, 切分支应忽略 };
 
