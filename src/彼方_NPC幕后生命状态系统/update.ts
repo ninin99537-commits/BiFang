@@ -61,9 +61,11 @@ async function updateNpcStates(host: Host, force = false) {
                 报进度: 文字 => { updatingStore.message = 文字; },
                 记录请求统计: 统计 => { timing.请求 = 统计.请求耗时; timing.请求次数 = 统计.请求次数; },
             });
-            let 请求结果, subPhysioParsed: Record<string, any> | null = null;
+            let 请求结果, subPhysioParsed: Record<string, any> | null = null, 副耗时 = 0;
             if (生理走副接口) {
-                const subTask = 请求生理副模型({ host, settings, data, recent, force, storySpan, signal: abortSignal });
+                const 副开始 = Date.now();
+                const subTask = 请求生理副模型({ host, settings, data, recent, force, storySpan, signal: abortSignal })
+                    .finally(() => { 副耗时 = Date.now() - 副开始; });
                 const [mainSettled, subSettled] = await Promise.allSettled([mainTask, subTask]);
                 检查有效();
                 if (mainSettled.status === 'rejected') { parseError = toErr(mainSettled.reason); throw mainSettled.reason; }
@@ -108,13 +110,13 @@ async function updateNpcStates(host: Host, force = false) {
                 syncNpcStatesWorldbook(host, newData, settings.更新.世界书写入, { 未回票: 摘要.未回票, 生理监测: settings.更新.生理监测, 同场名单 }).catch(error => 报告世界书失败(host, error));
             }
             timing.收尾 = Date.now() - finalizeStart;
-            console.info(`[彼方] 本次更新总耗时 ${secs(Date.now() - timing.start)}s = 前置 ${secs(timing.前置)}s + 世界书 ${secs(timing.世界书)}s + 接口请求 ${secs(timing.请求)}s(${timing.请求次数}次) + 解析应用 ${secs(timing.解析应用)}s + 收尾 ${secs(timing.收尾)}s`);
+            console.info(`[彼方] 本次更新总耗时 ${secs(Date.now() - timing.start)}s = 前置 ${secs(timing.前置)}s + 世界书 ${secs(timing.世界书)}s + 主接口请求 ${secs(timing.请求)}s(${timing.请求次数}次)${生理走副接口 ? ` + 生理副接口 ${secs(副耗时)}s(与主接口并行)` : ''} + 解析应用 ${secs(timing.解析应用)}s + 收尾 ${secs(timing.收尾)}s`);
             console.info(`[彼方] 幕后NPC状态更新完成: ${摘要.更新.join('、') || '(本次无重要NPC变化)'}${摘要.移除.length > 0 ? `; 已移除: ${摘要.移除.join('、')}` : ''}`);
             if (提交结果.ok) toastSuccess(摘要.更新.length > 0 ? `彼方: 已更新 ${摘要.更新.length} 个NPC的幕后状态${摘要.移除.length > 0 ? `，移除 ${摘要.移除.length} 个NPC` : ''}` : 摘要.移除.length > 0 ? `彼方: 已移除 ${摘要.移除.length} 个NPC` : '彼方: 本次没有重要NPC的幕后状态变化', '彼方');
         } catch (error) {
             if (已切聊天()) { console.info('[彼方] 聊天已切换，旧聊天的在途更新结果已丢弃，未写入当前聊天'); return; }
             if (abortSignal.aborted || generation !== run || (error instanceof Error && error.name === '失效更新')) {
-                console.warn(`[彼方] 更新被中断: 已进行 ${secs(Date.now() - timing.start)}s(接口请求 ${timing.请求次数} 次, 累计 ${secs(timing.请求)}s)`);
+                console.warn(`[彼方] 更新被中断: 已进行 ${secs(Date.now() - timing.start)}s(主接口请求 ${timing.请求次数} 次, 累计 ${secs(timing.请求)}s)`);
                 debugStore.record({ time: Date.now(), error: '', 备注: ['用户中断了本次更新或楼层已变动(不是失败)'] });
                 toastInfo('彼方: 更新已中断', '彼方');
                 return;
@@ -123,7 +125,7 @@ async function updateNpcStates(host: Host, force = false) {
             const s = getSettings(host), stack = error instanceof Error ? (error.stack ?? '') : '', message = error instanceof Error ? error.message : String(error);
             const detail = [
                 '[彼方] 更新失败', `阶段: ${parseError && parsed === null ? 'JSON 解析' : '接口调用/其他'}`,
-                `耗时: 总 ${secs(Date.now() - timing.start)}s(前置 ${secs(timing.前置)}s / 世界书 ${secs(timing.世界书)}s / 接口请求 ${secs(timing.请求)}s×${timing.请求次数}次 / 解析应用 ${secs(timing.解析应用)}s)`,
+                `耗时: 总 ${secs(Date.now() - timing.start)}s(前置 ${secs(timing.前置)}s / 世界书 ${secs(timing.世界书)}s / 主接口请求 ${secs(timing.请求)}s×${timing.请求次数}次 / 解析应用 ${secs(timing.解析应用)}s)`,
                 `接口: ${maskBaseUrl(s.接口.地址) || '(未填)'} / 模型: ${s.接口.模型 || '(未选)'} / 最大token: ${s.接口.最大token}`,
                 `错误: ${message}`, ...(stack ? ['堆栈:', stack] : []),
             ].join('\n');

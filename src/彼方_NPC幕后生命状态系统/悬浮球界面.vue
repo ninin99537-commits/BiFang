@@ -907,8 +907,8 @@ async function 测试接口连接(
   loading.value = true;
   try {
     const extra = 选项.传接口
-      ? { 接口: 接口配置 as any, max_tokens: 16, timeoutMs: Math.max(10, Math.min(180, Number(接口配置.超时秒数 ?? 40) || 40)) * 1000 }
-      : { max_tokens: 16 };
+      ? { 接口: 接口配置 as any, 标签: '测试副接口', max_tokens: 16, timeoutMs: Math.max(10, Math.min(180, Number(接口配置.超时秒数 ?? 40) || 40)) * 1000 }
+      : { 标签: '测试主接口', max_tokens: 16 };
     const reply = await chatCompletion(host, [{ role: 'user', content: '请只回复两个字: 正常' }], extra);
     toastSuccess(`${选项.成功前缀}连接正常, 模型回复: ${reply.trim().slice(0, 50)}`);
   } catch (error) {

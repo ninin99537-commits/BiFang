@@ -97,9 +97,17 @@ export async function 请求生理副模型(params: {
         recent, processedFloor: data?.处理到楼层, force, filter: 正文过滤(settings?.标签), npcMap: data?.NPC, storySpan,
     });
     try {
-        return parsePhysioSubResponse(await chatCompletion(host, messages, { 接口: subCfg, signal, timeoutMs: timeoutSec * 1000 }));
+        const content = await chatCompletion(host, messages, { 接口: subCfg, 标签: '生理副接口', signal, timeoutMs: timeoutSec * 1000 });
+        const parsed = parsePhysioSubResponse(content);
+        if (parsed) {
+            const 名字们 = 认出NPC(parsed).map(({ 名 }) => String(名 ?? '').trim()).filter(Boolean);
+            console.info(名字们.length > 0
+                ? `[彼方·生理副接口] 抽取完成: ${名字们.length} 个角色(${名字们.join('、')}), 待与主模型白名单对齐`
+                : '[彼方·生理副接口] 抽取完成: 本轮正文无生理事实(模型返回 {}), 不影响主结果');
+        }
+        return parsed;
     } catch (error) {
-        if (!signal.aborted) console.warn('[彼方·生理副接口] 请求失败或超时（主模型更新不受影响，将继续执行本地周期推进）:', error);
+        if (!signal.aborted) console.warn('[彼方·生理副接口] 本轮副接口结果已丢弃（主模型照常落盘，生理周期照常由本地推进）:', error);
         return null;
     }
 }
@@ -179,5 +187,7 @@ export function 对齐副模型生理补丁(subParsed: Record<string, any> | nul
             console.warn(`[彼方·生理副接口] 副模型角色「${subName}」命中多个新建候选(${candidates.join('、')})，已放弃归并`);
         }
     }
+    const 落盘名 = Object.keys(结果);
+    if (落盘名.length > 0) console.info(`[彼方·生理副接口] 白名单对齐命中: ${落盘名.join('、')}（副模型抽取的字段将并入这几张卡）`);
     return 结果;
 }

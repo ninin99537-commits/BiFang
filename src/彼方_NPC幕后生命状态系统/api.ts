@@ -27,6 +27,11 @@ function requestContext(host: 接口宿主, options?: any) {
     const maskedUrl = cfg.地址.trim().replace(/([?&](?:key|token|api_key|apiKey|apikey)=)[^&]*/gi, '$1***');
     return `地址=${maskedUrl || '(未填)'}, 模型=${cfg.模型 || '(未选)'}, 最大token=${cfg.最大token}, 方式=${cfg.直连 ? '直连' : '酒馆转发'}`;
 }
+/** 日志标签：调用方显式传 `标签` 优先；未传时按「是否覆盖了接口配置」推断（目前只有副接口会传 options.接口） */
+function 日志标签(options?: any) {
+    const 显式 = String(options?.标签 ?? '').trim();
+    return 显式 || (options?.接口 ? '副接口' : '主接口');
+}
 const policyBlockHint = (message: string) =>
     /violat|prohibit|policy|sensitive words|unsupported content|content filter/i.test(message)
         ? '\n(疑似被接口/模型的成人内容政策拦截, 如 Google Gemini 的 Prohibited Use policy——这类服务在请求输入层就会拒绝含敏感词的提示词, 无法靠提示词绕过。可尝试: 关闭「女性NPC生理监测」, 或换用 DeepSeek/GLM/Qwen/Claude 等无此类硬过滤的模型)'
@@ -71,12 +76,13 @@ async function fetchModelList(host: 接口宿主, options?: any) {
 async function chatCompletion(host: 接口宿主, messages: any[], options?: any) {
     const startedAt = Date.now();
     const inputChars = messages.reduce((sum: number, m: any) => sum + String(m.content ?? '').length, 0);
+    const 标签 = 日志标签(options), 模型 = String(解析接口参数(host, options).模型 ?? '').trim() || '(未选)';
     try {
         const content = await chatCompletionInner(host, messages, options);
-        console.info(`[彼方] 接口请求完成: ${((Date.now() - startedAt) / 1000).toFixed(1)}s, 输入${inputChars}字, 输出${content.length}字`);
+        console.info(`[彼方·${标签}] 请求完成: ${((Date.now() - startedAt) / 1000).toFixed(1)}s, 模型=${模型}, 输入${inputChars}字, 输出${content.length}字`);
         return content;
     } catch (error) {
-        console.warn(`[彼方] 接口请求${error instanceof Error && /中断/.test(error.message) ? '被中断' : '失败'}: ${((Date.now() - startedAt) / 1000).toFixed(1)}s 后结束, ${error instanceof Error ? error.message.split('\n')[0] : error}`);
+        console.warn(`[彼方·${标签}] 请求${error instanceof Error && /中断/.test(error.message) ? '被中断' : '失败'}: ${((Date.now() - startedAt) / 1000).toFixed(1)}s 后结束, 模型=${模型}, ${error instanceof Error ? error.message.split('\n')[0] : error}`);
         throw error;
     }
 }
