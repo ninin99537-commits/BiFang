@@ -23,13 +23,10 @@ const 生理副接口隐藏键 = ['周期长度', '受孕判定记录', '哺乳�
 
 export function 是否触发归档(待归档值: unknown, 剧情时间 = ''): boolean {
     const 条们 = String(待归档值 ?? '').split(/[；;\n]/).map(s => s.trim()).filter(Boolean);
-    if (条们.length === 0)
-        return false;
-    if (条们.length >= 待归档攒批门槛)
-        return true;
+    if (条们.length === 0) return false;
+    if (条们.length >= 待归档攒批门槛) return true;
     const 今天 = 读日期文本(区间末(剧情时间));
-    if (!今天)
-        return false;
+    if (!今天) return false;
     return 条们.some(条 => {
         const 头 = 开头日期(条);
         return !!(头 && (日差(今天, 头.日期) ?? 0) > 0);
@@ -37,8 +34,7 @@ export function 是否触发归档(待归档值: unknown, 剧情时间 = ''): bo
 }
 
 export function 卡已跨天(卡: 卡 | null | undefined, 剧情时间 = ''): boolean {
-    if (!卡 || typeof 卡 !== 'object')
-        return false;
+    if (!卡 || typeof 卡 !== 'object') return false;
     const 今天 = 读日期文本(区间末(剧情时间));
     const 卡日 = 读日期文本(String(卡['最后剧情时刻'] ?? ''));
     return !!(今天 && 卡日 && (日差(今天, 卡日) ?? 0) > 0);
@@ -75,15 +71,15 @@ export function 卡视图(卡: 卡, 选项: 卡视图选项 = {}): 卡 {
         const 怀孕值 = String(卡?.['是否怀孕'] ?? '');
         const 孕期中 = 怀孕值 === 'true' || 怀孕值 === '是' || String(卡?.['生理周期'] ?? '').includes('孕期');
         const 知晓 = String(卡?.['怀孕知晓'] ?? '').trim();
-        for (const 键 of [...(字段分组表['生理'] ?? []), ...生理副接口隐藏键])
+        const 留摘要 = !孕期中 || 知晓 === PREGNANCY_KNOWN_CONFIRMED;
+        for (const 键 of [...(字段分组表['生理'] ?? []), ...生理副接口隐藏键]) {
+            if (留摘要 && (键 === '生理周期' || 键 === '周期影响')) continue;
             delete 出[键];
+        }
         if (孕期中 && 知晓 === PREGNANCY_KNOWN_CONFIRMED) {
             const 孕周 = extractPregnancyWeek(卡?.['生理周期']);
             出['身体参考'] = 孕周 !== null ? `已确认怀孕（约${孕周}周）` : '已确认怀孕';
-        }
-        else if (孕期中 && 知晓 === PREGNANCY_KNOWN_SUSPECT) {
-            出['身体参考'] = '疑似怀孕';
-        }
+        } else if (孕期中 && 知晓 === PREGNANCY_KNOWN_SUSPECT) 出['身体参考'] = '疑似怀孕';
     }
 
     return 出;

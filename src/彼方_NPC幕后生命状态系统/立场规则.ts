@@ -42,16 +42,9 @@ function 档中点(档名: unknown): number | null {
     return Math.floor((立场档表[序].下界 + 上界) / 2);
 }
 
-function 取数值(value: unknown): number {
-    const n = Number(value);
-    return Number.isFinite(n) ? n : 0;
-}
-function 格式数值(value: number): string {
-    return String(Math.round(value * 10) / 10);
-}
-function 夹值(value: number): number {
-    return Math.max(0, Math.min(100, value));
-}
+const 取数值 = (value: unknown): number => { const n = Number(value); return Number.isFinite(n) ? n : 0; };
+const 格式数值 = (value: number): string => String(Math.round(value * 10) / 10);
+const 夹值 = (value: number): number => Math.max(0, Math.min(100, value));
 
 /** 按值落档（无滞回，逆序查下界，NaN 落首档「对立」） */
 function 落档(值: number): string {
@@ -73,9 +66,7 @@ function 推算档(值: number, 当前档?: string): string {
     return 数值 <= 上界 && 数值 >= 当前.下界 - 2 ? 当前.名 : 落档(数值);
 }
 
-function 是负端档(档: unknown): boolean {
-    return 负端档名们.includes(String(档 ?? '').trim());
-}
+const 是负端档 = (档: unknown): boolean => 负端档名们.includes(String(档 ?? '').trim());
 
 /** 取强度分值（必须用 Object.hasOwn 防原型链命中） */
 function 取强度(强度: unknown): number | null {
@@ -125,6 +116,7 @@ export function 应用立场回合(
     事件列表: unknown,
     剧情时间: string,
     诊断: 立场诊断 = 新建立场诊断(),
+    本轮同场 = false,
 ): 立场结算 {
     const 补丁: Record<string, any> = {};
     const 清空: string[] = [];
@@ -203,7 +195,7 @@ export function 应用立场回合(
     if (开局档名 !== null) {
         const 中点 = 档中点(开局档名);
         if (中点 === null) console.warn(`[彼方] 立场「开局」档名换算失败，已忽略：${开局档名}`);
-        else if (有旧值 || 旧档) console.warn(`[彼方] ${卡?.['曾用名'] || ''} 卡上已有立场值/档（${旧档 || 格式数值(旧值)}），本轮报的「开局」已忽略（开局只接受一次）`);
+        else if ((有旧值 || 旧档) && String(卡?.[立场待重判键] ?? '').trim() !== '是') console.warn(`[彼方] ${卡?.['曾用名'] || ''} 卡上已有立场值/档（${旧档 || 格式数值(旧值)}），本轮报的「开局」已忽略（开局只接受一次）`);
         else {
             起点值 = 中点;
             console.info(`[彼方] ${卡?.['曾用名'] || ''} 立场「开局」→ ${开局档名}（${格式数值(中点)}），起点由模型判定`);
@@ -228,7 +220,7 @@ export function 应用立场回合(
 
     const 事件后值 = 夹值((起点值 ?? 旧值) + 涨分 - 落分);
     let 衰减扣 = 0;
-    if (本轮日期ts !== null && 基准ts !== null && !有事件 && 起点值 === null) {
+    if (本轮日期ts !== null && 基准ts !== null && !有事件 && 起点值 === null && !本轮同场) {
         const 上次raw = String(卡?.[立场上次互动日期键] ?? '').trim();
         const 原上次序 = 日序自时间戳(上次raw ? parseStoryTime(上次raw) : null);
         const 提及序 = 日序自时间戳(parseStoryTime(String(卡?.['最后提及日期'] ?? '').trim()));
@@ -236,7 +228,7 @@ export function 应用立场回合(
         if (上次序 !== null) {
             const 本轮闲置 = Math.max(0, (日差序(本轮日期ts, 上次序) ?? 0) - 立场衰减起算天数);
             const 上轮闲置 = Math.max(0, (日差序(基准ts, 上次序) ?? 0) - 立场衰减起算天数);
-            衰减扣 = Math.max(0, 本轮闲置 - 上轮闲置) * 立场日降;
+            衰减扣 = Math.min(6, Math.max(0, 本轮闲置 - 上轮闲置) * 立场日降);
         }
     }
 
@@ -246,8 +238,10 @@ export function 应用立场回合(
     补丁[立场档键] = 起点值 !== null ? 落档(新值夹) : 推算档(新值夹, 旧档);
     if (本轮日期ts !== null && range.endTs !== null && (基准ts === null || 本轮日期ts >= 基准ts))
         补丁[立场基准日期键] = fmtStoryTime(range.endTs);
-    if (本轮日期键 && (有事件 || 起点值 !== null || !String(卡?.[立场上次互动日期键] ?? '').trim()))
+    if (本轮日期键 && (有事件 || 起点值 !== null || 本轮同场 || !String(卡?.[立场上次互动日期键] ?? '').trim()))
         补丁[立场上次互动日期键] = 本轮日期键;
+    if (!有事件 && 起点值 === null && 旧值 === 衰减地板 && 新值夹 === 衰减地板 && 补丁[立场档键] === '路人' && String(卡?.['往事'] ?? '').trim() && !String(卡?.[立场待重判键] ?? '').trim() && !String(卡?.['休眠'] ?? '').trim())
+        补丁[立场待重判键] = '是';
     return { 补丁, 清空 };
 }
 

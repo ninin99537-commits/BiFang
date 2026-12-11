@@ -406,7 +406,7 @@ interface 更新提示词入参 {
     inSceneHint: string[];
     currentCards: Record<string, any>;
     autoTrackEnabled?: boolean;
-    physioEnabled?: boolean;
+    physioEnabled?: boolean; 生理走副接口?: boolean;
     恋爱对象名单?: string[];
     立场待开局名单?: string[];
     自定义段?: 用户段[];
@@ -428,7 +428,7 @@ interface 更新提示词入参 {
 function buildUpdateMessages(input: 更新提示词入参): 提示词形状 {
     const 展开宏: (text: string) => string = typeof input.展开宏 === 'function' ? input.展开宏 : text => text;
     const 用户段们: 用户段[] = Array.isArray(input.自定义段) ? input.自定义段 : [];
-    const physioEnabled = !!input.physioEnabled;
+    const physioEnabled = !!input.physioEnabled, 未出场 = input.tracked.filter(n => !input.inSceneHint.includes(n));
     const 尾部动态段: 段[] = [
         {
             名: '自动建档关闭',
@@ -495,7 +495,7 @@ ${String(i.烟火保密动态 ?? '').trim()}
         },
         { 名: '当前剧情时间', 正文: `\n当前剧情时间(上次更新推断的剧情时间, **仅供参考——若与最新正文给出的时间不符, 以最新正文为准修正, 不要沿用错误时间**): ${input.currentStoryTime || '(未知)'}\n` },
         { 名: '剧情跨度', 正文: `\n剧情跨度(按正文时刻估算的约值, **不是现实时间**; 它决定"要不要补这段期间发生的事", 不是精确值): 距上次更新已过 ${input.storySpan ?? '跳过（无时间）'}\n` },
-        { 名: '追踪名单+场景提示', 正文: `\n本聊天已追踪的重要NPC: ${input.tracked.length > 0 ? input.tracked.join('、') : '(暂无)'}\n(仅供参考, 不要因为这里出现就创建/更新) 最近回复中提到过的名字: ${input.inSceneHint.length > 0 ? input.inSceneHint.join('、') : '(无)'}\n` },
+        { 名: '追踪名单+场景提示', 正文: `\n本聊天已追踪的重要NPC: ${input.tracked.length > 0 ? input.tracked.join('、') : '(暂无)'}\n(仅供参考, 不要因为这里出现就创建/更新) 最近回复中提到过的名字: ${input.inSceneHint.length > 0 ? input.inSceneHint.join('、') : '(无)'}${未出场.length > 0 ? `\n【本轮未在正文出场】: ${未出场.join('、')}（严禁同步点评或解说本轮现场事件，只推进其幕后独立事务或 NPC 间互动）` : ''}\n` },
         {
             名: '久未更新',
             当: i => Array.isArray(i.久未更新) && i.久未更新.length > 0,
@@ -514,7 +514,7 @@ ${input.playerDescription ? input.playerDescription : '(persona 未填写描述)
         {
             名: '现有状态卡+任务',
             正文: `
-这些NPC现有的幕后状态卡(均为上次更新(剧情时间: ${input.currentStoryTime || '(未知)'})时的状态, 若与当前剧情时间差距较大说明已过时, 应按当前时间推进。**其中"未完成事项/近期关键事件/往事/身份锚点"里的具体名词(物品/人名/时间/地点)是不可变的事实档案, 除非正文明确改写, 否则原样保留, 不得泛化或丢失**。**每张卡可能附一个"人设参考"字段**——那是从世界书按该 NPC 名字激活的人设条目(只读参考, 不是状态字段, **不要把它当字段返回**): 设计/推进该 NPC 的生活与内心时优先依据它, 它与已发生剧情冲突时以剧情为准。**若人设参考里出现该 NPC 本人不可能知道的信息(如"TA 其实被下毒但自己不知道"), 不要在它的字段里直接体现——按规则 10 防全知处理, 那是作者视角的信息, 不是它的认知**):
+这些NPC现有的幕后状态卡(均为上次更新(剧情时间: ${input.currentStoryTime || '(未知)'})时的状态, 若与当前剧情时间差距较大说明已过时, 应按当前时间推进。**其中"未完成事项/近期关键事件/往事/身份锚点"里的具体名词(物品/人名/时间/地点)是不可变的事实档案, 除非正文明确改写, 否则原样保留, 不得泛化或丢失**。**每张卡可能附一个"人设参考"字段**——那是从世界书按该 NPC 名字激活的人设条目(只读参考, 不是状态字段, **不要把它当字段返回**): 设计/推进该 NPC 的生活与内心时优先依据它, 它与已发生剧情冲突时以剧情为准。**若人设参考里出现该 NPC 本人不可能知道的信息(如"TA 其实被下毒但自己不知道"), 不要在它的字段里直接体现——按规则 10 防全知处理, 那是作者视角的信息, 不是它的认知**${input.生理走副接口 ? '。**卡中「生理周期/周期影响」由副接口维护，此处仅作状态参考、禁止输出任何生理字段**' : ''}):
 ${JSON.stringify(input.currentCards)}${台账账况(input.currentCards, input.storyTimeHint || input.currentStoryTime || '')}${本轮催更段(input)}${轨迹段(input.recentTrace)}
 
 **更新 NPC 状态时, 必须参考【最新正文回复】(尤其【最新回复】)——**与玩家同场景互动中的 NPC**(本次正文中与玩家实际相处/对话/共同行动的角色), 其"当前在做/当前状态/位置/接下来想做"要反映场景内的最新进展(以正文结尾为准)。**与玩家无直接接触的幕后 NPC 不受玩家行动影响**——不知道玩家做了什么, 照常按它自己的生活流转与计划时刻推进; **但若正文出现来自某幕后 NPC 或其明确住处/单位的远端主动联络(通讯消息/来电/寄送物), 该 NPC 的状态必须与这条已发出的联络自洽**。**
@@ -625,10 +625,10 @@ const 注入表列: { 列: string; 组?: '生理'; 取: (卡: Record<string, any
     {
         列: '此前动向',
         取: (卡) => {
-            const 列表 = 卡[此前动向键];
-            if (!Array.isArray(列表))
-                return '';
-            return 列表.map((x: unknown) => 注入取值(x)).filter(Boolean).join(' → ');
+            if (!Array.isArray(卡[此前动向键])) return '';
+            const 现位 = 注入取值(卡['位置']);
+            return 卡[此前动向键].map((x: unknown) => 注入取值(x)).filter(Boolean).slice(-2)
+                .map((s: string) => 现位 ? s.replace(`[${现位}] `, '').replace(` @ ${现位}]`, ']') : s).join(' → ');
         },
     },
     // 生活状态: 注入主 AI 时仅透出异常/进行中状态(饿了/该洗澡了/困了/熬夜/入睡中), 正常作息不占主 AI 上下文(卡上完整时刻照常保存)

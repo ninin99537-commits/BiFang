@@ -48,7 +48,7 @@ async function updateNpcStates(host: Host, force = false) {
             err.name = '失效更新';
             throw err;
         };
-        let parsed = null, parseError: Error | null = null, logAnchorFloor: number | undefined;
+        let parsed = null, parseError: Error | null = null, logAnchorFloor: number | undefined, logChanged: number | undefined;
         try {
             const settings = getSettings(host);
             设提示条模式(settings.更新.提示条模式);
@@ -59,7 +59,7 @@ async function updateNpcStates(host: Host, force = false) {
             const 输入 = await 收集本轮输入({ host, settings, force, timing, debugStore, onAnchor: a => { activeAnchor = a; } });
             if (!输入) return;
             检查有效();
-            const { data, messages, playerName, recent, storySpan } = 输入;
+            const { data, messages, playerName, recent, storySpan, inSceneHint } = 输入;
             const 生理走副接口 = isPhysioSubApiActive(settings);
             logAnchorFloor = recent[recent.length - 1]?.message_id;
             const mainTask = 请求并校验({
@@ -88,7 +88,8 @@ async function updateNpcStates(host: Host, force = false) {
             }
             parsed = 请求结果.parsed;
             const applyStart = Date.now();
-            const { 数据: newData, 摘要 } = applyUpdate(data, parsed, playerName, settings.更新.自动建档 !== false, settings.更新.生理监测, subPhysioParsed);
+            const { 数据: newData, 摘要 } = applyUpdate(data, parsed, playerName, settings.更新.自动建档 !== false, settings.更新.生理监测, subPhysioParsed, inSceneHint);
+            logChanged = 摘要.更新.length + 摘要.移除.length;
             debugStore.record({ time: Date.now(), updatedNpcs: 摘要.更新, removedNpcs: 摘要.移除 });
             timing.解析应用 = Date.now() - applyStart;
             const finalizeStart = Date.now(), anchorFloor = recent[recent.length - 1].message_id, filter = 正文过滤(settings.标签);
@@ -144,7 +145,7 @@ async function updateNpcStates(host: Host, force = false) {
         } finally {
             done = true; isUpdating = false; activeUpdatePromise = null; activeAnchor = null; updatingStore.stop('幕后');
             const 当前日志 = !已切聊天() ? debugStore.log : null;
-            if (当前日志 && !写入日志(host, { 时间: 当前日志.time, 请求: 当前日志.request, 响应: 当前日志.response, 错误: 当前日志.error, ...(logAnchorFloor !== undefined ? { 楼层: logAnchorFloor } : {}) }))
+            if (当前日志 && !写入日志(host, { 时间: 当前日志.time, 请求: 当前日志.request, 响应: 当前日志.response, 错误: 当前日志.error, ...(logAnchorFloor !== undefined ? { 楼层: logAnchorFloor } : {}), ...(logChanged !== undefined ? { 变更数: logChanged } : {}) }))
                 host.toast.warn('彼方: 日志没能存进聊天变量, 重载后这一轮的记录会消失', '彼方');
         }
     })();

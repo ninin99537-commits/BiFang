@@ -1,10 +1,10 @@
 // 彼方 · 卡合并：按 卡字段.ts 的合并方式把新值合入旧卡，并执行清理/判定钩子。
-import { CARD_FIELDS, 字段分组表, 废弃键, 改名字段, 合并方式表, 不进快照的键, 上限条数表, 条目校验表, 挤出归档字段, 待归档键, 待归档上限, 此前动向键, 动向时间键, 此前动向上限, 已锁字段, 补日期字段, 是恋爱对象, 允许AI清空字段, 主动交汇键 } from './卡字段';
+import { CARD_FIELDS, 字段分组表, 废弃键, 改名字段, 合并方式表, 不进快照的键, 上限条数表, 条目校验表, 挤出归档字段, 待归档键, 待归档上限, 此前动向键, 动向时间键, 此前动向上限, 已锁字段, 补日期字段, 是恋爱对象, 是休眠, 允许AI清空字段, 主动交汇键 } from './卡字段';
 import { 解析知情条目 } from './知情';
 import type { NpcStateCard } from './卡字段';
 import { RACE_SCALE_FIELDS, normalizeRaceScale, 一致化生理 } from './生理规则';
 import { withStoryDate } from './剧情时间';
-import { 区间末, 读日期文本, 开头日期, 全部日期文本, 以日期开头 } from './剧情日期';
+import { 切区间, 区间末, 读日期文本, 开头日期, 全部日期文本, 以日期开头 } from './剧情日期';
 import { 应用恋爱回合, 校验标签, 是合法情感倾向 } from './恋爱规则';
 import { 应用立场回合, 新建立场诊断, 立场待重判键, 立场值键, 立场档键, 立场基准日期键, 立场上次互动日期键, 立场日涨键, 初始立场值, 立场格式数值, 立场推算档 } from './立场规则';
 import type { 立场诊断 } from './立场规则';
@@ -18,7 +18,7 @@ export type 钩子档位 = '全部' | '仅清理';
 export type 写入语义 = '增量' | '整份';
 export type 合并语境 = {
     剧情时间: string; 写入: 写入语义; 空值: 空值语义; 钩子: 钩子档位;
-    生理关闭?: boolean; 主角名?: string; 立场诊断?: 立场诊断;
+    生理关闭?: boolean; 主角名?: string; 立场诊断?: 立场诊断; 本轮同场?: boolean;
 };
 
 // ── 字符串切分 / 规范化 / 去重 / 截断原语 ──
@@ -50,14 +50,8 @@ function splitListItems(text: string, separators: string, weakSeparators = ''): 
 
 export const 拆列表条目 = (text: unknown): string[] => splitListItems(String(text ?? ''), EVENT_SEPARATORS, EVENT_WEAK_SEPARATORS);
 export const 拆关系条目 = (text: unknown): string[] => splitListItems(String(text ?? ''), EVENT_SEPARATORS);
-const 截断条目 = (文本: string, 上限: number): string => {
-    const 条 = 拆关系条目(文本);
-    return 条.length > 上限 ? 条.slice(0, 上限).join('；') : 文本;
-};
-const 去重追加 = (目标: string[], 新增: string[]): string[] => {
-    for (const 条 of 新增) if (!目标.includes(条)) 目标.push(条);
-    return 目标;
-};
+const 截断条目 = (文本: string, 上限: number): string => { const 条 = 拆关系条目(文本); return 条.length > 上限 ? 条.slice(0, 上限).join('；') : 文本; };
+const 去重追加 = (目标: string[], 新增: string[]): string[] => { for (const 条 of 新增) if (!目标.includes(条)) 目标.push(条); return 目标; };
 const 提取事件数组 = (原始: unknown): Record<string, any>[] => Array.isArray(原始)
     ? 原始.filter(x => !!x && typeof x === 'object' && !Array.isArray(x))
     : (原始 && typeof 原始 === 'object' ? [原始 as Record<string, any>] : []);
@@ -171,7 +165,14 @@ function 迁移旧字段名(卡: Record<string, any> | undefined): Record<string
     }
     return 有改动 ? 结果 : 卡;
 }
-const 已并入往事 = (条: string, 往事文: string): boolean => { const 头 = 开头日期(条); return !!头 && 全部日期文本(往事文).includes(头.日期); };
+const 往事区间正则 = /(\d{3,6}[-/.年]\d{1,2}[-/.月]\d{1,2}日?)\s*[~～至—－–到-]\s*(\d{3,6}[-/.年]\d{1,2}[-/.月]\d{1,2}日?)/g;
+const 已并入往事 = (条: string, 往事文: string): boolean => {
+    const 头 = 开头日期(条);
+    if (!头) return false;
+    if (全部日期文本(往事文).includes(头.日期)) return true;
+    for (const [, a, b] of 往事文.matchAll(往事区间正则)) { const 起 = 读日期文本(a), 止 = 读日期文本(b); if (起 && 止 && 起 <= 头.日期 && 头.日期 <= 止) return true; }
+    return false;
+};
 
 function 归档挤出(merged: NpcStateCard, 本轮往事: string, 挤出: string[]): void {
     const 往事已返回 = !!本轮往事.trim(), 旧待 = 拆关系条目(merged[待归档键]);
@@ -285,19 +286,24 @@ function 按方式合(名: string, 旧值: unknown, 新值: unknown, 语境: 合
     }
 }
 
+const 缩动向时间 = (t: string): string => { const 段 = 切区间(t); return 段.length >= 2 && 读日期文本(段[0]) !== 读日期文本(段[段.length - 1]) ? 段[段.length - 1] : t; };
+const 缩旧动向条 = (条: string): string => 条.replace(/^\[([^\]@]+?)( @ [^\]]+)?\]/, (_, t, p = '') => `[${缩动向时间(t.trim())}${p}]`);
+
 function 维护此前动向(merged: NpcStateCard, 旧在做: string, 旧位置: string, 旧动向时间: string, 当前时间: string): void {
     const 新在做 = 非空串(merged['当前在做']), 新位置 = 非空串(merged['位置']);
-    if (!旧在做 && 新在做) { if (当前时间) merged[动向时间键] = 当前时间; return; }
+    const 旧时 = 缩动向时间(旧动向时间), 今时 = 缩动向时间(当前时间);
+    if (Array.isArray(merged[此前动向键])) merged[此前动向键] = merged[此前动向键].map((x: unknown) => 缩旧动向条(非空串(x))).filter(Boolean);
+    if (!旧在做 && 新在做) { if (今时) merged[动向时间键] = 今时; return; }
     if (!旧在做 || !新在做 || (新在做 === 旧在做 && (!旧位置 || !新位置 || 新位置 === 旧位置))) return;
-    if (旧动向时间 && 当前时间 && 旧动向时间 === 当前时间) { merged[动向时间键] = 当前时间; return; }
-    const 前缀 = 旧动向时间 && 旧位置 ? `[${旧动向时间} @ ${旧位置}] ` : 旧动向时间 ? `[${旧动向时间}] ` : 旧位置 ? `[${旧位置}] ` : '';
+    if (旧时 && 今时 && 旧时 === 今时) { merged[动向时间键] = 今时; return; }
+    const 前缀 = 旧时 && 旧位置 ? `[${旧时} @ ${旧位置}] ` : 旧时 ? `[${旧时}] ` : 旧位置 ? `[${旧位置}] ` : '';
     const 旧条目 = `${前缀}${旧在做}`;
-    const 历史 = Array.isArray(merged[此前动向键]) ? merged[此前动向键].map((x: unknown) => 非空串(x)).filter(Boolean) : [];
+    const 历史 = Array.isArray(merged[此前动向键]) ? merged[此前动向键] : [];
     const 末条 = 历史[历史.length - 1] ?? '';
-    if (旧动向时间 && (末条.startsWith(`[${旧动向时间}]`) || 末条.startsWith(`[${旧动向时间} @ `))) 历史[历史.length - 1] = 旧条目;
+    if (旧时 && (末条.startsWith(`[${旧时}]`) || 末条.startsWith(`[${旧时} @ `))) 历史[历史.length - 1] = 旧条目;
     else if (末条 !== 旧条目) 历史.push(旧条目);
     merged[此前动向键] = 历史.slice(-此前动向上限);
-    if (当前时间) merged[动向时间键] = 当前时间; else delete merged[动向时间键];
+    if (今时) merged[动向时间键] = 今时; else delete merged[动向时间键];
 }
 
 /** 合并一张卡（顺序契约：受孕事件→一致化生理；恋爱闸→恋爱事件；立场事件无条件删除）。 */
@@ -360,6 +366,10 @@ export function 合并(
     if (typeof merged['生活状态'] === 'string' && merged['生活状态'].trim())
         merged['生活状态'] = 规范化生活状态(withStoryDate(merged['生活状态'], 语境.剧情时间));
     if (merged['近期关键事件']) merged['近期关键事件'] = dedupeRecentEvents(merged['近期关键事件'], 剧情今天(语境));
+    if (是休眠(merged) && merged['未完成事项'] !== undefined) {
+        const 留 = 读取台账(merged['未完成事项']).filter(t => t.状态 === '进行中');
+        if (留.length > 0) merged['未完成事项'] = 留; else delete merged['未完成事项'];
+    }
     if (语境.写入 === '增量' && typeof merged['人际关系'] === 'string' && merged['人际关系'].trim()) {
         const 清理人际 = 过滤人际主角(merged['人际关系'], 语境.主角名);
         if (!清理人际) delete merged['人际关系'];
@@ -431,7 +441,7 @@ export function 合并(
             console.warn(`[彼方] ${merged['曾用名'] || ''} 「立场事件」形态不合法(应为事件数组), 已忽略`);
         }
         if (事件数组.length > 0) merged['立场事件'] = _.cloneDeep(事件数组);
-        const { 补丁, 清空 } = 应用立场回合(merged, 事件数组, 语境.剧情时间, 立场诊断);
+        const { 补丁, 清空 } = 应用立场回合(merged, 事件数组, 语境.剧情时间, 立场诊断, !!语境.本轮同场);
         Object.assign(merged, 补丁);
         for (const 键 of 清空) delete merged[键];
         if (事件数组.length > 0) delete merged[立场待重判键];

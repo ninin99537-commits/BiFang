@@ -163,7 +163,7 @@ export async function 收集本轮输入(参数: 取料参数) {
     const { messages } = buildUpdateMessages({
         reply, replyCount: recent.length, context, tracked, inSceneHint, currentCards,
         autoTrackEnabled: settings.更新.自动建档 !== false,
-        physioEnabled: 生理走副接口 ? false : settings.更新.生理监测,
+        physioEnabled: 生理走副接口 ? false : settings.更新.生理监测, 生理走副接口,
         恋爱对象名单: tracked.filter((name: string) => 是恋爱对象(currentCards[name])),
         立场待开局名单: tracked.filter((name: string) => {
             const 原卡 = data.NPC[name];
@@ -184,5 +184,5 @@ export async function 收集本轮输入(参数: 取料参数) {
     debugStore.record({ time: Date.now(), model: settings.接口.模型, replyIds: replyIdsList, replyPreview: reply.slice(0, 150), request: 请求体, 规模 });
     console.info(`[彼方] 开始更新幕后NPC状态 (使用最近 ${recent.length} 条回复: #${replyIdsList.join(', #')})`);
 
-    return { data, messages, playerName, recent, storySpan };
+    return { data, messages, playerName, recent, storySpan, inSceneHint };
 }

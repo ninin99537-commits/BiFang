@@ -57,14 +57,14 @@ function 归一已故NPC(raw: unknown): 已故条目[] {
     return [...按名.values()];
 }
 
-function applyUpdate(data: 彼方数据, parsed: Record<string, any> | null, playerName: string | null = null, autoTrack = true, 生理监测 = true, subPhysioParsed: Record<string, any> | null = null): 更新结果 {
+function applyUpdate(data: 彼方数据, parsed: Record<string, any> | null, playerName: string | null = null, autoTrack = true, 生理监测 = true, subPhysioParsed: Record<string, any> | null = null, inSceneHint: readonly string[] = []): 更新结果 {
     const newData: 彼方数据 = { ...data, 名单: [...data.名单], NPC: _.cloneDeep(data.NPC), 统计: { ...data.统计 } };
     const 摘要: 更新摘要 = { 更新: [], 移除: [], 已故: [], 跳过: [], 未回票: {} };
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return { 数据: newData, 摘要 };
     const storyTimeText = parseStoryTimeRange(parsed['剧情时间']).text;
     if (storyTimeText) newData.剧情时间 = storyTimeText;
     else console.warn('[彼方] AI 输出缺少"剧情时间": 本轮跳过跨度补写(无时间基准), 生理周期推进沿用旧基准');
-    const isTrackedNpc = (name: string) => newData.名单.includes(name) || !!newData.NPC[name];
+    const isTrackedNpc = (name: string) => newData.名单.includes(name) || !!newData.NPC[name], 同场集 = new Set(inSceneHint);
     const skippedNewNpcs: string[] = [], updatedNames: string[] = [];
     const 旧卡表: Record<string, Record<string, any> | undefined> = {}, 未回票记录: Record<string, string[]> = {};
     const 立场汇总 = { 非恋爱人数: 0, 收到事件人数: 0, 变更人数: 0, 缺依据: 0, 非法: 0 };
@@ -72,7 +72,7 @@ function applyUpdate(data: 彼方数据, parsed: Record<string, any> | null, pla
         const 诊断 = 新建台账诊断(), 立场诊断 = 新建立场诊断(), 旧台账 = 读取台账(旧卡?.['未完成事项']);
         const 需核对 = new Set(待核对事务(旧台账, storyTimeText).map(项 => 项.编号));
         const 未回票 = 未回票编号(旧台账, 新卡?.['未完成事项']).filter(编号 => 需核对.has(编号));
-        const 合并后 = 合并(旧卡, 新卡, { 剧情时间: storyTimeText, 写入: '增量', 空值: '跳过', 钩子: '全部', 生理关闭: !生理监测, 主角名: playerName ?? '', 立场诊断 }, 诊断);
+        const 合并后 = 合并(旧卡, 新卡, { 剧情时间: storyTimeText, 写入: '增量', 空值: '跳过', 钩子: '全部', 生理关闭: !生理监测, 主角名: playerName ?? '', 立场诊断, 本轮同场: 同场集.has(名字) }, 诊断);
         if (!是恋爱对象(合并后)) {
             立场汇总.非恋爱人数++;
             const 原始事件 = 新卡?.['立场事件'];

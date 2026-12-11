@@ -1,24 +1,21 @@
-// 彼方 · 日志落盘：聊天变量持久化（仅留最近 1 份）
+// 彼方 · 日志落盘：聊天变量持久化（顶层留最近 1 份 + 附最近 8 轮精简摘要）
 import type { Host } from './host';
 
-const 日志键 = '彼方_日志';
-interface 落盘日志 { 时间: number; 请求: string; 响应: string; 错误?: string; 楼层?: number; }
+const 日志键 = '彼方_日志', 历史上限 = 8;
+interface 日志历史条 { 时间: number; 楼层?: number; 变更数?: number; 错误摘要?: string; }
+interface 落盘日志 { 时间: number; 请求: string; 响应: string; 错误?: string; 楼层?: number; 变更数?: number; 历史?: 日志历史条[]; }
 type 日志宿主 = Pick<Host, 'vars'> & { chat?: Pick<Host['chat'], 'lastMessageId'> };
 
-const 有效楼层 = (v: unknown): number | undefined =>
-    typeof v === 'number' && Number.isFinite(v) ? v : undefined;
-
-const 组装日志 = (时间: number, 请求: string, 响应: string, 错误?: string, 楼层?: number): 落盘日志 => ({
-    时间, 请求, 响应,
-    ...(错误 ? { 错误 } : {}),
-    ...(楼层 !== undefined ? { 楼层 } : {}),
+const 有效楼层 = (v: unknown): number | undefined => typeof v === 'number' && Number.isFinite(v) ? v : undefined;
+const 组装日志 = (时间: number, 请求: string, 响应: string, 错误?: string, 楼层?: number, 历史?: 日志历史条[]): 落盘日志 => ({
+    时间, 请求, 响应, ...(错误 ? { 错误 } : {}), ...(楼层 !== undefined ? { 楼层 } : {}), ...(历史?.length ? { 历史 } : {}),
 });
 
 function 读取日志(host: 日志宿主): 落盘日志 | null {
     try {
         const 份 = host.vars.get({ type: 'chat' })?.[日志键];
         if (!份 || typeof 份 !== 'object' || Array.isArray(份)) return null;
-        return 组装日志(Number(份.时间) || 0, String(份.请求 ?? ''), String(份.响应 ?? ''), 份.错误 ? String(份.错误) : undefined, 有效楼层(份.楼层));
+        return 组装日志(Number(份.时间) || 0, String(份.请求 ?? ''), String(份.响应 ?? ''), 份.错误 ? String(份.错误) : undefined, 有效楼层(份.楼层), Array.isArray(份.历史) ? 份.历史.slice(-历史上限) : undefined);
     } catch (error) {
         console.warn('[彼方] 读取落盘日志失败(不影响本轮更新):', error);
         return null;
@@ -27,12 +24,13 @@ function 读取日志(host: 日志宿主): 落盘日志 | null {
 
 function 写入日志(host: 日志宿主, 份: 落盘日志): boolean {
     try {
-        const 现有 = 读取日志(host);
-        const 下一楼层 = 有效楼层(份.楼层);
+        const 现有 = 读取日志(host), 下一楼层 = 有效楼层(份.楼层);
         if (现有 && 现有.时间 === 份.时间 && 现有.请求 === 份.请求 && 现有.响应 === 份.响应 && (现有.错误 ?? '') === (份.错误 ?? '') && 现有.楼层 === 下一楼层)
             return true;
+        const 新条: 日志历史条 = { 时间: 份.时间, ...(下一楼层 !== undefined ? { 楼层: 下一楼层 } : {}), ...(份.变更数 !== undefined ? { 变更数: 份.变更数 } : {}), ...(份.错误 ? { 错误摘要: 份.错误.slice(0, 120) } : {}) };
+        const 历史 = [...(现有?.历史 ?? []), 新条].slice(-历史上限);
         host.vars.update(variables => {
-            variables[日志键] = 组装日志(份.时间, 份.请求, 份.响应, 份.错误, 下一楼层);
+            variables[日志键] = 组装日志(份.时间, 份.请求, 份.响应, 份.错误, 下一楼层, 历史);
             return variables;
         }, { type: 'chat' });
         return true;
