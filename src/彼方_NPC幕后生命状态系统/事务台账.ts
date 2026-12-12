@@ -366,6 +366,12 @@ export function 改一条事务(记录: unknown, 编号: string, 新状态: unkn
     });
 }
 
+export function 清理休眠台账(卡: Record<string, any>): void {
+    if (卡[台账字段] === undefined) return;
+    const 留 = 读取台账(卡[台账字段]).filter(t => t.状态 === '进行中');
+    if (留.length > 0) 卡[台账字段] = 留; else delete 卡[台账字段];
+}
+
 export function 状态类(状态: unknown): 'ongoing' | 'done' | 'void' {
     const 合法 = 合法状态(状态);
     return 合法 === '进行中' ? 'ongoing' : 合法 === '已作废' ? 'void' : 'done';

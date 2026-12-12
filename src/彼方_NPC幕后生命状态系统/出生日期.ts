@@ -5,8 +5,8 @@ export interface 年龄生日信息 {
 }
 
 const 补二 = (n: number) => String(n).padStart(2, '0');
-const 中文年月日 = /(\d{1,4})年(\d{1,2})月(\d{1,2})[日号]?/g;
-const 符号年月日 = /(?:^|[^\d])(\d{1,4})[-/.](\d{1,2})[-/.](\d{1,2})(?:[^\d]|$)/g;
+const 中文年月日 = /(\d{1,6})年(\d{1,2})月(\d{1,2})[日号]?/g;
+const 符号年月日 = /(?<!\d)(\d{1,6})[-/.](\d{1,2})[-/.](\d{1,2})(?!\d)/g;
 const 造UTC = (年: number, 月: number, 日: number) => {
     const d = new Date(0);
     d.setUTCFullYear(年, 月 - 1, 日);

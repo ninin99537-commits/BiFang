@@ -10,7 +10,7 @@ import type { 彼方数据, 清空结果 } from './快照';
 import { 世界书失败文案, 计算当前同场名单, syncNpcStatesWorldbook } from './worldbook-inject';
 import type { 世界书写入目标 } from './settings';
 import { toastSuccess, toastWarning } from './toast';
-import { 合并台账, 读取台账, 台账字段, 改一条事务, 合法状态 } from './事务台账';
+import { 合并台账, 读取台账, 台账字段, 改一条事务, 合法状态, 清理休眠台账 } from './事务台账';
 
 type 变更宿主 = Pick<Host, 'vars' | 'chat' | 'worldbook' | 'toast'>;
 export type { 彼方数据 };
@@ -137,7 +137,7 @@ export function 切换休眠(数据: 彼方数据, 名字: string, 环境: 变�
     return 更新单卡(数据, 名字, 环境, 卡 => {
         const 去休眠 = !是休眠(卡);
         const 新卡 = { ...卡 };
-        if (去休眠) 新卡[休眠键] = '是';
+        if (去休眠) { 新卡[休眠键] = '是'; 清理休眠台账(新卡); }
         else delete 新卡[休眠键];
         return { 新卡, 说明: 去休眠 ? `已将 ${名字} 设为休眠（保留档案，不参与更新与注入）` : `已唤醒 ${名字}（恢复幕后更新与注入）` };
     });

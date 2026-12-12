@@ -88,7 +88,7 @@ async function updateNpcStates(host: Host, force = false) {
             }
             parsed = 请求结果.parsed;
             const applyStart = Date.now();
-            const { 数据: newData, 摘要 } = applyUpdate(data, parsed, playerName, settings.更新.自动建档 !== false, settings.更新.生理监测, subPhysioParsed, inSceneHint);
+            const { 数据: newData, 摘要 } = applyUpdate(data, parsed, playerName, settings.更新.自动建档 !== false, settings.更新.生理监测, subPhysioParsed, inSceneHint, 生理走副接口);
             logChanged = 摘要.更新.length + 摘要.移除.length;
             debugStore.record({ time: Date.now(), updatedNpcs: 摘要.更新, removedNpcs: 摘要.移除 });
             timing.解析应用 = Date.now() - applyStart;

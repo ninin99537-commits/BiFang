@@ -528,6 +528,7 @@ onUnmounted(() => {
   量球定时器 = null;
   量球观察器?.disconnect();
   量球观察器 = null;
+  if (isDragging.value) 解绑拖拽监听();
   if (clearConfirmTimer) clearTimeout(clearConfirmTimer);
   if (orbSaveTimer !== null) window.clearTimeout(orbSaveTimer);
   关闭看门狗();
@@ -572,7 +573,7 @@ const UPDATING_POP_ID = '彼方_更新弹窗';
 let updatingPopEl: HTMLElement | null = null;
 const UPDATING_POP_CSS = `position:fixed;top:0;left:0;z-index:2147483003;display:none;align-items:center;gap:9px;padding:7px 8px 7px 12px;border-radius:4px 10px 10px 4px;background:var(${弹窗变量.bg},${弹窗兜底配色.bg});border:0;color:var(${弹窗变量.text},${弹窗兜底配色.text});font:12px/1.6 "PingFang SC","Microsoft YaHei","Noto Sans CJK SC",system-ui,sans-serif;box-shadow:0 10px 28px rgba(0,0,0,.5),0 0 0 1px var(${弹窗变量.border},${弹窗兜底配色.border});user-select:none;white-space:nowrap;transform-origin:left center;animation:bfPopIn .18s ease-out;`;
 const UPDATING_POP_HTML = `
-    <span class="bf-pop-spin" style="width:9px;height:12px;border-radius:5px 5px 1px 1px;background:radial-gradient(70% 60% at 50% 70%,#ffd89a,#e9a85a 60%,#8a5a2a);box-shadow:0 0 8px rgba(240,180,100,.6);animation:bfLamp 1.6s ease-in-out infinite;flex:none;"></span>
+    <span class="bf-pop-spin" style="width:9px;height:12px;border-radius:5px 5px 1px 1px;background:radial-gradient(70% 60% at 50% 70%,#ffd89a,#e9a85a 60%,#8a5a2a);box-shadow:0 0 8px rgba(240,180,100,.6);animation:bf-pop-spin 1.6s ease-in-out infinite;flex:none;"></span>
     <span class="bf-pop-msg"></span>
     <button type="button" class="bf-pop-cancel" style="margin-left:2px;padding:3px 8px;border-radius:4px;border:1px solid var(${弹窗变量.border},${弹窗兜底配色.border});background:transparent;color:var(${弹窗变量.text},${弹窗兜底配色.text});font:inherit;cursor:pointer;">中断</button>`;
 
@@ -660,7 +661,7 @@ function onMove(e: PointerEvent) {
   anchorX.value = clamp(startAnchorX + (point.x - startX), minAnchorX(), maxAnchorX());
   anchorY.value = clamp(startAnchorY + (point.y - startY), minAnchorY(), maxAnchorY());
 }
-function onUp() {
+function 解绑拖拽监听() {
   isDragging.value = false;
   frameWin.value?.removeEventListener('pointermove', onMove);
   frameWin.value?.removeEventListener('pointerup', onUp);
@@ -668,6 +669,9 @@ function onUp() {
   parentWin.value?.removeEventListener('pointermove', onMove);
   parentWin.value?.removeEventListener('pointerup', onUp);
   parentWin.value?.removeEventListener('pointercancel', onUp);
+}
+function onUp() {
+  解绑拖拽监听();
   if (moved) persistOrbPos();
   window.setTimeout(() => { moved = false; }, 200);
 }
@@ -780,7 +784,7 @@ function 置状态(text: string): void {
   状态元素.style.display = 'block';
 }
 function 移除遮罩(): void {
-  遮罩容器?.remove(); 遮罩容器 = null; 遮罩块 = [];
+  遮罩容器?.remove(); 遮罩容器 = null; 遮罩块 = []; 圆角块 = [];
   状态元素?.remove(); 状态元素 = null;
 }
 const 面板尺寸 = (): { w: number; h: number } | null => (panelEl.value ? { w: panelEl.value.offsetWidth, h: panelEl.value.offsetHeight } : null);

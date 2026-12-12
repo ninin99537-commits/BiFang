@@ -8,7 +8,7 @@ import { 切区间, 区间末, 读日期文本, 开头日期, 全部日期文本
 import { 应用恋爱回合, 校验标签, 是合法情感倾向 } from './恋爱规则';
 import { 应用立场回合, 新建立场诊断, 立场待重判键, 立场值键, 立场档键, 立场基准日期键, 立场上次互动日期键, 立场日涨键, 初始立场值, 立场格式数值, 立场推算档 } from './立场规则';
 import type { 立场诊断 } from './立场规则';
-import { 合并台账, 读取台账 } from './事务台账';
+import { 合并台账, 读取台账, 清理休眠台账 } from './事务台账';
 import type { 台账诊断 } from './事务台账';
 import { 合并生活状态, 规范化生活状态 } from './生活状态';
 import _ from 'lodash';
@@ -366,10 +366,7 @@ export function 合并(
     if (typeof merged['生活状态'] === 'string' && merged['生活状态'].trim())
         merged['生活状态'] = 规范化生活状态(withStoryDate(merged['生活状态'], 语境.剧情时间));
     if (merged['近期关键事件']) merged['近期关键事件'] = dedupeRecentEvents(merged['近期关键事件'], 剧情今天(语境));
-    if (是休眠(merged) && merged['未完成事项'] !== undefined) {
-        const 留 = 读取台账(merged['未完成事项']).filter(t => t.状态 === '进行中');
-        if (留.length > 0) merged['未完成事项'] = 留; else delete merged['未完成事项'];
-    }
+    if (是休眠(merged)) 清理休眠台账(merged);
     if (语境.写入 === '增量' && typeof merged['人际关系'] === 'string' && merged['人际关系'].trim()) {
         const 清理人际 = 过滤人际主角(merged['人际关系'], 语境.主角名);
         if (!清理人际) delete merged['人际关系'];

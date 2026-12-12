@@ -305,12 +305,14 @@ function writeStateSnapshot(host: 快照宿主, data: 彼方数据, anchorFloor:
         return false;
     }
     meta.快照楼层 = [...meta.快照楼层.filter(f => f !== anchorFloor), anchorFloor].sort((a, b) => a - b);
-    while (meta.快照楼层.length > SNAPSHOT_LIMIT) 删楼层变量(host, meta.快照楼层.shift()!);
+    const 待删楼层: number[] = [];
+    while (meta.快照楼层.length > SNAPSHOT_LIMIT) 待删楼层.push(meta.快照楼层.shift()!);
     if (consumeClearLayer) meta.清空层 = 0;
     if (!saveMeta(host, meta)) {
         console.error(`[彼方] 快照已写进楼层 #${anchorFloor}, 但索引没登记成功 —— 下次读回会跳过它`);
         return false;
     }
+    for (const fid of 待删楼层) 删楼层变量(host, fid);
     清理孤儿快照楼层(host, anchorFloor, meta.快照楼层);
     console.info(`[彼方] 快照写入楼层 #${anchorFloor} (NPC=${Object.keys(payload.NPC).length}个: ${Object.keys(payload.NPC).join('、') || '(空)'}; 更新次数=${payload.统计?.更新次数}; 保留快照楼层=[${meta.快照楼层.join(',')}]${consumeClearLayer ? ', 清空层已生效清零' : ''})`);
     console.info(`[彼方] 本轮更新前名单: [${更新前名单.join('、') || '(空)'}] → 更新后名单: [${(payload.名单 ?? []).join('、') || '(空)'}]`);

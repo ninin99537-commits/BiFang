@@ -7,7 +7,7 @@ import { parsePhysioSubResponse, 认出NPC } from './模型请求';
 import { PHYSIO_FIELDS, RACE_SCALE_FIELDS } from './生理规则';
 
 const 副模型名字分隔符 = /[·・\-— \u3000]/;
-const 允许副模型字段 = new Set<string>([...PHYSIO_FIELDS, ...RACE_SCALE_FIELDS, '受孕事件', '怀孕知晓']);
+export const 允许副模型字段 = new Set<string>([...PHYSIO_FIELDS, ...RACE_SCALE_FIELDS, '受孕事件', '怀孕知晓']);
 const 摘要文本键 = ['曾用名', '生理周期', '是否怀孕', '怀孕知晓', '孕程周数', '哺乳期月数', '当前防护'] as const;
 
 export type 副模型楼层 = { message_id: number; message: string; role?: string };
