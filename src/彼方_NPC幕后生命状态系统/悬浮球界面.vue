@@ -121,6 +121,7 @@
 <script setup lang="ts">
 import { 应显示更新弹条 } from '../共用/更新弹条判定';
 import { 解析名单 } from '../共用/世界书排除';
+import { 规范标签规则项 } from '../共用/楼层标签过滤';
 import { storeToRefs } from 'pinia';
 import { PhArrowsClockwise, PhMoon, PhSun, PhX } from '@phosphor-icons/vue';
 import { chatCompletion, fetchModelList } from './api';
@@ -417,7 +418,7 @@ function 头像色号(name?: string | null): number {
 }
 
 const 同名单 = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((v, i) => v === b[i]);
-const 规范标签名单 = (列表: readonly string[]) => 列表.map(item => item.replace(/^<|>$/g, '')).filter(Boolean);
+const 规范标签名单 = (列表: readonly string[]) => 列表.map(规范标签规则项).filter(Boolean);
 function use名单草稿(get: () => string[] | undefined, set: (v: string[]) => void, 规范 = (xs: readonly string[]) => [...xs]) {
   const draft = ref((get() || []).join('\n'));
   watch(draft, value => set(规范(解析名单(String(value ?? '')))));
@@ -998,6 +999,5 @@ provide(设置面板键, 建设置面板({
 </script>
 
 <style src="./面板样式.css"></style>
-
 
 

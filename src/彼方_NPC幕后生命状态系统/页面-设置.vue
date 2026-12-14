@@ -190,10 +190,13 @@
             <button v-for="模式 in 标签模式选项" :key="模式" class="bf-seg-btn" :class="{ active: settings.标签.模式 === 模式 }" :aria-pressed="settings.标签.模式 === 模式" @click="settings.标签.模式 = 模式">{{ 模式 }}</button>
           </div>
         </div>
-        <label class="bf-field-block"><span class="bf-form-label">标签列表</span><textarea v-model="tagDraft" class="bf-textarea bf-textarea-sm" rows="4" placeholder="aftertalk&#10;thinking&#10;branches"></textarea></label>
+        <label class="bf-field-block"><span class="bf-form-label">标签 / 正则列表</span><textarea v-model="tagDraft" class="bf-textarea bf-textarea-sm" rows="4" placeholder="aftertalk&#10;thinking&#10;/【系统】[\s\S]*?【\/系统】/g"></textarea></label>
+        <p v-if="标签正则错误.length" class="bf-hint bf-text-btn-danger">
+          以下正则语法无效（将跳过）：<span v-for="(错, i) in 标签正则错误" :key="错.raw">{{ i > 0 ? '；' : '' }}<code>{{ 错.raw }}</code>（{{ 错.error }}）</span>
+        </p>
         <p class="bf-hint">
-          <template v-if="settings.标签.模式 === '排除'">排除这些标签里的内容，一行一条，直接写标签名（如 thinking，不用尖括号）；残留的孤立 &lt;/标签&gt; 只删标签本身，不会连正文一起删。</template>
-          <template v-else>只读取这些标签内的内容，一行一条；没有这些标签的楼层保留原文。</template>
+          <template v-if="settings.标签.模式 === '排除'">一行一条，可混写：直接写标签名（如 thinking，不用尖括号；孤立 &lt;/标签&gt; 只删标签本身），或写正则 <code>/表达式/标志</code>（如 <code>/^【旁白】.*$/gm</code>）删掉命中片段。</template>
+          <template v-else>一行一条，可混写：直接写标签名提取块内正文，或写正则 <code>/表达式/标志</code>（有捕获组优先取括号内内容，否则取整段匹配）；全部未命中的楼层保留原文。</template>
         </p>
       </details>
 
@@ -214,6 +217,7 @@
 
 <script setup lang="ts">
 import { use设置面板 } from './设置面板';
+import { 校验标签规则 } from '../共用/楼层标签过滤';
 
 const {
   settings, showKey, modelList, 模型候选开, 选模型, fetchingModels, testing, loadModels, testConnection,
@@ -223,6 +227,7 @@ const {
   worldbookAlwaysDraft, worldbookExcludeDraft, tagDraft, 世界书写入目标表, 提示条模式列表,
   导出数据, 导入数据, 导入文本, 清空生理数据,
 } = use设置面板();
+const 标签正则错误 = computed(() => 校验标签规则(settings.value.标签?.列表));
 
 type 开关项 = { 组?: string; 键: string; 标题: string; 说明: string; 提示?: string };
 type 数字项 = { id: string; 标签: string; 组: string; 键: string; min?: number; max?: number; step?: number };
