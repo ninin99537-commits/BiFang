@@ -1,4 +1,4 @@
-import JSON5 from 'json5';
+import { parse as parseJson5 } from 'json5';
 import { 建档必填字段, 每次必返字段, 允许AI清空字段, 值形态表, 顶层保留键 } from './卡字段';
 import { PHYSIO_FIELDS } from './生理规则';
 import { parseStoryTime } from './剧情时间';
@@ -9,7 +9,7 @@ const THINKING_FIELD_KEYS = ['静默思考流程', '思考流程', '思考过程
 const REQUIRED_CARD_FIELDS = 建档必填字段;
 const CORE_CARD_FIELDS = 每次必返字段;
 const PAYLOAD_KEYS = ['剧情时间', '移除NPC', '已故NPC', 'NPC'];
-const PARSERS = [(t: string) => JSON.parse(t) as unknown, (t: string) => JSON5.parse(t) as unknown];
+const PARSERS = [(t: string) => JSON.parse(t) as unknown, (t: string) => parseJson5(t) as unknown];
 
 function 括号诊断(text: string): string {
     const 左 = (text.match(/\{/g) ?? []).length, 右 = (text.match(/\}/g) ?? []).length, 引号 = (text.match(/"/g) ?? []).length;
@@ -185,7 +185,7 @@ function validateParsedFormat(parsed: unknown, existingCards: Record<string, any
         // 故意不判性别（无性别字段）：宁可对男性多告警一次，不可漏掉生理总开关未启用的提示
         if (isNew && 生理开 && !cardHasPhysio) {
             console.warn(`[彼方] NPC「${npcName}」新建但没有任何生理字段 —— 生理链不会启动（周期长度/孕周/阶段校核全部没有依据）。`
-                + `若这是可怀孕角色, 至少要写「生理周期」(${PHYSIO_FIELDS.join(' / ')} 这五个是总开关)`);
+                + `若这是可怀孕角色, 至少要写「生理周期」(${PHYSIO_FIELDS.join(' / ')} 这四个是总开关)`);
         }
         const isPregnantOut = String(card?.['是否怀孕'] ?? '') === 'true' || String(card?.['是否怀孕']) === '是' || String(card?.['生理周期'] ?? '').includes('孕期');
         if (isPregnantOut && !非空(card?.['怀孕知晓']))

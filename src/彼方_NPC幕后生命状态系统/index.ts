@@ -17,7 +17,7 @@ const host = createTavernHost();
 const 脚本按钮名 = '打开彼方';
 setActivePinia(pinia);
 captureConsole();
-const 同步提示条模式 = () => { try { 设提示条模式(getSettings(host).更新.提示条模式); } catch {} };
+const 同步提示条模式 = () => { try { 设提示条模式(getSettings(host).更新.提示条模式); } catch { /* 忽略初始化读设置失败 */ } };
 同步提示条模式();
 
 let epoch = 0, busy = false, pendingLatest = false;
@@ -131,9 +131,8 @@ $(function () {
 
 $(window).on('pagehide', () => {
     try { invalidateWork(); } catch { clearTimers(); }
-    while (eventDisposers.length > 0) { try { eventDisposers.pop()?.(); } catch {} }
+    while (eventDisposers.length > 0) { try { eventDisposers.pop()?.(); } catch { /* 忽略卸载解绑异常 */ } }
     restoreConsole();
 });
 
 const 界面 = mountFloatingOrb(host);
-

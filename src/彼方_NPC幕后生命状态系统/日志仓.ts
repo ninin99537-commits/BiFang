@@ -40,7 +40,7 @@ const useDebugStore = defineStore('bifang-debug', () => {
         const 落盘 = 读取日志(host);
         if (!落盘) return false;
         if (host.chat && typeof 落盘.楼层 === 'number' && Number.isFinite(落盘.楼层)) {
-            try { if (落盘.楼层 > host.chat.lastMessageId()) { 清空日志(host); return false; } } catch {}
+            try { if (落盘.楼层 > host.chat.lastMessageId()) { 清空日志(host); return false; } } catch { /* 忽略楼层未就绪 */ }
         }
         record({ time: 落盘.时间, request: 落盘.请求, response: 落盘.响应, error: 落盘.错误 ?? '' });
         return true;
@@ -80,13 +80,13 @@ function captureConsole() {
         for (const type of ['log', 'warn', 'error', 'info'] as const) {
             const original = console[type];
             const wrapper = (...args: unknown[]) => {
-                try { store.record(type, ...args); } catch {}
+                try { store.record(type, ...args); } catch { /* 忽略日志记录异常 */ }
                 return original.apply(console, args);
             };
             console[type] = wrapper;
             已接管.push({ type, original, wrapper });
         }
-    } catch {}
+    } catch { /* 忽略控制台接管失败 */ }
 }
 
 function restoreConsole() {
@@ -94,7 +94,7 @@ function restoreConsole() {
         try {
             if (console[type] === wrapper) console[type] = original;
             else original.call(console, `[彼方] console.${type} 已被他人接管, 本脚本未能还原`);
-        } catch {}
+        } catch { /* 忽略控制台还原失败 */ }
     }
     已接管 = [];
 }

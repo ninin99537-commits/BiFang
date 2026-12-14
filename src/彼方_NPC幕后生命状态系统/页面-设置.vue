@@ -111,7 +111,7 @@
             </div>
             <div class="bf-set-pairs">
               <div class="bf-set-row">
-                <span class="bf-form-label" id="bf-sub-direct-label">请求方式</span>
+                <span id="bf-sub-direct-label" class="bf-form-label">请求方式</span>
                 <div class="bf-seg" role="group" aria-labelledby="bf-sub-direct-label">
                   <button v-for="项 in 副直连选项" :key="项.标签" type="button" class="bf-seg-btn" :class="{ active: settings.副接口.直连 === 项.值 }" :aria-pressed="settings.副接口.直连 === 项.值" @click="settings.副接口.直连 = 项.值">{{ 项.标签 }}</button>
                 </div>
@@ -135,7 +135,7 @@
         </div>
         <p class="bf-hint">失败重试默认 2 次（0 = 不重试）。沉寂自动休眠：连续超过设定楼层且距上次提及至少过设定剧情天数（默认 60 楼约 30 轮对话 + 3 天，0 = 关闭/不限）、非恋爱对象且无进行中承诺的角色自动休眠省上下文；立场达到「交好/亲近」的角色阈值自动翻倍，正文再次提及会自动唤醒。</p>
         <div class="bf-set-row">
-          <span class="bf-form-label" id="bf-set-toast-mode-label">提示条</span>
+          <span id="bf-set-toast-mode-label" class="bf-form-label">提示条</span>
           <div class="bf-seg" role="group" aria-labelledby="bf-set-toast-mode-label">
             <button v-for="档 in 提示条模式列表" :key="档" type="button" class="bf-seg-btn" :class="{ active: settings.更新.提示条模式 === 档 }" :aria-pressed="settings.更新.提示条模式 === 档" @click="settings.更新.提示条模式 = 档">{{ 档 }}</button>
           </div>
@@ -147,7 +147,7 @@
         <header class="bf-set-head"><span class="bf-set-index" aria-hidden="true">03</span><h3 id="bf-set-worldbook">世界书</h3><span class="bf-set-aside">{{ settings.更新.世界书写入 }}</span></header>
         <h4 class="bf-subgroup-title">写入 · 把状态存成条目</h4>
         <div class="bf-set-row">
-          <span class="bf-form-label" id="bf-set-worldbook-label">目标</span>
+          <span id="bf-set-worldbook-label" class="bf-form-label">目标</span>
           <div class="bf-seg" role="group" aria-labelledby="bf-set-worldbook-label">
             <button v-for="目标 in 世界书写入目标表" :key="目标" class="bf-seg-btn" :class="{ active: settings.更新.世界书写入 === 目标 }" :aria-pressed="settings.更新.世界书写入 === 目标" @click="settings.更新.世界书写入 = 目标">{{ 目标 }}</button>
           </div>
@@ -185,7 +185,7 @@
       <details class="bf-setting-group bf-set-group">
         <summary class="bf-set-head"><span class="bf-set-index" aria-hidden="true">05</span><h3 id="bf-set-tags">标签过滤</h3><span class="bf-set-aside">{{ settings.标签.模式 }}</span></summary>
         <div class="bf-set-row">
-          <span class="bf-form-label" id="bf-tag-mode-label">模式</span>
+          <span id="bf-tag-mode-label" class="bf-form-label">模式</span>
           <div class="bf-seg" role="group" aria-labelledby="bf-tag-mode-label">
             <button v-for="模式 in 标签模式选项" :key="模式" class="bf-seg-btn" :class="{ active: settings.标签.模式 === 模式 }" :aria-pressed="settings.标签.模式 === 模式" @click="settings.标签.模式 = 模式">{{ 模式 }}</button>
           </div>

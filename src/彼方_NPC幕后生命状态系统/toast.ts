@@ -10,7 +10,7 @@ type 状态监听 = (事件: 提示条状态事件 | null) => void;
 let 当前模式: 提示条模式 = 提示条模式默认;
 const 状态监听们 = new Set<状态监听>();
 const 派发状态 = (事件: 提示条状态事件 | null) => {
-  for (const 监听 of 状态监听们) { try { 监听(事件); } catch {} }
+  for (const 监听 of 状态监听们) { try { 监听(事件); } catch { /* 忽略单个监听异常 */ } }
 };
 
 export function 设提示条模式(值: unknown): void {

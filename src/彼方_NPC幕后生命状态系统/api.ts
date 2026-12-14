@@ -42,7 +42,7 @@ const buildHeaders = (密钥: string): Record<string, string> => {
 };
 function readableError(status: number, bodyText: string) {
     let msg = String(bodyText ?? '').slice(0, 300);
-    try { const d = JSON.parse(bodyText), detail = d?.error?.message ?? d?.message; if (detail) msg = String(detail).slice(0, 300); } catch {}
+    try { const d = JSON.parse(bodyText), detail = d?.error?.message ?? d?.message; if (detail) msg = String(detail).slice(0, 300); } catch { /* 忽略非 JSON 错误体 */ }
     return `${status}: ${msg || '未知错误'}`;
 }
 function extractTextContent(choice: any) {
@@ -105,7 +105,7 @@ async function chatCompletionInner(host: 接口宿主, messages: any[], options?
     const orderedPrompts = messages.map((m: any) => ({ role: m.role, content: m.content }));
     const userInput = orderedPrompts[orderedPrompts.length - 1]?.role === 'user' ? orderedPrompts.pop()!.content : '';
     const generationId = `bifang_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-    const stopHandler = () => { try { host.model.stop(generationId); } catch {} };
+    const stopHandler = () => { try { host.model.stop(generationId); } catch { /* 忽略停止异常 */ } };
     let timeoutTimer: ReturnType<typeof setTimeout> | null = null, timedOut = false;
     const racers: Promise<any>[] = [
         host.model.raw({
@@ -170,7 +170,7 @@ async function 直连请求(host: 接口宿主, base: string, cfg: ReturnType<ty
                     const delta = JSON.parse(载荷)?.choices?.[0]?.delta ?? {};
                     if (typeof delta.content === 'string') content += delta.content;
                     if (typeof delta.reasoning_content === 'string') reasoning += delta.reasoning_content;
-                } catch {}
+                } catch { /* 忽略非完整 SSE 分片 */ }
             };
             try {
                 for (;;) {

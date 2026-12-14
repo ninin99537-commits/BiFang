@@ -123,6 +123,7 @@ import { 应显示更新弹条 } from '../共用/更新弹条判定';
 import { 解析名单 } from '../共用/世界书排除';
 import { 规范标签规则项 } from '../共用/楼层标签过滤';
 import { storeToRefs } from 'pinia';
+import type { Ref } from 'vue';
 import { PhArrowsClockwise, PhMoon, PhSun, PhX } from '@phosphor-icons/vue';
 import { chatCompletion, fetchModelList } from './api';
 import { useSettingsStore } from './settings';
@@ -648,7 +649,7 @@ function onOrbPointerDown(e: PointerEvent) {
   moved = false;
   const start = parentClient(e);
   startX = start.x; startY = start.y; startAnchorX = currentX(); startAnchorY = currentY();
-  try { (e.currentTarget as HTMLElement | null)?.setPointerCapture?.(e.pointerId); } catch {}
+  try { (e.currentTarget as HTMLElement | null)?.setPointerCapture?.(e.pointerId); } catch { /* 忽略指针捕获失败 */ }
   frameWin.value?.addEventListener('pointermove', onMove);
   frameWin.value?.addEventListener('pointerup', onUp);
   frameWin.value?.addEventListener('pointercancel', onUp);
@@ -676,7 +677,7 @@ function onUp() {
   if (moved) persistOrbPos();
   window.setTimeout(() => { moved = false; }, 200);
 }
-const onOrbClick = () => { if (moved) { moved = false; return; } panelOpen.value ? closePanel() : 展开面板('悬浮球'); };
+const onOrbClick = () => { if (moved) { moved = false; return; } if (panelOpen.value) closePanel(); else 展开面板('悬浮球'); };
 const closePanel = () => { panelOpen.value = false; void nextTick(() => orbEl.value?.focus()); };
 
 // 焦点管理与 Esc 关闭
@@ -839,14 +840,14 @@ onErrorCaptured((error, _instance, info) => {
   void nextTick(() => 置状态(`彼方的界面渲染出错，面板已收起。\n${info}\n${text}\n这段文字可以直接截图发给作者。`));
   return false;
 });
-watch(panelOpen, open => { 置遮罩(open); open ? 开始看门狗() : 关闭看门狗(); });
+watch(panelOpen, open => { 置遮罩(open); if (open) 开始看门狗(); else 关闭看门狗(); });
 
 const fmtTime = (timestamp?: number): string => (timestamp ? new Date(timestamp).toLocaleString() : '');
 
 async function copyText(text: string) {
   const clipboard = parentWin.value?.navigator.clipboard ?? navigator.clipboard;
   if (clipboard?.writeText) {
-    try { await clipboard.writeText(text); toastSuccess('已复制到剪贴板'); return; } catch {}
+    try { await clipboard.writeText(text); toastSuccess('已复制到剪贴板'); return; } catch { /* 剪贴板 API 不可用时回退 execCommand */ }
   }
   try {
     const ta = document.createElement('textarea');
@@ -858,7 +859,7 @@ async function copyText(text: string) {
     const ok = document.execCommand('copy');
     ta.remove();
     if (ok) { toastSuccess('已复制到剪贴板'); return; }
-  } catch {}
+  } catch { /* 回退复制失败由下方提示 */ }
   toastError('复制失败，请手动选中复制');
 }
 
@@ -999,5 +1000,4 @@ provide(设置面板键, 建设置面板({
 </script>
 
 <style src="./面板样式.css"></style>
-
 

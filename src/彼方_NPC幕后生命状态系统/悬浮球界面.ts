@@ -40,7 +40,7 @@ function mountFloatingOrb(host: Host) {
       try {
         const win = ($app[0] as HTMLIFrameElement).contentWindow as any;
         win?.__bfOpenPanel?.();
-      } catch {}
+      } catch { /* 忽略跨帧打开失败 */ }
     };
     const styleCopyTimers: Array<ReturnType<typeof window.setTimeout>> = [];
     const clearStyleCopyTimers = () => { while (styleCopyTimers.length > 0) window.clearTimeout(styleCopyTimers.pop()); };
@@ -64,7 +64,7 @@ function mountFloatingOrb(host: Host) {
           CLEANUP_IDS.forEach(id => pdoc.getElementById(id)?.remove());
           pdoc.querySelector('style[data-bf-pop]')?.remove();
         }
-      } catch {}
+      } catch { /* 忽略父文档清理异常 */ }
     });
   });
   return { 打开面板: () => 打开面板() };

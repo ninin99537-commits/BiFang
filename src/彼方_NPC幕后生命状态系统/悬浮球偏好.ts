@@ -14,9 +14,9 @@ const 旧位置键 = '彼方_悬浮球';
 function 建存储(host: 偏好宿主): 偏好存储 {
   return {
     读全局: () => { try { return host.vars.get({ type: 'global' })?.[偏好键]; } catch { return null; } },
-    写全局: (值: 界面偏好) => { try { host.vars.insertOrAssign({ [偏好键]: 值 }, { type: 'global' }); } catch {} },
+    写全局: (值: 界面偏好) => { try { host.vars.insertOrAssign({ [偏好键]: 值 }, { type: 'global' }); } catch { /* 忽略全局存储写入失败 */ } },
     读本地: () => { try { return typeof localStorage === 'undefined' ? null : localStorage.getItem(偏好键); } catch { return null; } },
-    写本地: (文本: string) => { try { if (typeof localStorage !== 'undefined') localStorage.setItem(偏好键, 文本); } catch {} },
+    写本地: (文本: string) => { try { if (typeof localStorage !== 'undefined') localStorage.setItem(偏好键, 文本); } catch { /* 忽略本地存储写入失败 */ } },
   };
 }
 

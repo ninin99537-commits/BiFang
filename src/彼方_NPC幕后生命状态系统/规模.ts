@@ -15,8 +15,10 @@ const CJK字符 = /[\u3000-\u303f\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\
 export function 估算token(文本: string): number {
     let cjk = 0;
     let 其他 = 0;
-    for (const ch of String(文本 ?? ''))
-        CJK字符.test(ch) ? (cjk += 1) : (其他 += 1);
+    for (const ch of String(文本 ?? '')) {
+        if (CJK字符.test(ch)) cjk += 1;
+        else 其他 += 1;
+    }
     return Math.max(1, cjk + Math.ceil(其他 / 4));
 }
 

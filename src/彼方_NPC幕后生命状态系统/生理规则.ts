@@ -3,7 +3,7 @@
 import { 日期键自时间戳, 日差自时间戳 } from './剧情日期';
 import { fmtStoryTime, parseStoryTime, parseStoryTimeRange } from './剧情时间';
 
-const PHYSIO_FIELDS = ['生理周期', '是否怀孕', '周期影响', '当前防护', '近期性行为'];
+const PHYSIO_FIELDS = ['生理周期', '是否怀孕', '周期影响', '近期性行为'];
 const PHYSIO_CYCLE_MIN = 21;
 const PHYSIO_CYCLE_MAX = 35;
 const 防护枚举 = ['无', '外射', '避孕套', '避孕药'] as const;

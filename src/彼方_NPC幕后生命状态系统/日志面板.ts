@@ -1,7 +1,6 @@
 import { computed, inject, ref } from 'vue';
 import type { ComputedRef, InjectionKey, Ref } from 'vue';
-import type { useConsoleStore, useDebugStore } from './日志仓';
-import type { 更新日志, 主提示词统计 } from './日志仓';
+import type { useConsoleStore, useDebugStore, 更新日志, 主提示词统计 } from './日志仓';
 import { 超建议线 } from './规模';
 import type { 规模数据 } from './规模';
 
