@@ -21,13 +21,14 @@ interface 快照载荷 {
     版本: number; 楼层: number; 处理到楼层: number; 名单: string[];
     NPC: Record<string, Record<string, any>>;
     统计: { 更新次数: number; 最后更新: number };
-    剧情时间: string; 面板顺序?: string[];
+    剧情时间: string; 面板顺序?: string[]; 暗线行动簿?: string[];
 }
 export interface 彼方数据 {
     版本: number; 名单: string[]; 面板顺序?: string[];
     NPC: Record<string, { 未完成事项?: 幕后事务[]; [其它字段: string]: any }>;
     统计: { 更新次数: number; 最后更新: number };
     剧情时间: string; 清空层: number; 锚点楼层: number; 处理到楼层: number;
+    暗线行动簿?: string[];
     [其它字段: string]: any;
 }
 export interface 清空结果 { 成功: boolean; 清空层: number; 失败原因?: string; }
@@ -49,7 +50,7 @@ const 删楼层变量 = (host: 快照宿主, floorId: number): void => {
 
 const emptyMeta = (): 快照元数据 => ({ 版本: DATA_VERSION, 快照楼层: [], 清空层: 0 });
 function emptyData(): 彼方数据 {
-    return { 版本: DATA_VERSION, 名单: [], NPC: {}, 统计: { 更新次数: 0, 最后更新: 0 }, 剧情时间: '', 清空层: 0, 锚点楼层: -1, 处理到楼层: 0 };
+    return { 版本: DATA_VERSION, 名单: [], NPC: {}, 统计: { 更新次数: 0, 最后更新: 0 }, 剧情时间: '', 清空层: 0, 锚点楼层: -1, 处理到楼层: 0, 暗线行动簿: [] };
 }
 
 function saveMeta(host: 快照宿主, meta: 快照元数据, 静默 = false): boolean {
@@ -202,6 +203,7 @@ function 成彼方数据(snapshot: Record<string, any>, floorId: number): 彼方
         NPC: 迁移后NPC,
         统计: { 更新次数: 0, 最后更新: 0, ...(snapshot.统计 && typeof snapshot.统计 === 'object' ? snapshot.统计 : {}) },
         剧情时间: typeof snapshot.剧情时间 === 'string' ? snapshot.剧情时间 : '',
+        暗线行动簿: Array.isArray(snapshot.暗线行动簿) ? snapshot.暗线行动簿.map((s: unknown) => String(s ?? '').trim()).filter(Boolean).slice(-12) : [],
         ...(Array.isArray(snapshot.面板顺序) ? { 面板顺序: snapshot.面板顺序.map(String) } : {}),
         清空层: 0,
         锚点楼层: floorId,
@@ -255,6 +257,7 @@ function buildSnapshotPayload(host: 快照宿主, data: 彼方数据, anchorFloo
         统计: { 更新次数: data.统计?.更新次数 ?? 0, 最后更新: data.统计?.最后更新 ?? 0 },
         剧情时间: data.剧情时间 ?? '',
         ...(Array.isArray(data.面板顺序) && data.面板顺序.length > 0 ? { 面板顺序: [...data.面板顺序] } : {}),
+        ...(Array.isArray(data.暗线行动簿) && data.暗线行动簿.length > 0 ? { 暗线行动簿: [...data.暗线行动簿].slice(-12) } : {}),
     };
 }
 

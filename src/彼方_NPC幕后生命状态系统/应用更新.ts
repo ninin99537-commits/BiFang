@@ -67,7 +67,7 @@ function applyUpdate(data: 彼方数据, parsed: Record<string, any> | null, pla
     const 新区间 = parseStoryTimeRange(parsed['剧情时间']), 旧区间 = parseStoryTimeRange(data.剧情时间);
     let storyTimeText = 新区间.text;
     if (storyTimeText && (新区间.endTs !== null || 旧区间.endTs === null)) newData.剧情时间 = storyTimeText;
-    else if (storyTimeText) { console.warn(`[彼方] 本轮剧情时间无法解析("${storyTimeText.slice(0, 40)}"), 已保留旧时间基准: ${String(data.剧情时间 ?? '').slice(0, 40)}`); storyTimeText = String(data.剧情时间 ?? ''); }
+    else if (storyTimeText) { console.warn(`[彼方] 本轮剧情时间无法解析("${storyTimeText}"), 已保留旧时间基准: ${String(data.剧情时间 ?? '')}`); storyTimeText = String(data.剧情时间 ?? ''); }
     else console.warn('[彼方] AI 输出缺少"剧情时间": 本轮跳过跨度补写(无时间基准), 生理周期推进沿用旧基准');
     const isTrackedNpc = (name: string) => newData.名单.includes(name) || !!newData.NPC[name], 同场集 = new Set(inSceneHint);
     const skippedNewNpcs: string[] = [], updatedNames: string[] = [];
@@ -116,7 +116,7 @@ function applyUpdate(data: 彼方数据, parsed: Record<string, any> | null, pla
         else if (合并后?.['未完成事项变动'] !== undefined) delete 合并后['未完成事项变动'];
         return 合并后;
     };
-    const removedNpcs = Array.isArray(parsed['移除NPC']) ? parsed['移除NPC'].map(String).filter(Boolean).filter((n: string) => newData.名单.includes(n)) : [];
+    const removedNpcs: string[] = [];
     const removedSet = new Set(removedNpcs), deceasedEntries = 归一已故NPC(parsed['已故NPC']);
     const deceasedSet = new Set(deceasedEntries.map(e => e.名));
     // 阶段 1：主角剔除、autoTrack、防诈尸与改名迁移
@@ -132,7 +132,12 @@ function applyUpdate(data: 彼方数据, parsed: Record<string, any> | null, pla
         if (是已故(newData.NPC[name]) || 匹配已故别名) { console.info(`[彼方] NPC「${是已故(newData.NPC[name]) ? name : 匹配已故别名}」已故，忽略模型本轮返回的状态卡覆盖`); continue; }
         const resolved = resolveRenamedNpc(newData, name, card, playerName);
         if (是已故(resolved.oldCard)) { console.info(`[彼方] NPC「${resolved.name}」已故，忽略模型本轮返回的状态卡覆盖`); continue; }
-        待合并列表.push({ name: resolved.name, oldName: resolved.oldName, oldCard: resolved.oldCard, card: { ...card }, isNew: !resolved.oldCard });
+        const 新卡 = { ...card };
+        if (resolved.oldCard && String(resolved.oldCard['暗线账本'] ?? '').trim() && 新卡['暗线账本'] !== undefined && !String(新卡['暗线账本'] ?? '').trim() && !/收尾|完成|作废|放弃|结束|办结|了结/.test(String(resolved.oldCard['暗线账本']))) {
+            delete 新卡['暗线账本'];
+            console.warn(`[彼方] NPC「${resolved.name}」试图清空进行中的暗线账本(旧值未含收尾/完成/作废等收束词)，已忽略本次清空、保留旧账本`);
+        }
+        待合并列表.push({ name: resolved.name, oldName: resolved.oldName, oldCard: resolved.oldCard, card: 新卡, isNew: !resolved.oldCard });
     }
     // 阶段 1.5：生理副模型白名单交集
     const 副模型对齐补丁: Record<string, Record<string, any>> = {};
@@ -217,7 +222,12 @@ function applyUpdate(data: 彼方数据, parsed: Record<string, any> | null, pla
         }
     }
     if (回写记录.length > 0) console.info(`[彼方] 幕后完成回写「人际关系」: ${回写记录.join('、')}`);
-    应用后台互动(newData, parsed['后台互动'], storyTimeText, inSceneHint);
+    应用后台互动(newData, parsed['后台互动'], storyTimeText, inSceneHint, data.NPC);
+    // ⚠ 零截断纪律：条目**不按字符数砍**（砍半句 = 意思变了，下一轮「暗线行动簿·历史」再喂回模型就是错的）。
+    //   长度是提示词里的写作目标（每条 ≤100 字），代码只做 trim / 去空 / 精确去重 / 留末 12 条。
+    const 新行动 = Array.isArray(parsed['暗线行动']) ? parsed['暗线行动'].map((s: unknown) => String(s ?? '').trim()).filter(Boolean) : [];
+    if (parsed['暗线行动'] !== undefined && !Array.isArray(parsed['暗线行动'])) console.warn('[彼方] 暗线行动 应为字符串数组, 已忽略本轮');
+    if (新行动.length > 0 || Array.isArray(data.暗线行动簿)) newData.暗线行动簿 = [...new Set([...(data.暗线行动簿 ?? []), ...新行动])].slice(-12);
     if (立场汇总.非恋爱人数 > 0) {
         const 丢弃总数 = 立场汇总.缺依据 + 立场汇总.非法;
         const 丢弃明细 = 丢弃总数 > 0 ? `（缺依据 ${立场汇总.缺依据} / 非法 ${立场汇总.非法}）` : '（缺依据/非法）';

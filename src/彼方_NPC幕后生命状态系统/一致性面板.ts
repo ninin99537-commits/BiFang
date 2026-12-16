@@ -80,6 +80,7 @@ export type 一致性面板 = {
   人数: ComputedRef<number>;
   进行中数: ComputedRef<number>;
   过期数: ComputedRef<number>;
+  暗线行动簿: ComputedRef<string[]>;
   去人物页: (名: string) => void;
   头像色号: (名?: string | null) => number;
 };
@@ -87,10 +88,14 @@ export type 一致性面板 = {
 export const 一致性面板键: InjectionKey<一致性面板> = Symbol('bifang-一致性');
 export function 建一致性面板(源: { 数据: Ref<Record<string, any>>; 去人物页: (名: string) => void; 头像色号: (名?: string | null) => number }): 一致性面板 {
   const 档 = computed(() => 事实档案(源.数据.value));
+  const 暗线行动簿 = computed<string[]>(() => {
+    const 原始 = 源.数据.value?.['暗线行动簿'];
+    return Array.isArray(原始) ? 原始.map(项 => String(项 ?? '').trim()).filter(Boolean) : [];
+  });
   return {
     分组: computed(() => 档.value.分组), 总条数: computed(() => 档.value.总条数),
     人数: computed(() => 档.value.人数), 进行中数: computed(() => 档.value.进行中数),
-    过期数: computed(() => 档.value.过期数), 去人物页: 源.去人物页, 头像色号: 源.头像色号,
+    过期数: computed(() => 档.value.过期数), 暗线行动簿, 去人物页: 源.去人物页, 头像色号: 源.头像色号,
   };
 }
 export function use一致性面板(): 一致性面板 {

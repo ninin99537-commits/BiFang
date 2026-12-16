@@ -39,8 +39,10 @@ export function 构建副模型NPC生理清单(npcMap: Record<string, any> | nul
             const v = String(卡[k] ?? '').trim();
             if (v) 项[k] = v;
         }
+        // ⚠ 零截断纪律：身份锚点**整段给副模型**（砍到 60 字会把"急诊科护士, 独自抚养女儿, 三班倒"
+        //   砍成"急诊科护士, 独自抚养女儿, 三班"，副模型据此判断身份就是错的）。
         const 身份锚点 = String(卡['身份锚点'] ?? '').trim();
-        if (身份锚点) 项.身份锚点 = 身份锚点.slice(0, 60);
+        if (身份锚点) 项.身份锚点 = 身份锚点;
         if (typeof 卡['周期长度'] === 'number' && Number.isFinite(卡['周期长度'])) 项.周期长度 = 卡['周期长度'];
         list.push(项);
     }

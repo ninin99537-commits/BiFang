@@ -6,6 +6,17 @@
         <p class="bf-page-sub">他们答应过的、欠着的、已经了结的。点一行去那个人的页面。</p>
       </div>
     </header>
+    <details v-if="!immersiveMode && 暗线行动簿.length > 0" class="bf-health-bar">
+      <summary class="bf-health-head">
+        <span class="bf-health-title">暗线行动簿</span>
+        <span class="bf-chip">{{ 暗线行动簿.length }} 条</span>
+      </summary>
+      <div class="bf-health-body">
+        <ul class="bf-note-list bf-darkbook-list">
+          <li v-for="(条, 序) in 暗线行动簿" :key="序">{{ 条 }}</li>
+        </ul>
+      </div>
+    </details>
     <div v-if="总条数 === 0" class="bf-empty">
       <span class="bf-empty-glyph" aria-hidden="true"></span>
       <p class="bf-empty-text">账上还没有事情</p>
@@ -61,8 +72,11 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { use一致性面板 } from './一致性面板';
+import { useSettingsStore } from './settings';
 
-const { 分组, 总条数, 人数, 进行中数, 过期数, 去人物页, 头像色号 } = use一致性面板();
+const { 分组, 总条数, 人数, 进行中数, 过期数, 暗线行动簿, 去人物页, 头像色号 } = use一致性面板();
+const settingsStore = useSettingsStore();
+const immersiveMode = computed(() => !!settingsStore.settings.界面?.沉浸模式);
 const 分组方式 = ref<'urgency' | 'who'>('urgency');
 const 过滤 = ref<'all' | 'late' | 'ongoing' | 'done'>('all');
 const 了结数 = computed(() => 分组.value.find(组 => 组.key === 'done')?.行.length ?? 0);

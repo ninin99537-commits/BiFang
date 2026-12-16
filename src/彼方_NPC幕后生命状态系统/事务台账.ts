@@ -15,7 +15,6 @@ export type 幕后事务 = {
     依据?: string;
     对方?: string;
 };
-export const 依据上限字数 = 80;
 export type 台账诊断 = { 重复丢弃: number; 重复命中终态: number; 复活拦截: string[]; 相对锚: string[] };
 export const 新建台账诊断 = (): 台账诊断 => ({ 重复丢弃: 0, 重复命中终态: 0, 复活拦截: [], 相对锚: [] });
 
@@ -32,9 +31,15 @@ const 事实提醒 = '正文收束时必须照此兑现；其中的具体物品�
 const 已办事实提醒 = '以上已办事实中的具体物品、人名、地点不得替换或泛化。';
 const 空意思表 = new Set(['无', '暂无', '没有', '空', '-', '—', 'none', 'n/a', '无未完成事项', '暂无未完成事项']);
 
+/**
+ * 依据归一：只压空白，**不按字符数砍**。
+ *
+ * ⚠ 零截断纪律（2026-12-16）：原来这里超 80 字就砍并补省略号 —— 「依据」是"正文原话一句话"，
+ * 砍成半句等于把"为什么"改掉，面板与模型读到的不是同一句话。
+ * 长度是提示词里的**写作目标**，不是代码硬上限。
+ */
 function 规范依据(值: unknown): string {
-    const 字 = Array.from(String(值 ?? '').replace(/\s+/g, ' ').trim());
-    return 字.length > 依据上限字数 ? `${字.slice(0, 依据上限字数).join('')}…` : 字.join('');
+    return String(值 ?? '').replace(/\s+/g, ' ').trim();
 }
 export function 合法状态(value: unknown): 事务状态 | '' {
     const 文本 = String(value ?? '').trim();

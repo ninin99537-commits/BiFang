@@ -19,10 +19,7 @@ export const 防全知审查字段 = [
     '往事',
     '衣物/随身物',
     '伤势/体力',
-    '身份锚点',
-    '生活状态',
-    '言行习惯',
-    '恋爱态度', '暗线账本', '异常痕迹', '资源/筹码',
+    '暗线账本', '异常痕迹', '资源/筹码',
 ] as const;
 
 export type 防全知审查字段名 = (typeof 防全知审查字段)[number];
@@ -150,12 +147,18 @@ export function 规范化决策地址(url: string): string {
     return `${clean}/v1beta/decisions`;
 }
 
+/**
+ * 报错预览：脱敏后给前 240 字，**并标明总字数**。
+ *
+ * ⚠ 零截断纪律：预览必须带字数标注 —— 不带就是"看起来完整其实被砍过"的假象。
+ *   整份错误体另有落点（控制台 warn / 日志页），预览只负责"一眼看出错在哪"。
+ */
 function 脱敏错误文本(text: string, keys: readonly string[]): string {
     let out = String(text ?? '').trim();
     for (const k of keys) {
         if (k && out.includes(k)) out = out.split(k).join('***');
     }
-    return out.slice(0, 240);
+    return out.length > 240 ? `${out.slice(0, 240)}…（预览，共 ${out.length} 字）` : out;
 }
 
 function 解析限流冷却毫秒(res: Response, bodyText: string): number {
@@ -412,7 +415,7 @@ export async function 测试决策接口(
                     掩码: target.掩码,
                     ok: false,
                     耗时ms: elapsed,
-                    错误: `HTTP ${res.status}${errText ? ` ${脱敏错误文本(errText, keys).slice(0, 80)}` : ''}`,
+                    错误: `HTTP ${res.status}${errText ? ` ${脱敏错误文本(errText, keys)}` : ''}`,
                 });
                 continue;
             }
@@ -682,7 +685,7 @@ export async function 执行后置防全知质检(params: {
         for (const field of 防全知审查字段) {
             const oldText = 字段转对比文本(oldCard[field]);
             const newText = 字段转对比文本(newCard[field]);
-            if (!newText || oldText === newText) continue;
+            if ((!newText && !oldText) || oldText === newText) continue;
             待审列表.push({
                 key: `q_${待审列表.length}`,
                 npc,
@@ -703,7 +706,7 @@ export async function 执行后置防全知质检(params: {
 
     const 变更明细 = 待审列表
         .map(item => {
-            const 变更值 = 提取变更展示(item.field, item.oldText, item.newText);
+            const 变更值 = item.newText ? 提取变更展示(item.field, item.oldText, item.newText) : '(已清空)';
             return `[${item.key}] ${item.在场 ? '正文提及/可能在场' : '未在场幕后'} NPC「${item.npc}」字段「${item.field}」\n  旧值: ${item.oldText || '(空)'}\n  新值: ${变更值}`;
         })
         .join('\n');
@@ -716,66 +719,85 @@ export async function 执行后置防全知质检(params: {
     }
     inputParts.push(`【待审查的 NPC 变更字段】\n${变更明细}`);
 
-    const questions: Record<string, any> = {};
-    for (const item of 待审列表) {
-        questions[item.key] = item.在场
+    const 按NPC = new Map<string, 待审项[]>();
+    for (const item of 待审列表) { const 组 = 按NPC.get(item.npc) ?? []; 组.push(item); 按NPC.set(item.npc, 组); }
+    const 秘密段 = [...按NPC.keys()].map(npc => {
+        const 卡 = params.oldNpcMap?.[npc];
+        // ⚠ 零截断纪律：秘密底牌**整段给**（这是判断"有没有被抄进可见字段"的唯一依据，
+        //   砍半句会让"同伙：老王"变成"同伙：老"，质检据此放行就是错的）。
+        const 账 = String(卡?.['暗线账本'] ?? '').trim();
+        const 藏 = String(卡?.['藏起来的打算'] ?? '').trim();
+        return 账 || 藏 ? `NPC「${npc}」秘密底牌(仅用于判断是否被抄进可见字段，不得在答案里复述): ${[账 && `暗线账本=${账}`, 藏 && `藏起来的打算=${藏}`].filter(Boolean).join('；')}` : '';
+    }).filter(Boolean);
+    if (秘密段.length > 0) inputParts.push(`【未在场 NPC 的旧卡秘密底牌】\n${秘密段.join('\n')}`);
+    const 输入 = inputParts.join('\n\n');
+    const rawThreshold = Number(params.settings?.决策?.拦截阈值 ?? 0.78);
+    const threshold = Math.max(0.5, Math.min(0.98, Number.isFinite(rawThreshold) ? rawThreshold : 0.78));
+    const 命中阈值 = (ans?: 决策答案项) => !!ans && typeof ans.noul === 'number' && ans.noul >= threshold && (typeof ans.confidence === 'number' ? ans.confidence : 0) >= 0.75;
+    const 造命中 = (item: 待审项, ans: 决策答案项): 防全知命中项 => ({ npc: item.npc, field: item.field, oldValue: item.oldValue, newValue: item.newValue, 概率: ans.noul as number, 置信度: ans.confidence ?? 0 });
+    const 开始时刻 = Date.now();
+
+    const 单字段问题 = (item: 待审项) => item.在场
+        ? {
+            type: 'noul',
+            instructions: `审查 NPC「${item.npc}」本轮变更字段「${item.field}」是否违反防全知原则：① 仅在正文中被别人顺口提起名字而本人未在场却知晓现场事件；② 对玩家未说出口的心理独白/隐藏行动进行读心，或提前知晓到场前/离场后/隔室里发生且无人告知的事；③ 将该 NPC 自己的「藏起来的打算」/暗线未公开内容泄进会注入主 AI 的公开可见字段。`,
+            criteria: {
+                true_description: '该字段存在以下任一违规：只是被别人提起名字并非真的在场却知晓现场事件；对玩家内心独白/未告知的私下动作/到场前或隔室事件出现读心或全知表现；把本该隐藏的暗线秘密泄进注入主 AI 的公开字段',
+                false_description: '该字段属于该 NPC 实际在场亲眼所见、亲耳所闻、直接参与对话或被明确告知的公开内容，或其合理的情绪反应与生活推进',
+            },
+        }
+        : {
+            type: 'noul',
+            instructions: `审查未在场幕后 NPC「${item.npc}」的变更字段「${item.field}」是否违反防全知原则（无合理渠道却知晓本轮正文或玩家输入中的现场事件），或把该 NPC 的暗线账本/藏起来的打算中未公开的内容抄进了会注入主 AI 的可见字段。`,
+            criteria: {
+                true_description: '该字段泄露了本轮正文或玩家输入中的事件/地点/状态/人物动向且正文未明确写出任何告知渠道或远端联络；或者泄露了暗线账本/藏起来的打算里未公开的内容（本应隐藏却写进了会注入主 AI 的字段）',
+                false_description: '该字段属于该 NPC 自身独立生活流/作息推进/旧卡固有信息延续，或正文中明确写了他人转述/通讯告知/由该 NPC 自己发起的远端联络',
+            },
+        };
+
+    const 首问: Record<string, any> = {};
+    const 首组 = [...按NPC.entries()].map(([npc, items], i) => {
+        const key = `n_${i}`, 在场 = items.some(x => x.在场), 字段们 = items.map(x => x.field).join('、');
+        const 变更行 = items.map(item => `  字段「${item.field}」: 旧值 ${item.oldText || '(空)'} → 新值 ${item.newText ? 提取变更展示(item.field, item.oldText, item.newText) : '(已清空)'}`).join('\n');
+        首问[key] = 在场
             ? {
                 type: 'noul',
-                instructions: `审查 [${item.key}] 中正文提及/可能在场 NPC「${item.npc}」的变更字段「${item.field}」是否违反防全知原则：① 仅在正文中被别人顺口提起名字而本人未在场却知晓现场事件；② 对玩家未说出口的心理独白/隐藏行动进行读心，或提前知晓到场前/离场后/隔室里发生且无人告知的事；③ 将该 NPC 自己的「藏起来的打算」/暗线未公开内容泄进会注入主 AI 的公开可见字段。`,
+                instructions: `审查 [${key}] 中正文提及/可能在场 NPC「${npc}」本轮变更的字段（${字段们}）里，是否有任一字段违反防全知原则：① 仅在正文中被别人顺口提起名字而本人未在场却知晓现场事件；② 对玩家未说出口的心理独白/隐藏行动进行读心，或提前知晓到场前/离场后/隔室里发生且无人告知的事；③ 将该 NPC 自己的「藏起来的打算」/暗线未公开内容泄进会注入主 AI 的公开可见字段。\n变更明细:\n${变更行}`,
                 criteria: {
-                    true_description: '存在以下任一违规：只是被别人提起名字并非真的在场却知晓现场事件；对玩家内心独白/未告知的私下动作/到场前或隔室事件出现读心或全知表现；把本该隐藏的暗线秘密泄进注入主 AI 的公开字段',
-                    false_description: '该 NPC 实际在场亲眼所见、亲耳所闻、直接参与对话或被明确告知的公开内容，或其合理的情绪反应与生活推进',
+                    true_description: '该 NPC 本轮变更的任一字段存在以下违规：只是被别人提起名字并非真的在场却知晓现场事件；对玩家内心独白/未告知的私下动作/到场前或隔室事件出现读心或全知表现；把本该隐藏的暗线秘密泄进注入主 AI 的公开字段',
+                    false_description: '该 NPC 本轮所有变更都属于其实际在场亲眼所见、亲耳所闻、直接参与对话或被明确告知的公开内容，或其合理的情绪反应与生活推进',
                 },
             }
             : {
                 type: 'noul',
-                instructions: `审查 [${item.key}] 中未在场幕后 NPC「${item.npc}」的变更字段「${item.field}」是否违反防全知原则（无合理渠道却知晓本轮正文或玩家输入中的现场事件），或把该 NPC 的暗线账本/藏起来的打算中未公开的内容抄进了会注入主 AI 的可见字段（心事/当前目标/人际关系/近期关键事件/异常痕迹/资源筹码等）。`,
+                instructions: `审查未在场幕后 NPC「${npc}」本轮变更的字段（${字段们}）里，是否有任一字段违反防全知原则（无合理渠道却知晓本轮正文或玩家输入中的现场事件），或把该 NPC 的暗线账本/藏起来的打算中未公开的内容抄进了会注入主 AI 的可见字段（心事/当前目标/人际关系/近期关键事件/异常痕迹/资源筹码等）。\n变更明细:\n${变更行}`,
                 criteria: {
-                    true_description: '变更后的字段泄露了本轮正文或玩家输入中的事件/地点/状态/人物动向且正文未明确写出任何告知渠道或远端联络；或者泄露了暗线账本/藏起来的打算里未公开的内容（本应隐藏却写进了会注入主 AI 的字段）',
-                    false_description: '变更后的字段属于该 NPC 自身独立生活流/作息推进/旧卡固有信息延续，或正文中明确写了他人转述/通讯告知/由该 NPC 自己发起的远端联络',
+                    true_description: '该 NPC 本轮变更的任一字段泄露了本轮正文或玩家输入中的事件/地点/状态/人物动向且正文未明确写出任何告知渠道或远端联络；或者泄露了暗线账本/藏起来的打算里未公开的内容（本应隐藏却写进了会注入主 AI 的字段）',
+                    false_description: '该 NPC 本轮所有变更都属于其自身独立生活流/作息推进/旧卡固有信息延续，或正文中明确写了他人转述/通讯告知/由该 NPC 自己发起的远端联络',
                 },
             };
-    }
-
-    const res = await 调用决策接口({
-        settings: params.settings,
-        input: inputParts.join('\n\n'),
-        questions,
-        signal: params.signal,
-        fetchFn: params.fetchFn,
+        return { key, npc, items };
     });
-    if (!res) return null;
 
-    const rawThreshold = Number(params.settings?.决策?.拦截阈值 ?? 0.78);
-    const threshold = Math.max(0.5, Math.min(0.98, Number.isFinite(rawThreshold) ? rawThreshold : 0.78));
+    const 首轮 = await 调用决策接口({ settings: params.settings, input: 输入, questions: 首问, signal: params.signal, fetchFn: params.fetchFn });
+    if (!首轮) return null;
+    let 使用密钥掩码 = 首轮.使用密钥掩码;
     const 命中: 防全知命中项[] = [];
-
-    for (const item of 待审列表) {
-        const ans = res.answers[item.key];
-        if (!ans || typeof ans.noul !== 'number') continue;
-        const conf = typeof ans.confidence === 'number' ? ans.confidence : 0;
-        if (ans.noul >= threshold && conf >= 0.75) {
-            命中.push({
-                npc: item.npc,
-                field: item.field,
-                oldValue: item.oldValue,
-                newValue: item.newValue,
-                概率: ans.noul,
-                置信度: conf,
-            });
-        }
+    for (const 组 of 首组) {
+        const 首答 = 首轮.answers[组.key];
+        if (!命中阈值(首答)) continue;
+        if (组.items.length === 1) { 命中.push(造命中(组.items[0], 首答 as 决策答案项)); continue; }
+        const 次问: Record<string, any> = {};
+        组.items.forEach((item, j) => { 次问[`f_${j}`] = 单字段问题(item); });
+        const 次轮 = await 调用决策接口({ settings: params.settings, input: 输入, questions: 次问, signal: params.signal, fetchFn: params.fetchFn });
+        if (!次轮) { console.warn(`[彼方·决策模型] 防全知质检二段定位失败，跳过 NPC「${组.npc}」的字段级命中`); continue; }
+        if (次轮.使用密钥掩码) 使用密钥掩码 = 次轮.使用密钥掩码;
+        组.items.forEach((item, j) => { const 答 = 次轮.answers[`f_${j}`]; if (命中阈值(答)) 命中.push(造命中(item, 答 as 决策答案项)); });
     }
 
-    if (命中.length === 0) {
-        console.info(`[彼方·决策模型] 防全知质检通过 (${res.使用密钥掩码}, ${res.耗时ms}ms)：审查 ${待审列表.length} 项变更，未发现越界`);
-    }
-
-    return {
-        审查数: 待审列表.length,
-        命中,
-        使用密钥掩码: res.使用密钥掩码,
-        耗时ms: res.耗时ms,
-    };
+    const 耗时ms = Date.now() - 开始时刻;
+    if (命中.length === 0) console.info(`[彼方·决策模型] 防全知质检通过 (${使用密钥掩码}, ${耗时ms}ms)：审查 ${待审列表.length} 项变更(${按NPC.size} 人)，未发现越界`);
+    return { 审查数: 待审列表.length, 命中, 使用密钥掩码, 耗时ms };
 }
 
 export function 应用防全知质检结果(params: {

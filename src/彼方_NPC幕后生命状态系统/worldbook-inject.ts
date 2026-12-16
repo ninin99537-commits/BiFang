@@ -331,19 +331,30 @@ async function 同步明细条(
     const 现明细 = 现有.filter(是明细条名);
     const 目标按名 = 按名唯一索引(全部新建, 项 => 项.name);
     const 现按名 = 按名唯一索引(现明细, e => String(e?.name ?? ''));
-    if (目标按名 && 现按名 && 现明细.length === 全部新建.length && 全部新建.every(项 => 现按名.has(项.name))) {
+    const 全部非孤儿 = 现明细.every(旧 => !('extra' in 旧) || (旧.extra?.bifang === true && 取条目角色(旧) === '明细'));
+    if (目标按名 && 现按名 && 全部非孤儿) {
         const 逐项等价 = (旧: any, 新: (typeof 全部新建)[number]) =>
             旧.content === 新.content && 旧.enabled !== false && 旧.strategy?.type === 'selective'
             && 字符串数组等价(旧.strategy?.keys, 新.strategy.keys) && Number(旧.position?.order) === 新.position.order
             && 防递归已齐(旧)
             && 扩展标记已齐(旧, { bifang: true, bifangRole: '明细', bifangName: 新.extra.bifangName, bifangCold: Boolean(新.extra.bifangCold) });
-        if (全部新建.every(项 => 逐项等价(现按名.get(项.name), 项)))
-            return;
-        const 全部非孤儿 = 现明细.every(旧 => !('extra' in 旧) || (旧.extra?.bifang === true && 取条目角色(旧) === '明细'));
-        if (全部非孤儿 && 全部新建.length > 0) {
+        // 按名 diff：同名改内容、多出来的删掉、新来的补建，其余条目原样不动
+        const 待更新 = new Map<string, (typeof 全部新建)[number]>();
+        const 待删除名 = new Set<string>();
+        for (const 旧 of 现明细) {
+            const 名 = String(旧?.name ?? '');
+            const 新 = 目标按名.get(名);
+            if (!新)
+                待删除名.add(名);
+            else if (!逐项等价(旧, 新))
+                待更新.set(名, 新);
+        }
+        const 待新增 = 全部新建.filter(项 => !现按名.has(项.name));
+        if (待删除名.size > 0)
+            await host.worldbook.remove(wbName, (entry: any) => 待删除名.has(String(entry?.name ?? '')));
+        if (待更新.size > 0) {
             await host.worldbook.update(wbName, wb => wb.map((entry: any) => {
-                const 名 = String(entry?.name ?? '');
-                const 新 = 名.startsWith(明细条名前缀) ? 目标按名.get(名) : undefined;
+                const 新 = 待更新.get(String(entry?.name ?? ''));
                 if (!新)
                     return entry;
                 return {
@@ -364,8 +375,10 @@ async function 同步明细条(
                     extra: { ...(entry.extra ?? {}), ...新.extra },
                 };
             }));
-            return;
         }
+        if (待新增.length > 0)
+            await host.worldbook.create(wbName, 待新增);
+        return;
     }
 
     if (现明细.length > 0)
@@ -400,4 +413,3 @@ function maybeInjectNpcStates(host: Host): void {
 }
 
 export { 世界书失败文案, 报告世界书失败, 计算当前同场名单, syncNpcStatesWorldbook, maybeInjectNpcStates };
-

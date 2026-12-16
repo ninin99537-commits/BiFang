@@ -659,6 +659,8 @@
 .bf-led-source { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--bf-faint); }
 .bf-led-due { justify-self: end; color: var(--bf-muted); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .bf-led-late { color: var(--bf-danger); font-weight: 600; }
+.bf-darkbook-list { padding-top: 6px; font-size: var(--bf-t-sm); line-height: 1.65; color: var(--bf-secondary); }
+.bf-darkbook-list li { overflow-wrap: anywhere; }
 
 /* ---------- 08. 日志页 ---------- */
 .bf-log-alert {

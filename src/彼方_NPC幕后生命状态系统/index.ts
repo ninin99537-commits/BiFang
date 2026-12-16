@@ -4,7 +4,7 @@ import { useStateStore } from './数据仓';
 import { captureConsole, restoreConsole, useDebugStore } from './日志仓';
 import { 楼层变动后校准日志 } from './日志落盘';
 import { updateNpcStates, 取消幕后更新, 等待在途更新, 当前更新锚点, 切分支应忽略 } from './update';
-import { 全部AI楼层, 正文过滤 } from './聊天取料';
+import { 正文过滤 } from './聊天取料';
 import { resetWorldbookCaches } from './worldbook';
 import { maybeInjectNpcStates } from './worldbook-inject';
 import { mountFloatingOrb } from './悬浮球界面';
@@ -85,11 +85,17 @@ async function handleMessageReceived(host: Host, message_id: number) {
         return;
     }
     const frequency = Math.max(1, settings.更新.更新频率);
-    const assistantCount = 全部AI楼层(host).length;
-    const 可分析层数 = settings.更新.慢一步 ? assistantCount - 1 : assistantCount;
-    if (frequency > 1 && 可分析层数 % frequency !== 0) {
-        useDebugStore().recordSkip(`按更新频率(每 ${frequency} 条)跳过本轮（当前第 ${可分析层数} 层）`, message_id);
-        return;
+    if (frequency > 1) {
+        let lastId = -1;
+        try { lastId = host.chat.lastMessageId(); } catch { /* 取不到就按无新楼层 */ }
+        const 数据 = useStateStore().data;
+        const 基准 = Math.max(Number(数据?.处理到楼层 ?? 0), Number(数据?.清空层 ?? 0));
+        const 待处理 = lastId > 基准 ? host.chat.messages(`${基准 + 1}-${lastId}`, { role: 'assistant' }).filter(m => !m.is_hidden) : [];
+        if (settings.更新.慢一步) 待处理.pop();
+        if (待处理.length < frequency) {
+            useDebugStore().recordSkip(`自上次处理(#${基准})以来仅 ${待处理.length} 条可分析 AI 回复（每 ${frequency} 条更新一次），跳过本轮`, message_id);
+            return;
+        }
     }
     useDebugStore().clearSkip();
     await runLatest(host);

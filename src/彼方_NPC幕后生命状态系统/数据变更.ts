@@ -256,6 +256,7 @@ export function 导出数据(数据: 彼方数据): string {
             NPC: 数据?.NPC ?? {},
             统计: 数据?.统计 ?? { 更新次数: 0, 最后更新: 0 },
             剧情时间: 数据?.剧情时间 ?? '',
+            暗线行动簿: Array.isArray(数据?.暗线行动簿) ? 数据.暗线行动簿.slice(-12) : [],
             ...(Array.isArray(数据?.面板顺序) && 数据.面板顺序.length > 0 ? { 面板顺序: [...数据.面板顺序] } : {}),
         },
     }, null, 2);
@@ -276,6 +277,7 @@ export function 导入数据(文本: string, 数据: 彼方数据, 环境: 变�
         NPC: 载荷.NPC,
         统计: 载荷.统计 && typeof 载荷.统计 === 'object' ? 载荷.统计 : { 更新次数: 0, 最后更新: 0 },
         剧情时间: typeof 载荷.剧情时间 === 'string' ? 载荷.剧情时间 : '',
+        暗线行动簿: Array.isArray(载荷.暗线行动簿) ? 载荷.暗线行动簿.map((s: unknown) => String(s ?? '').trim()).filter(Boolean).slice(-12) : [],
         ...(Array.isArray(载荷.面板顺序)
             ? { 面板顺序: 载荷.面板顺序.map((名: unknown) => String(名 ?? '').trim()).filter(Boolean) }
             : (Array.isArray(数据?.面板顺序) ? { 面板顺序: [...数据.面板顺序] } : {})),

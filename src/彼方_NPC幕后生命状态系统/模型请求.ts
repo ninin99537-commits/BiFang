@@ -8,8 +8,19 @@ import { 请求并校验 as 共用请求并校验 } from '../共用/模型往返
 const THINKING_FIELD_KEYS = ['静默思考流程', '思考流程', '思考过程', '思维链', '推理过程'];
 const REQUIRED_CARD_FIELDS = 建档必填字段;
 const CORE_CARD_FIELDS = 每次必返字段;
-const PAYLOAD_KEYS = ['剧情时间', '移除NPC', '已故NPC', 'NPC'];
+const PAYLOAD_KEYS = ['剧情时间', '移除NPC', '已故NPC', 'NPC', '暗线行动'];
 const PARSERS = [(t: string) => JSON.parse(t) as unknown, (t: string) => parseJson5(t) as unknown];
+
+/**
+ * 报错预览：给前 N 字，**并标明总字数**。
+ *
+ * ⚠ 零截断纪律：预览不带字数标注 = "看起来完整其实被砍过"的假象（排障时会照着半句找错因）。
+ *   完整原文另有落点（日志页 / 控制台），预览只负责"一眼看出错在哪"。
+ */
+const 报错预览 = (文本: unknown, 上限: number): string => {
+    const 文 = String(文本 ?? '');
+    return 文.length > 上限 ? `${文.slice(0, 上限)}…（预览，共 ${文.length} 字）` : 文;
+};
 
 function 括号诊断(text: string): string {
     const 左 = (text.match(/\{/g) ?? []).length, 右 = (text.match(/\}/g) ?? []).length, 引号 = (text.match(/"/g) ?? []).length;
@@ -103,7 +114,7 @@ function parseModelResponse(content: string) {
     text = 去信封(text);
     const sliced = 提取配平对象(text, 200, 像彼方载荷)[0];
     if (!sliced) {
-        throw Error(`AI 没有返回 JSON 对象（只输出了文字/推理内容, 或大括号不配平可能被截断）。\n原始内容: ${content.slice(0, 400)}\n${括号诊断(content)}`);
+        throw Error(`AI 没有返回 JSON 对象（只输出了文字/推理内容, 或大括号不配平可能被截断）。\n原始内容: ${报错预览(content, 400)}\n${括号诊断(content)}`);
     }
     text = sliced;
     const stripped = stripThinkingFields(text);
@@ -120,7 +131,7 @@ function parseModelResponse(content: string) {
     if (stripped !== text)
         console.warn('[彼方] JSON 解析失败后已剥离"思考流程"字段重试(提示词已要求不要把思考写进 JSON)');
     const jsonError = lastError;
-    throw Error(`AI 返回的 JSON 不完整或格式错误（已自动重试，多次失败请调大「最大输出Token」或检查模型）。解析错误: ${jsonError instanceof Error ? jsonError.message : String(jsonError)}\n原始内容: ${content.slice(0, 600)}`, { cause: jsonError ?? undefined });
+    throw Error(`AI 返回的 JSON 不完整或格式错误（已自动重试，多次失败请调大「最大输出Token」或检查模型）。解析错误: ${jsonError instanceof Error ? jsonError.message : String(jsonError)}\n原始内容: ${报错预览(content, 600)}`, { cause: jsonError ?? undefined });
 }
 
 function isReservedTopLevelKey(name: string) {
@@ -168,9 +179,10 @@ function validateParsedFormat(parsed: unknown, existingCards: Record<string, any
         }
     }
     const 非空 = (v: unknown) => v !== undefined && v !== null && String(v).trim() !== '';
+    const 缺必填 = (卡: Record<string, any> | undefined) => REQUIRED_CARD_FIELDS.some(f => 值形态表[f] === '台账数组' ? !Array.isArray(卡?.[f]) : !String(卡?.[f] ?? '').trim());
     for (const { 名: npcName, 卡: card } of 认出NPC(parsed)) {
         if (skipCheckNames?.has(npcName)) continue;
-        const isNew = !(existingCards ?? {})[npcName];
+        const isNew = !(existingCards ?? {})[npcName] || 缺必填((existingCards ?? {})[npcName]);
         const requiredFields = isNew ? REQUIRED_CARD_FIELDS : CORE_CARD_FIELDS;
         const missingNormal = requiredFields.filter(f => {
             const v = card?.[f];
@@ -179,6 +191,9 @@ function validateParsedFormat(parsed: unknown, existingCards: Record<string, any
         });
         if (missingNormal.length > 0)
             console.warn(`[彼方] NPC「${npcName}」缺失字段: ${missingNormal.join('、')}(保留旧值)`);
+        const 暗线 = String(card?.['暗线账本'] ?? '').trim();
+        if (暗线 && !['计划', '阶段', '下一步'].every(k => 暗线.includes(k)))
+            console.warn(`[彼方] NPC「${npcName}」暗线账本缺少固定槽位(计划/阶段/下一步…): ${暗线}`);
         const cardHasPhysio = PHYSIO_FIELDS.some(f => 非空(card?.[f]));
         const missingPhysio = PHYSIO_FIELDS.filter(f => !非空(card?.[f]));
         if (cardHasPhysio && missingPhysio.length > 0)
@@ -215,7 +230,6 @@ async function 请求并校验(params: 请求参数): Promise<{ parsed: any; 请
             return parsed;
         },
         名字: '彼方', 结构失败标签: '更新失败', 中断文案: '用户已中断本次更新',
-        判断错误: (error, 阶段) => /输出被截断|finish_reason\s*=\s*length/.test(error.message ?? '') ? '致命' : (阶段 === '请求' ? '接口' : '反馈'),
         取重试理由: (error) => /JSON|解析/.test(error.message ?? '') ? 'AI 返回的 JSON 不完整' : 'AI 返回格式不符合要求',
     });
 }
@@ -244,7 +258,7 @@ function parsePhysioSubResponse(content: string): Record<string, any> | null {
                 }
             }
         }
-        console.warn(`[彼方·生理副接口] 无法解析返回内容为合法 JSON 对象，已忽略副接口结果。原始内容摘要: ${content.slice(0, 200)}`);
+        console.warn(`[彼方·生理副接口] 无法解析返回内容为合法 JSON 对象，已忽略副接口结果。原始内容摘要: ${报错预览(content, 200)}`);
         return null;
     } catch (error) {
         console.warn('[彼方·生理副接口] 解析异常，已忽略副接口结果:', error);

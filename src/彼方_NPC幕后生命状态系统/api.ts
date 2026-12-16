@@ -45,9 +45,19 @@ const buildHeaders = (密钥: string): Record<string, string> => {
     const key = String(密钥 ?? '').trim();
     return key ? { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` } : { 'Content-Type': 'application/json' };
 };
+/**
+ * 报错预览：给前 N 字，**并标明总字数**。
+ *
+ * ⚠ 零截断纪律：预览不带字数标注 = "看起来完整其实被砍过"的假象。
+ *   报错要能一眼看出错在哪；完整错误体另有落点（控制台 / 日志页）。
+ */
+const 报错预览 = (文本: unknown, 上限: number): string => {
+    const 文 = String(文本 ?? '');
+    return 文.length > 上限 ? `${文.slice(0, 上限)}…（预览，共 ${文.length} 字）` : 文;
+};
 function readableError(status: number, bodyText: string) {
-    let msg = String(bodyText ?? '').slice(0, 300);
-    try { const d = JSON.parse(bodyText), detail = d?.error?.message ?? d?.message; if (detail) msg = String(detail).slice(0, 300); } catch { /* 忽略非 JSON 错误体 */ }
+    let msg = 报错预览(bodyText, 300);
+    try { const d = JSON.parse(bodyText), detail = d?.error?.message ?? d?.message; if (detail) msg = 报错预览(detail, 300); } catch { /* 忽略非 JSON 错误体 */ }
     return `${status}: ${msg || '未知错误'}`;
 }
 function extractTextContent(choice: any) {
@@ -57,7 +67,7 @@ function extractTextContent(choice: any) {
     return [choice?.text, choice?.message?.text, choice?.message?.content_text].find(v => typeof v === 'string' && v) ?? '';
 }
 function describeEmptyContent(choice: any, data: any) {
-    const finish = choice?.finish_reason, detail = JSON.stringify(data)?.slice(0, 300);
+    const finish = choice?.finish_reason, detail = 报错预览(JSON.stringify(data), 300);
     if (choice?.message?.reasoning_content)
         return `模型只返回了推理内容而没有正文(reasoning_content 非空, finish_reason=${finish})。这通常是「最大输出Token」被推理过程占满所致, 请调大最大输出Token, 或改用不带思考/推理的模型。\n响应摘要: ${detail}`;
     return `choices 数量=${Array.isArray(data?.choices) ? data.choices.length : 0}, finish_reason=${finish}, content 为空。请检查模型名是否正确、是否支持当前参数。\n响应摘要: ${detail}`;
@@ -197,7 +207,7 @@ async function 直连请求(host: 接口宿主, base: string, cfg: ReturnType<ty
             return content;
         }
         const data = await response.json();
-        if (data?.error) { const msg = typeof data.error === 'string' ? data.error : (data.error?.message ?? JSON.stringify(data.error)); throw Error(`接口返回错误: ${String(msg).slice(0, 300)}${policyBlockHint(String(msg))}`); }
+        if (data?.error) { const msg = typeof data.error === 'string' ? data.error : (data.error?.message ?? JSON.stringify(data.error)); throw Error(`接口返回错误: ${报错预览(msg, 300)}${policyBlockHint(String(msg))}`); }
         if (data?.choices?.[0]?.finish_reason === 'length') throw Error(截断错误文案);
         const content = extractTextContent(data?.choices?.[0]);
         if (!content) throw Error(`响应中没有找到有效的正文内容。${describeEmptyContent(data?.choices?.[0], data)}`);

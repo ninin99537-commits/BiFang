@@ -23,9 +23,9 @@ const 清洗编号 = (v: unknown): number[] | undefined => {
     const list = v.filter(x => typeof x === 'number' && Number.isFinite(x)) as number[];
     return list.length > 0 ? list : undefined;
 };
-const 清洗文本 = (v: unknown, 上限 = 80): string | undefined => {
+const 清洗文本 = (v: unknown): string | undefined => {
     const 文 = String(v ?? '').trim();
-    return 文 ? 文.slice(0, 上限) : undefined;
+    return 文 || undefined;
 };
 const 清洗名称表 = (v: unknown): string[] | undefined => {
     if (!Array.isArray(v)) return undefined;
@@ -53,7 +53,7 @@ function 读取日志(host: 日志宿主): 落盘日志 | null {
         if (!份 || typeof 份 !== 'object' || Array.isArray(份)) return null;
         const 楼层 = 有效楼层(份.楼层);
         const 摘要 = 清洗决策摘要(份.决策摘要);
-        const 模型 = 清洗文本(份.模型), replyPreview = 清洗文本(份.replyPreview, 300);
+        const 模型 = 清洗文本(份.模型), replyPreview = 清洗文本(份.replyPreview);
         const replyIds = 清洗编号(份.replyIds), updatedNpcs = 清洗名称表(份.updatedNpcs), removedNpcs = 清洗名称表(份.removedNpcs);
         const 规模 = 清洗规模(份.规模), 备注 = 清洗备注(份.备注);
         const 历史 = Array.isArray(份.历史) ? 份.历史.slice(-历史上限) : undefined;
@@ -100,9 +100,14 @@ function 写入日志(host: 日志宿主, 份: 落盘日志): boolean {
             时间: 份.时间,
             ...(下一楼层 !== undefined ? { 楼层: 下一楼层 } : {}),
             ...(份.变更数 !== undefined ? { 变更数: 份.变更数 } : {}),
-            ...(份.错误 ? { 错误摘要: 份.错误.slice(0, 120) } : {}),
+            // ⚠ 零截断纪律：错误摘要**整句落**（砍半句 = 排障时看到的不是真错因）。
+            //   条数有界（`历史上限` = 8 条），不需要再靠砍字控制体积。
+            ...(份.错误 ? { 错误摘要: 份.错误 } : {}),
         };
         const 历史 = [...(现有?.历史 ?? []), 新条].slice(-历史上限);
+        // ⚠ 零截断纪律：请求/响应**整份落盘**。原来这里各砍 30000 字，还写「完整内容见本轮日志页」——
+        //   而日志页读的就是这份落盘数据，等于把"完整"指回被砍过的自己（一句谎话）。
+        //   排障要看的正是完整请求/响应，砍半句会让"哪句提示词导致的"根本查不出来。
         const 落盘: 落盘日志 = {
             时间: 归一.时间, 请求: 归一.请求, 响应: 归一.响应,
             ...(归一.错误 ? { 错误: 归一.错误 } : {}),

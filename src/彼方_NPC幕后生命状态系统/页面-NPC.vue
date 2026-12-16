@@ -241,12 +241,13 @@ import { useSortable } from '@vueuse/integrations/useSortable';
 import { PhCheck, PhEyeSlash, PhHeart, PhLock, PhLockOpen, PhMoon, PhPencilSimple, PhSun } from '@phosphor-icons/vue';
 import { useNPC面板 } from './NPC面板';
 import RelationBody from './页面-关系身体.vue';
-import { 台账上限 } from './事务台账';
+import { 台账上限, 承诺紧迫度 } from './事务台账';
 import { 拆分生活状态 } from './生活状态';
 import { 位置简写表 } from './位置简写';
-import { 是休眠, 死亡原因键, 死亡时间键, 已照面键 } from './卡字段';
+import { 是休眠, 死亡原因键, 死亡时间键, 主动交汇键, 已照面键 } from './卡字段';
 import { 计算年龄与生日 } from './出生日期';
 import { 渲染立场_面板, 立场档名们, 立场档键, 立场是负端档, 立场衰减起算天数 } from './立场规则';
+import { toastSuccess } from './toast';
 
 const {
   npcEntries, autoTrackEnabled, selectedNpc, selectedNpcCard, data, 头像色号,
@@ -319,9 +320,32 @@ const 头部动作们 = computed<头部动作[]>(() => {
   return [
     ...项,
     { key: 'love', cls: [静, { 'is-on': 是恋爱对象.value }], disabled: updating.value, title: 是恋爱对象.value ? '取消恋爱对象标记(此后不再折算恋爱事件)' : '标记为恋爱对象(此后每轮幕后更新折算恋爱事件)', icon: PhHeart as Component, weight: 是恋爱对象.value ? 'fill' : 'regular', 文本: 是恋爱对象.value ? '取消恋爱对象' : '标记恋爱对象', onClick: 切换恋爱对象 },
+    { key: 'input', cls: 'bf-btn bf-btn-sm', disabled: updating.value, title: '把【引子】填进酒馆输入框', 文本: '写进输入框', onClick: 写进输入框 },
     { key: 'edit', cls: 'bf-btn bf-btn-sm', icon: PhPencilSimple as Component, 文本: '编辑', onClick: startEditNpc },
   ];
 });
+
+async function 写进输入框() {
+  const 名 = String(toValue(selectedNpc) ?? '').trim();
+  const 卡 = toValue(selectedNpcCard);
+  if (!名 || !卡) return;
+  let 理由 = String(卡[主动交汇键] ?? '').trim();
+  if (!理由) {
+    理由 = 台账条目.value
+      .filter(事务 => 事务.状态 === '进行中' && 事务.内容.trim())
+      .map(事务 => ({ 内容: 事务.内容.trim(), 剩: 承诺紧迫度(事务, 剧情时间文本.value).剩余天数 ?? Infinity }))
+      .sort((a, b) => a.剩 - b.剩)[0]?.内容
+      || '（写点什么让她/他出现在下一幕…）';
+  }
+  const 文本 = `【引子】${名}：${理由}`.replace(/\p{Cc}+/gu, ' ').trim();
+  const 安全 = 文本.replace(/\\/g, '\\\\').replace(/\|/g, '\\|').replace(/\{(?=\{)/g, '{ ').replace(/\}(?=\})/g, '} ');
+  const g = globalThis as Record<string, any>;
+  const slash: ((c: string) => Promise<unknown>) | undefined = g.triggerSlash ?? g.TavernHelper?.triggerSlash ?? g.parent?.TavernHelper?.triggerSlash;
+  try {
+    if (typeof slash === 'function') { await slash(`/setinput ${安全}`); toastSuccess('已写入输入框'); return; }
+  } catch { /* 回退剪贴板 */ }
+  try { if (navigator.clipboard?.writeText) { await navigator.clipboard.writeText(文本); toastSuccess('已复制到剪贴板'); } } catch { /* 静默 */ }
+}
 
 const 已故档案行 = computed(() => {
   const 卡 = toValue(selectedNpcCard);

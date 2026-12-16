@@ -14,7 +14,7 @@ import { toastWarning } from './toast';
 import { 确保周期长度 } from './生理规则';
 import { 卡视图, 播种回写, 是否触发归档 } from './卡视图';
 import { 待核对事务 } from './事务台账';
-import { 计算同地幕后分组 } from './空间与互动';
+import { 计算同地幕后分组, 计算远程传信候选 } from './空间与互动';
 import { 计算规模 } from './规模';
 import { 格式化烟火保密切片, 读取烟火保密切片 } from './烟火联动';
 import { 提及名字们, 自动唤醒休眠NPC, 自动沉寂休眠NPC } from './提及';
@@ -212,6 +212,8 @@ export async function 收集本轮输入(参数: 取料参数) {
         预填充: !!settings.更新.预填充,
         worldbook, 烟火保密动态, currentStoryTime: data.剧情时间, storyTimeHint,
         storyTimeHint仅时分: 仅时分提示, storySpan, 极短跨度, 同地幕后分组, 久未更新, 本轮唤醒名单, recentTrace, playerName, playerDescription,
+        暗线行动簿: Array.isArray(data.暗线行动簿) ? data.暗线行动簿 : [],
+        远程传信候选: 计算远程传信候选(data.NPC ?? {}, inSceneHint),
         决策路由,
         展开宏: (text: string) => { try { return host.macros?.expand?.(text) ?? text; } catch { return text; } },
     });

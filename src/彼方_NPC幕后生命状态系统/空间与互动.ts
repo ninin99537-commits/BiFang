@@ -72,12 +72,41 @@ export function 计算同地幕后分组(
 type 原始告知对象 = { 发起?: unknown; 接收?: unknown; 事?: unknown; 细节?: unknown };
 type 原始后台互动项 = { 参与?: unknown; 事件?: unknown; 告知内容?: unknown };
 
+function 关系里有(卡: Record<string, any> | null | undefined, 对方: string): boolean {
+    return 拆关系条目(String(卡?.['人际关系'] ?? '')).some(条 => {
+        const 冒号 = 条.search(/[：:]/);
+        return 冒号 >= 0 && 条.slice(0, 冒号).trim() === 对方;
+    });
+}
+
+/** 未出场、旧卡「人际关系」里已互相认识的 NPC 两两配对（最多 8 对），供跨地传信候选 */
+export function 计算远程传信候选(
+    npcMap: Record<string, any> | null | undefined,
+    inSceneHint: readonly string[],
+): Array<{ 甲: string; 乙: string }> {
+    if (!npcMap || typeof npcMap !== 'object') return [];
+    const 在场集 = new Set((inSceneHint ?? []).map(s => String(s ?? '').trim()).filter(Boolean));
+    const 活跃 = Object.entries(npcMap)
+        .filter(([名, 卡]) => 卡 && typeof 卡 === 'object' && !是休眠(卡) && !是已故(卡) && !是在场角色(名, 卡, 在场集))
+        .map(([名]) => 名);
+    const 对们: Array<{ 甲: string; 乙: string }> = [];
+    for (let i = 0; i < 活跃.length; i++) {
+        for (let j = i + 1; j < 活跃.length; j++) {
+            if (对们.length >= 8) return 对们;
+            const 甲 = 活跃[i], 乙 = 活跃[j];
+            if (关系里有(npcMap[甲], 乙) || 关系里有(npcMap[乙], 甲)) 对们.push({ 甲, 乙 });
+        }
+    }
+    return 对们;
+}
+
 /** 落盘顶层「后台互动」：双向回写人际关系 + 合规写入接收方知情。 */
 export function 应用后台互动(
     newData: 彼方数据,
     rawInteractions: unknown,
     storyTimeText: string,
     inSceneHint: readonly string[],
+    旧卡表?: Record<string, any>,
 ): { 落盘数: number; 摘要: string[] } {
     if (!Array.isArray(rawInteractions) || rawInteractions.length === 0) {
         return { 落盘数: 0, 摘要: [] };
@@ -103,6 +132,14 @@ export function 应用后台互动(
             合法参与.push(名);
         }
         if (合法参与.length < 2) continue;
+
+        const 场所们 = 合法参与.map(名 => 解析地点层级(newData.NPC[名]?.['位置']).场所);
+        const 远程 = !场所们[0] || 场所们.some(场所 => 场所 !== 场所们[0]);
+        if (远程) {
+            const 旧 = 旧卡表 ?? newData.NPC;
+            const 有据 = 合法参与.every((甲, i) => 合法参与.slice(i + 1).every(乙 => 关系里有(旧[甲], 乙) || 关系里有(旧[乙], 甲)));
+            if (!有据) { console.warn(`[彼方] 跨地后台互动缺少旧卡人际关系依据, 已忽略: ${合法参与.join('、')}`); continue; }
+        }
 
         for (let i = 0; i < 合法参与.length; i++) {
             for (let j = i + 1; j < 合法参与.length; j++) {

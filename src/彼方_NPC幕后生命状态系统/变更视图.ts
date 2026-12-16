@@ -124,21 +124,8 @@ export function 计算本轮变更摘要(
     const 当前NPC = data?.NPC ?? {};
     const 人物: 变更人物摘要[] = [];
 
-    if (!prevSnapshotNpcMap || typeof prevSnapshotNpcMap !== 'object') {
-        if ((data?.统计?.更新次数 ?? 0) > 0) {
-            for (const [名, 新卡] of Object.entries(当前NPC)) {
-                if (!新卡 || typeof 新卡 !== 'object') continue;
-                const 变更项: 变更字段项[] = [];
-                for (const 字段 of 对比字段表) {
-                    const 新值 = 读对比字段文本(新卡, 字段);
-                    if (!新值) continue;
-                    变更项.push({ 字段, 旧值: '', 新值, 隐私: 判字段隐私(字段, 新卡) });
-                }
-                人物.push({ 名, 新增: true, 变更项, 可撤销: false });
-            }
-        }
-        return { 人物, 防全知备注 };
-    }
+    if (!prevSnapshotNpcMap || typeof prevSnapshotNpcMap !== 'object')
+        return { 人物: [], 防全知备注 };
 
     for (const [名, 新卡] of Object.entries(当前NPC)) {
         if (!新卡 || typeof 新卡 !== 'object') continue;
