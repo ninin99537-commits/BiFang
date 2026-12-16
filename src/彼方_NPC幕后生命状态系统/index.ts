@@ -72,6 +72,7 @@ async function handleMessageReceived(host: Host, message_id: number) {
     if (!settings.启用幕后 || !settings.更新.自动更新) return;
     if (!Number.isFinite(message_id) || message_id <= 0) {
         console.info('[彼方] 跳过开场白楼层(#0)的自动更新（如需从开场白初始化，可手动点击更新）');
+        useDebugStore().recordSkip('开场白楼层(#0)默认不自动更新（可在面板点「更新」初始化）', message_id);
         return;
     }
     let latest;
@@ -80,12 +81,17 @@ async function handleMessageReceived(host: Host, message_id: number) {
     const replyText = 正文过滤(settings.标签)(String(latest.message || '')).replace(/[\r\n\t]+/g, '').trim();
     if (replyText.length < 500) {
         console.warn(`[彼方] 最新正文回复过短(过滤后 ${replyText.length}字), 疑似被截断, 已跳过本次自动更新`);
+        useDebugStore().recordSkip(`最新回复过滤后仅 ${replyText.length} 字（不足 500 字闸），已跳过自动更新`, message_id);
         return;
     }
     const frequency = Math.max(1, settings.更新.更新频率);
     const assistantCount = 全部AI楼层(host).length;
     const 可分析层数 = settings.更新.慢一步 ? assistantCount - 1 : assistantCount;
-    if (frequency > 1 && 可分析层数 % frequency !== 0) return;
+    if (frequency > 1 && 可分析层数 % frequency !== 0) {
+        useDebugStore().recordSkip(`按更新频率(每 ${frequency} 条)跳过本轮（当前第 ${可分析层数} 层）`, message_id);
+        return;
+    }
+    useDebugStore().clearSkip();
     await runLatest(host);
 }
 

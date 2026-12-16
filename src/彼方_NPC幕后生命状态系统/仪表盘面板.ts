@@ -1,11 +1,15 @@
-import { computed, inject } from 'vue';
+import { computed, inject, ref } from 'vue';
 import type { ComputedRef, InjectionKey, Ref } from 'vue';
 import { 显示台账, 读取台账, 台账字段 } from './事务台账';
 import { 事实档案 } from './一致性面板';
 import { 排列名单, 重排子集, 基准顺序 } from './面板顺序';
-import { 设置面板顺序, 切换休眠 as 变更切换休眠, 处理变更结果 } from './数据变更';
+import { 设置面板顺序, 切换休眠 as 变更切换休眠, 撤销单人本轮变更, 处理变更结果 } from './数据变更';
 import type { 变更环境 } from './数据变更';
 import type { 彼方数据 } from './快照';
+import type { 世界书写入目标 } from './settings';
+import type { 跳过记录 } from './日志仓';
+import { 计算本轮变更摘要, 构建此刻切片, 提取主动交汇动态 } from './变更视图';
+import type { 变更人物摘要, 此刻切片分组, 主动交汇动态项 } from './变更视图';
 import { 待归档键, 是休眠, 是已故, 是恋爱对象 } from './卡字段';
 import type { NpcStateCard } from './卡字段';
 import { 提及键 } from './提及';
@@ -56,6 +60,18 @@ export type 仪表盘面板 = {
   clearing: Ref<boolean>;
   体检: ComputedRef<卡片体检结果>;
   切换休眠: (名: string) => void;
+  immersiveMode: ComputedRef<boolean>;
+  本轮Diff列表: ComputedRef<变更人物摘要[]>;
+  防全知拦截备注: ComputedRef<string[]>;
+  撤销单人变更: (名: string) => void;
+  此刻切片列表: ComputedRef<此刻切片分组[]>;
+  主动交汇动态: ComputedRef<主动交汇动态项[]>;
+  lastSkip: Ref<跳过记录 | null>;
+  clearSkip: () => void;
+  apiReady: ComputedRef<boolean>;
+  worldbookTarget: ComputedRef<世界书写入目标>;
+  goSettings: () => void;
+  manualUpdate: () => void;
 };
 
 export function 建仪表盘面板(源: {
@@ -64,6 +80,16 @@ export function 建仪表盘面板(源: {
   newNpcName: Ref<string>; openAddDialog: () => void; removeNpc: (名: string) => void;
   openNpc: (名: string) => void; reload: () => void; clearAll: () => void;
   clearing: Ref<boolean>; 建变更: () => 变更环境;
+  immersiveMode?: ComputedRef<boolean>;
+  上一快照NPC?: ComputedRef<Record<string, Record<string, any>> | null>;
+  日志备注?: ComputedRef<string[]>;
+  主动交汇动态?: ComputedRef<主动交汇动态项[]>;
+  lastSkip?: Ref<跳过记录 | null>;
+  clearSkip?: () => void;
+  apiReady?: ComputedRef<boolean>;
+  worldbookTarget?: ComputedRef<世界书写入目标>;
+  goSettings?: () => void;
+  manualUpdate?: () => void;
 }): 仪表盘面板 {
   const { 数据 } = 源;
   const npcEntries = computed(() => Object.entries(数据.value.NPC ?? {}) as Array<[string, NpcStateCard]>);
@@ -72,11 +98,6 @@ export function 建仪表盘面板(源: {
   const 待续事务数 = computed(() => Object.values(数据.value.NPC ?? {}).reduce(
     (sum, 卡) => sum + 显示台账((卡 as Record<string, any>)?.[台账字段]).filter(t => t.状态 === '进行中').length, 0,
   ));
-  const 本轮有变化人数 = computed(() => {
-    const 时刻 = Number(数据.value.统计?.最后更新 ?? 0);
-    if (!时刻) return 0;
-    return Object.values(数据.value.NPC ?? {}).filter(卡 => Number((卡 as Record<string, any>)?.['最后更新'] ?? 0) === 时刻).length;
-  });
   function 拖动排序(从: number, 到: number) {
     const 结果 = 设置面板顺序(数据.value, 重排子集(基准顺序(数据.value), npcList.value, 从, 到), 源.建变更());
     if (结果.kind !== '提交') 处理变更结果(结果);
@@ -84,9 +105,35 @@ export function 建仪表盘面板(源: {
   const 可拖动 = computed(() => npcList.value.length >= 2);
   const 体检 = computed(() => {
     const 阈值 = 源.自动休眠楼层?.value;
-    return 计算卡片体检(数据.value, 阈值 && 阈值 > 0 ? 阈值 : 60);
+    return 计算卡片体检(数据.value, 阈值 === undefined ? 60 : 阈值);
   });
   const 切换休眠 = (名: string) => 处理变更结果(变更切换休眠(数据.value, 名, 源.建变更()));
+
+  const immersiveMode = computed(() => !!源.immersiveMode?.value);
+  const 主动交汇动态 = computed(() => 源.主动交汇动态 ? 源.主动交汇动态.value : 提取主动交汇动态(数据.value));
+  const 本轮摘要 = computed(() => 计算本轮变更摘要(数据.value, 源.上一快照NPC?.value ?? null, 源.日志备注?.value ?? []));
+  const 本轮Diff列表 = computed(() => 本轮摘要.value.人物);
+  const 防全知拦截备注 = computed(() => 本轮摘要.value.防全知备注);
+  const 本轮有变化人数 = computed(() => {
+    if (源.上一快照NPC?.value) return 本轮Diff列表.value.length;
+    const 时刻 = Number(数据.value.统计?.最后更新 ?? 0);
+    if (!时刻) return 0;
+    return Object.values(数据.value.NPC ?? {}).filter(卡 => Number((卡 as Record<string, any>)?.['最后更新'] ?? 0) === 时刻).length;
+  });
+  const 此刻切片列表 = computed(() => 构建此刻切片(
+    数据.value,
+    主动交汇动态.value,
+    源.上一快照NPC?.value ? new Set(本轮Diff列表.value.map(x => x.名)) : undefined,
+  ));
+  const 撤销单人变更 = (名: string) => {
+    处理变更结果(撤销单人本轮变更(数据.value, 名, 源.上一快照NPC?.value ?? null, 源.建变更()));
+  };
+  const lastSkip = 源.lastSkip ?? ref<跳过记录 | null>(null);
+  const clearSkip = 源.clearSkip ?? (() => { lastSkip.value = null; });
+  const apiReady = computed(() => 源.apiReady?.value ?? true);
+  const worldbookTarget = computed<世界书写入目标>(() => 源.worldbookTarget?.value ?? '关闭');
+  const goSettings = 源.goSettings ?? (() => {});
+  const manualUpdate = 源.manualUpdate ?? (() => {});
 
   return {
     data: 数据, npcEntries, npcList,
@@ -99,6 +146,9 @@ export function 建仪表盘面板(源: {
     newNpcName: 源.newNpcName, openAddDialog: 源.openAddDialog, removeNpc: 源.removeNpc,
     openNpc: 源.openNpc, reload: 源.reload, clearAll: 源.clearAll, clearing: 源.clearing,
     体检, 切换休眠,
+    immersiveMode, 本轮Diff列表, 防全知拦截备注, 撤销单人变更,
+    此刻切片列表, 主动交汇动态, lastSkip, clearSkip,
+    apiReady, worldbookTarget, goSettings, manualUpdate,
   };
 }
 

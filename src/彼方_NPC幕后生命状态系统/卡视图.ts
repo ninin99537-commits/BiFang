@@ -11,6 +11,7 @@ export interface 卡视图选项 {
     剧情时间?: string;
     精简往事?: boolean;
     隐藏生理?: boolean;
+    短跨度轻流转?: boolean;
 }
 
 export interface 播种选项 {
@@ -80,6 +81,22 @@ export function 卡视图(卡: 卡, 选项: 卡视图选项 = {}): 卡 {
             const 孕周 = extractPregnancyWeek(卡?.['生理周期']);
             出['身体参考'] = 孕周 !== null ? `已确认怀孕（约${孕周}周）` : '已确认怀孕';
         } else if (孕期中 && 知晓 === PREGNANCY_KNOWN_SUSPECT) 出['身体参考'] = '疑似怀孕';
+    }
+
+    if (选项.短跨度轻流转) {
+        delete 出['言行习惯'];
+        delete 出['出生日期'];
+        if (Array.isArray(出['未完成事项'])) {
+            const 进行中 = 出['未完成事项']
+                .filter((t: any) => t?.状态 === '进行中')
+                .map((t: any) => {
+                    const 副本 = { ...t };
+                    delete 副本['依据'];
+                    return 副本;
+                });
+            if (进行中.length > 0) 出['未完成事项'] = 进行中;
+            else delete 出['未完成事项'];
+        }
     }
 
     return 出;

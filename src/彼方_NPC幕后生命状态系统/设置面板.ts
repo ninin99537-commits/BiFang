@@ -1,6 +1,6 @@
 import { computed, inject } from 'vue';
 import type { ComputedRef, InjectionKey, Ref } from 'vue';
-import { 世界书写入目标表, 提示条模式列表 } from './settings';
+import { 世界书写入目标表, 提示条模式列表, 防全知处置表 } from './settings';
 export type 设置面板 = {
   settings: Ref<Record<string, any>>;
   showKey: Ref<boolean>;
@@ -21,6 +21,10 @@ export type 设置面板 = {
   testSubConnection: () => Promise<void>;
   selectedSubPreset: Ref<string>;
   applySubApiPreset: () => void;
+  showDecisionKey: Ref<boolean>;
+  testingDecision: Ref<boolean>;
+  testDecisionConnection: () => Promise<void>;
+  防全知处置表: typeof 防全知处置表;
   presetName: Ref<string>;
   presetNames: ComputedRef<string[]>;
   selectedPreset: Ref<string>;
@@ -37,12 +41,12 @@ export type 设置面板 = {
   导入数据: () => void;
   导入文本: Ref<string>;
 };
-export function 建设置面板(源: Omit<设置面板, 'modelList' | 'subModelList' | 'presetNames' | '世界书写入目标表' | '提示条模式列表'>): 设置面板 {
+export function 建设置面板(源: Omit<设置面板, 'modelList' | 'subModelList' | 'presetNames' | '世界书写入目标表' | '提示条模式列表' | '防全知处置表'>): 设置面板 {
   const modelList = computed(() => (源.settings.value?.接口?.模型列表 ?? []) as string[]);
   const subModelList = computed(() => (源.settings.value?.副接口?.模型列表 ?? []) as string[]);
   const presetNames = computed(() => Object.keys(源.settings.value?.接口预设 ?? {}));
-  // 这里的 `...源` 摊开是**安全的**：入参为 Omit<设置面板, 5 派生键>，摊开之后补上正好等于完整 `设置面板`。
-  return { ...源, modelList, subModelList, presetNames, 世界书写入目标表, 提示条模式列表 };
+  // 这里的 `...源` 摊开是**安全的**：入参为 Omit<设置面板, 6 派生键>，摊开之后补上正好等于完整 `设置面板`。
+  return { ...源, modelList, subModelList, presetNames, 世界书写入目标表, 提示条模式列表, 防全知处置表 };
 }
 export const 设置面板键: InjectionKey<设置面板> = Symbol('bifang-设置');
 export function use设置面板(): 设置面板 {

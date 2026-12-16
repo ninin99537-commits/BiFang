@@ -250,7 +250,7 @@ export function 建写回闸门(端口: 写回端口, 选项: 写回选项 = {})
 //  本批只把**彼方**迁到会话；导演/烟火下一批再说。
 
 /** 会话端口：怎么读那一份、怎么把整份写回去（与 `写回端口` 同形） */
-export interface 会话端口 extends 写回端口 {}
+export type 会话端口 = 写回端口;
 
 /** 会话选项 */
 export interface 会话选项 {
@@ -360,7 +360,7 @@ export function 建设置会话(端口: 会话端口, 回退值: any, 选项: �
     写(当前) {
       if (已销毁)
         return false;
-      let 写了 = false;
+      let 写了: boolean;
       try {
         写了 = 闸门.立即写(当前);
       }
@@ -383,7 +383,7 @@ export function 建设置会话(端口: 会话端口, 回退值: any, 选项: �
     首落盘(当前) {
       if (已销毁)
         return false;
-      let 写了 = false;
+      let 写了: boolean;
       try {
         写了 = 闸门.首次落盘(当前);
       }

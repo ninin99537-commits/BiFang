@@ -1,0 +1,167 @@
+// 彼方 · 地点层级解析、同地幕后分组与 NPC 间幕后横向互动落盘。
+import { 是休眠, 是已故 } from './卡字段';
+import { 回写人际近况, 拆列表条目, 拆关系条目 } from './卡合并';
+import type { 彼方数据 } from './快照';
+
+const 拆别名 = (raw: unknown): string[] =>
+    String(raw ?? '')
+        .split(/[、,，；;/|]/)
+        .map(s => s.trim())
+        .filter(Boolean);
+
+/** 解析「场所 · 细处」地点层级；空串返回双空。 */
+export function 解析地点层级(位置: unknown): { 场所: string; 细处: string } {
+    const 原文 = String(位置 ?? '').trim();
+    if (!原文) return { 场所: '', 细处: '' };
+
+    const 主分隔段 = 原文.split(/\s*[·・/—－\-｜|]\s*/).map(s => s.trim()).filter(Boolean);
+    if (主分隔段.length >= 2) {
+        return {
+            场所: 主分隔段.slice(0, -1).join('·'),
+            细处: 主分隔段[主分隔段.length - 1],
+        };
+    }
+
+    const 括号匹配 = 原文.match(/^(.+?)\s*[（(]([^）)]+)[）)]$/);
+    if (括号匹配) {
+        const 场所 = 括号匹配[1].trim();
+        const 细处 = 括号匹配[2].trim();
+        if (场所 && 细处) return { 场所, 细处 };
+    }
+
+    const 空格段 = 原文.split(/\s+/).map(s => s.trim()).filter(Boolean);
+    if (空格段.length >= 2) {
+        return {
+            场所: 空格段.slice(0, -1).join('·'),
+            细处: 空格段[空格段.length - 1],
+        };
+    }
+
+    return { 场所: 原文, 细处: '' };
+}
+
+function 是在场角色(名: string, 卡: Record<string, any> | null | undefined, 在场集: Set<string>): boolean {
+    if (在场集.has(名)) return true;
+    return 拆别名(卡?.['曾用名']).some(别名 => 在场集.has(别名));
+}
+
+/** 按「场所」汇总未休眠、非已故、未在场的幕后 NPC 分组（仅保留 >=2 人）。 */
+export function 计算同地幕后分组(
+    npcMap: Record<string, any> | null | undefined,
+    inSceneHint: readonly string[],
+): Array<{ 场所: string; 成员: string[] }> {
+    if (!npcMap || typeof npcMap !== 'object') return [];
+    const 在场集 = new Set((inSceneHint ?? []).map(s => String(s ?? '').trim()).filter(Boolean));
+    const 分组 = new Map<string, string[]>();
+
+    for (const [名, 卡] of Object.entries(npcMap)) {
+        if (!卡 || typeof 卡 !== 'object') continue;
+        if (是休眠(卡) || 是已故(卡) || 是在场角色(名, 卡, 在场集)) continue;
+        const { 场所 } = 解析地点层级(卡['位置']);
+        if (!场所 || [...场所].length < 2) continue;
+        const 成员 = 分组.get(场所) ?? [];
+        成员.push(名);
+        分组.set(场所, 成员);
+    }
+
+    return [...分组.entries()]
+        .filter(([, 成员]) => 成员.length >= 2)
+        .map(([场所, 成员]) => ({ 场所, 成员 }));
+}
+
+type 原始告知对象 = { 发起?: unknown; 接收?: unknown; 事?: unknown; 细节?: unknown };
+type 原始后台互动项 = { 参与?: unknown; 事件?: unknown; 告知内容?: unknown };
+
+/** 落盘顶层「后台互动」：双向回写人际关系 + 合规写入接收方知情。 */
+export function 应用后台互动(
+    newData: 彼方数据,
+    rawInteractions: unknown,
+    storyTimeText: string,
+    inSceneHint: readonly string[],
+): { 落盘数: number; 摘要: string[] } {
+    if (!Array.isArray(rawInteractions) || rawInteractions.length === 0) {
+        return { 落盘数: 0, 摘要: [] };
+    }
+    const 在场集 = new Set((inSceneHint ?? []).map(s => String(s ?? '').trim()).filter(Boolean));
+    let 落盘数 = 0;
+    const 摘要: string[] = [];
+
+    for (const rawItem of rawInteractions) {
+        if (!rawItem || typeof rawItem !== 'object' || Array.isArray(rawItem)) continue;
+        const item = rawItem as 原始后台互动项;
+        const 事件 = String(item['事件'] ?? '').trim();
+        if (!事件 || !Array.isArray(item['参与'])) continue;
+
+        const 合法参与: string[] = [];
+        const 参与集 = new Set<string>();
+        for (const rawName of item['参与']) {
+            const 名 = String(rawName ?? '').trim();
+            if (!名 || 参与集.has(名)) continue;
+            const 卡 = newData.NPC?.[名];
+            if (!卡 || typeof 卡 !== 'object' || 是休眠(卡) || 是已故(卡) || 是在场角色(名, 卡, 在场集)) continue;
+            参与集.add(名);
+            合法参与.push(名);
+        }
+        if (合法参与.length < 2) continue;
+
+        for (let i = 0; i < 合法参与.length; i++) {
+            for (let j = i + 1; j < 合法参与.length; j++) {
+                const 甲 = 合法参与[i];
+                const 乙 = 合法参与[j];
+                for (const [本人, 对方] of [[甲, 乙], [乙, 甲]] as const) {
+                    const 卡 = newData.NPC[本人];
+                    const 原关系 = String(卡['人际关系'] ?? '').trim();
+                    let 新关系 = 回写人际近况(原关系, 对方, 事件);
+                    if (新关系 === 原关系) {
+                        const 条们 = 拆关系条目(原关系);
+                        const 已有对方 = 条们.some(条 => {
+                            const 冒号 = 条.search(/[：:]/);
+                            return 冒号 >= 0 && 条.slice(0, 冒号).trim() === 对方;
+                        });
+                        if (!已有对方 && 条们.length < 3) {
+                            新关系 = 原关系 ? `${原关系}；${对方}：同处幕后，${事件}` : `${对方}：同处幕后，${事件}`;
+                        }
+                    }
+                    if (新关系 !== 原关系) {
+                        卡['人际关系'] = 新关系;
+                    }
+                }
+            }
+        }
+
+        const 告知 = item['告知内容'];
+        if (告知 && typeof 告知 === 'object' && !Array.isArray(告知)) {
+            const 告知项 = 告知 as 原始告知对象;
+            const 发起 = String(告知项['发起'] ?? '').trim();
+            const 接收 = String(告知项['接收'] ?? '').trim();
+            const 事 = String(告知项['事'] ?? '').trim();
+            const 细节 = String(告知项['细节'] ?? '').trim();
+            if (发起 && 接收 && 事 && 发起 !== 接收 && 参与集.has(发起) && 参与集.has(接收)) {
+                const 接收卡 = newData.NPC[接收];
+                const 新知情条 = `${事}：知道（听${发起}说：${细节 || 事件}）`;
+                const 旧条们 = 拆列表条目(接收卡['知情']);
+                const 索引 = 旧条们.findIndex(条 => {
+                    const 冒号 = 条.search(/[：:]/);
+                    return 冒号 >= 0 && 条.slice(0, 冒号).trim() === 事;
+                });
+                if (索引 >= 0) {
+                    旧条们[索引] = 新知情条;
+                } else if (旧条们.length < 3) {
+                    旧条们.push(新知情条);
+                } else {
+                    旧条们.shift();
+                    旧条们.push(新知情条);
+                }
+                接收卡['知情'] = 旧条们.join('；');
+            }
+        }
+
+        落盘数++;
+        摘要.push(`${合法参与.join('、')}：${事件}`);
+    }
+
+    if (落盘数 > 0) {
+        console.info(`[彼方] 幕后横向互动落盘: ${落盘数} 条${storyTimeText ? `（${storyTimeText}）` : ''} — ${摘要.join('；')}`);
+    }
+    return { 落盘数, 摘要 };
+}

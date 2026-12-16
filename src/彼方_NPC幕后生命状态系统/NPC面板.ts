@@ -12,6 +12,8 @@ import type { 幕后事务, 事务状态 } from './事务台账';
 import { 名分词表, 情感倾向表, 好感阶段表, 情欲阶段表, 标签词表, 标签上限 } from './恋爱规则';
 import { GESTATION_WEEKS_RANGE, LACTATION_MONTHS_RANGE, PREGNANCY_KNOWN_VALUES, CYCLE_STAGE_VALUES, CYCLE_STAGE_PREFIX_RE } from './生理规则';
 import { 排列卡片, 重排子集, 基准顺序 } from './面板顺序';
+import { 构建人物时间轴 } from './变更视图';
+import type { 人物时间轴项 } from './变更视图';
 import type { NpcStateCard } from './卡字段';
 
 const 分组展示 = [
@@ -115,6 +117,8 @@ export type NPC面板 = {
   设生理阶段: (阶段: string) => void;
   设生理明细: (明细: string) => void;
   生理阶段选项: readonly string[];
+  immersiveMode: ComputedRef<boolean>;
+  时间轴条目: ComputedRef<人物时间轴项[]>;
 };
 
 const 提示器 = { 成功: toastSuccess, 警告: toastWarning };
@@ -129,6 +133,8 @@ export function 建NPC面板(源: {
   头像色号: (名?: string | null) => number;
   建变更: () => 变更环境;
   切换恋爱对象: () => void;
+  immersiveMode?: ComputedRef<boolean>;
+  快照序列?: Ref<Array<{ 楼层: number; NPC: Record<string, Record<string, any>> }>>;
 }): NPC面板 {
   const { 数据, 选中的人, 选中卡 } = 源;
   const npcEntries = computed(() => 排列卡片(数据.value) as Array<[string, NpcStateCard]>);
@@ -268,6 +274,10 @@ export function 建NPC面板(源: {
   const 周期长度 = computed(() => String(选中卡.value?.['周期长度'] ?? ''));
   const 设生理阶段 = (阶段: string) => { editDraft.value['生理周期'] = 生理明细.value ? `${阶段} ${生理明细.value}` : 阶段; };
   const 设生理明细 = (明细: string) => { editDraft.value['生理周期'] = 生理阶段.value ? `${生理阶段.value} ${明细}`.trim() : 明细; };
+  const immersiveMode = computed(() => !!源.immersiveMode?.value);
+  const 时间轴条目 = computed<人物时间轴项[]>(() =>
+    选中的人.value ? 构建人物时间轴(选中的人.value, 数据.value, 源.快照序列?.value ?? []) : [],
+  );
 
   return {
     data: 数据, npcEntries, selectedNpc: 选中的人, selectedNpcCard: 选中卡,
@@ -281,6 +291,7 @@ export function 建NPC面板(源: {
     列表字段, 列表项, 知情展示, 字段控件表: 建字段控件表(), 切换标签, 草稿标签,
     生活状态项, 设生活状态项, 生活状态类目, 近期事件项, 设近期事件项, 近期事件上限,
     生理阶段, 生理明细, 周期长度, 设生理阶段, 设生理明细, 生理阶段选项,
+    immersiveMode, 时间轴条目,
   };
 }
 

@@ -7,6 +7,50 @@
       </div>
     </header>
 
+    <section v-if="显示首轮引导" class="bf-guide-bar" aria-label="快速上手引导">
+      <div class="bf-guide-head">
+        <span class="bf-guide-title">首次使用引导</span>
+        <button type="button" class="bf-text-btn" @click="收起引导 = true">收起</button>
+      </div>
+      <div class="bf-guide-steps">
+        <button type="button" class="bf-guide-step" :class="{ 'is-done': apiReady }" @click="goSettings">
+          <span class="bf-guide-num">{{ apiReady ? '✓' : '1' }}</span>
+          <span>配置独立接口</span>
+        </button>
+        <button type="button" class="bf-guide-step" :class="{ 'is-done': worldbookTarget !== '关闭' }" @click="goSettings">
+          <span class="bf-guide-num">{{ worldbookTarget !== '关闭' ? '✓' : '2' }}</span>
+          <span>开启世界书写入</span>
+        </button>
+        <button type="button" class="bf-guide-step" :class="{ 'is-done': stats.更新次数 > 0 }" :disabled="updating" @click="manualUpdate">
+          <span class="bf-guide-num">{{ stats.更新次数 > 0 ? '✓' : '3' }}</span>
+          <span>触发首次更新</span>
+        </button>
+      </div>
+    </section>
+
+    <div v-if="lastSkip" class="bf-skip-bar" role="status">
+      <span class="bf-skip-text">
+        <strong>已跳过自动更新</strong>
+        <template v-if="lastSkip.floor !== undefined">（#{{ lastSkip.floor }} 楼 · {{ 格式化时刻(lastSkip.time) }}）</template>
+        <template v-else>（{{ 格式化时刻(lastSkip.time) }}）</template>
+        ：{{ lastSkip.reason }}
+      </span>
+      <span class="bf-skip-ops">
+        <button type="button" class="bf-text-btn" @click="goSettings">去设置</button>
+        <button type="button" class="bf-text-btn" @click="clearSkip">知道了</button>
+      </span>
+    </div>
+
+    <section v-if="主动交汇动态.length > 0" class="bf-meet-bar" aria-label="彼方来信与主动交汇">
+      <span class="bf-meet-title">彼方来信 / 主动交汇</span>
+      <ul class="bf-meet-list">
+        <li v-for="(项, 序) in 主动交汇动态" :key="'meet-' + 项.名 + '-' + 序" class="bf-meet-item" :class="{ 'is-urgent': 项.紧迫 }">
+          <button type="button" class="bf-text-btn bf-meet-who" @click="openNpc(项.名)">{{ 项.名 }}</button>
+          <span class="bf-meet-reason">{{ 项.理由 }}</span>
+        </li>
+      </ul>
+    </section>
+
     <dl class="bf-summary bf-dash-summary">
       <div><dt>人物</dt><dd>{{ npcList.length }}</dd></div>
       <div>
@@ -48,12 +92,51 @@
       </div>
     </details>
 
+    <details v-if="可见Diff列表.length > 0 || 防全知拦截备注.length > 0" class="bf-diff-bar">
+      <summary class="bf-health-head">
+        <span class="bf-health-title">本轮幕后变动（Diff）</span>
+        <span class="bf-health-badges">
+          <span v-if="可见Diff列表.length" class="bf-chip bf-chip-changed">{{ 可见Diff列表.length }} 人变动</span>
+          <span v-if="防全知拦截备注.length" class="bf-chip bf-chip-late">防全知 {{ 防全知拦截备注.length }}</span>
+          <span v-if="immersiveMode" class="bf-chip">沉浸已过滤隐私</span>
+        </span>
+      </summary>
+      <div class="bf-diff-body">
+        <ul v-if="防全知拦截备注.length" class="bf-diff-guards">
+          <li v-for="(行, 序) in 防全知拦截备注" :key="'guard-' + 序">{{ 行 }}</li>
+        </ul>
+        <ul v-if="可见Diff列表.length" class="bf-diff-list">
+          <li v-for="人 in 可见Diff列表" :key="'diff-' + 人.名" class="bf-diff-person">
+            <div class="bf-diff-person-head">
+              <button type="button" class="bf-text-btn bf-diff-name" @click="openNpc(人.名)">{{ 人.名 }}</button>
+              <span v-if="人.新增" class="bf-chip bf-chip-changed">本轮新建</span>
+              <button v-if="人.可撤销" type="button" class="bf-btn bf-btn-sm bf-diff-undo" :disabled="updating" @click="撤销单人变更(人.名)">撤销</button>
+            </div>
+            <ul class="bf-diff-fields">
+              <li v-for="项 in 人.变更项" :key="人.名 + '-' + 项.字段" class="bf-diff-field">
+                <span class="bf-diff-key">{{ 项.字段 }}</span>
+                <span v-if="项.旧值" class="bf-diff-old">{{ 项.旧值 }}</span>
+                <span v-if="项.旧值" class="bf-diff-arrow" aria-hidden="true">→</span>
+                <span class="bf-diff-new">{{ 项.新值 }}</span>
+              </li>
+            </ul>
+          </li>
+        </ul>
+      </div>
+    </details>
+
     <section class="bf-section" aria-labelledby="bf-tracked-title">
       <header class="bf-section-head">
         <h3 id="bf-tracked-title">正在追踪</h3>
-        <span class="bf-aside">{{ npcList.length }} 人</span>
+        <div class="bf-tracked-tools">
+          <span class="bf-aside">{{ npcList.length }} 人</span>
+          <div class="bf-seg" role="group" aria-label="视图切换">
+            <button type="button" class="bf-seg-btn" :class="{ active: 视图模式 === 'list' }" :aria-pressed="视图模式 === 'list'" @click="视图模式 = 'list'">列表</button>
+            <button type="button" class="bf-seg-btn" :class="{ active: 视图模式 === 'slice' }" :aria-pressed="视图模式 === 'slice'" @click="视图模式 = 'slice'">此刻切片</button>
+          </div>
+        </div>
       </header>
-      <p v-if="可拖动" id="bf-dash-sort-hint" class="bf-drag-hint">
+      <p v-if="视图模式 === 'list' && 可拖动" id="bf-dash-sort-hint" class="bf-drag-hint">
         拖动或按 Alt+↑/↓ 调整显示顺序 —— 此顺序只影响面板显示，不改变注入给 AI 的顺序。
       </p>
 
@@ -63,6 +146,35 @@
         <p class="bf-empty-hint">
           {{ autoTrackEnabled ? '在下面填一个名字，或留空让 AI 在下一轮更新时识别重要人物。' : '「正文新角色自动建档」已关闭，新角色不会自动加入，需要在这里手动添加名字。' }}
         </p>
+      </div>
+
+      <div v-else-if="视图模式 === 'slice'" class="bf-slice-list">
+        <p v-if="此刻切片列表.length === 0" class="bf-empty-hint">当前没有活跃在世的人物可按地点切片。</p>
+        <section v-for="组 in 此刻切片列表" :key="'slice-' + 组.地点" class="bf-slice-group" :class="{ 'is-changed': 组.有变化 }">
+          <header class="bf-slice-head">
+            <h4 class="bf-slice-place">{{ 组.地点 }}</h4>
+            <span class="bf-aside">{{ 组.人物.length }} 人</span>
+          </header>
+          <ul class="bf-slice-people">
+            <li v-for="人 in 组.人物" :key="'sp-' + 人.名" class="bf-slice-person">
+              <button type="button" class="bf-slice-btn" @click="openNpc(人.名)">
+                <span class="bf-avatar bf-avatar-sm" :class="'bf-avatar-tone-' + 头像色号(人.名)" aria-hidden="true">{{ 人.名.trim().slice(0, 1) || '?' }}</span>
+                <span class="bf-slice-copy">
+                  <span class="bf-slice-top">
+                    <span class="bf-person-name">{{ 人.名 }}</span>
+                    <span v-if="人.立场或好感" class="bf-chip">{{ 人.立场或好感 }}</span>
+                    <span v-if="人.本轮有变化" class="bf-chip bf-chip-changed">有变化</span>
+                    <span v-if="人.主动交汇" class="bf-chip bf-chip-meet">交汇</span>
+                    <span v-if="是孕期(人.名)" class="bf-chip bf-chip-body">孕期</span>
+                  </span>
+                  <span class="bf-slice-doing">{{ 人.当前在做 || 人.当前状态 || '暂无动向记录' }}</span>
+                  <span v-if="人.接下来想做" class="bf-slice-next">接下来：{{ 人.接下来想做 }}</span>
+                  <span v-if="人.主动交汇" class="bf-slice-meet">{{ 人.主动交汇 }}</span>
+                </span>
+              </button>
+            </li>
+          </ul>
+        </section>
       </div>
 
       <ul v-else ref="名单列表" class="bf-people">
@@ -133,7 +245,37 @@ const {
   updating, reload, clearAll, clearing, stats, npcEntries, 待续事务数, 过期事务数, 头像色号,
   本轮有变化人数,
   拖动排序, 可拖动, 体检, 切换休眠,
+  immersiveMode, 本轮Diff列表, 防全知拦截备注, 撤销单人变更,
+  此刻切片列表, 主动交汇动态, lastSkip, clearSkip,
+  apiReady, worldbookTarget, goSettings, manualUpdate,
 } = use仪表盘面板();
+
+const 视图模式 = ref<'list' | 'slice'>('list');
+const GUIDE_COLLAPSED_KEY = 'bifang_guide_collapsed';
+const 读引导收起 = (): boolean => {
+  try { return typeof localStorage !== 'undefined' && localStorage.getItem(GUIDE_COLLAPSED_KEY) === '1'; }
+  catch { return false; }
+};
+const 收起引导 = ref(读引导收起());
+watch(收起引导, 值 => {
+  try {
+    if (typeof localStorage !== 'undefined') localStorage.setItem(GUIDE_COLLAPSED_KEY, 值 ? '1' : '0');
+  } catch { /* 忽略无 localStorage 或存储受限环境 */ }
+});
+const 显示首轮引导 = computed(() => !收起引导.value && (!apiReady.value || worldbookTarget.value === '关闭' || stats.value.更新次数 === 0));
+const 可见Diff列表 = computed(() =>
+  本轮Diff列表.value
+    .map(人 => ({
+      ...人,
+      变更项: immersiveMode.value ? 人.变更项.filter(项 => !项.隐私) : 人.变更项,
+    }))
+    .filter(人 => 人.新增 || 人.变更项.length > 0),
+);
+const 格式化时刻 = (ts: number): string => {
+  if (!ts) return '';
+  const d = new Date(ts);
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+};
 
 // 拖动排序用 sortablejs 而非原生 draggable：触摸/移动端 iframe 内更稳定；用 onEnd 避免就地改 computed 数组
 const 名单列表 = ref<HTMLElement | null>(null);
@@ -167,15 +309,27 @@ function 键盘排序(事件: KeyboardEvent, 序号: number) {
 }
 
 const 简写位置 = computed(() => 位置简写表(Object.fromEntries(npcList.value.map(名 => [名, data.value.NPC?.[名]?.['位置']]))));
-const 本轮有变化 = (name: string) => !!data.value.NPC?.[name]?.['最后更新'] && Number(data.value.NPC[name]['最后更新']) === Number(stats.value.最后更新);
+const diff名集 = computed(() => new Set(本轮Diff列表.value.map(x => x.名)));
+const 本轮有变化 = (name: string) => {
+  if (diff名集.value.has(name)) return true;
+  if (本轮Diff列表.value.length > 0) return false;
+  const 时刻 = Number(stats.value.最后更新 ?? 0);
+  return 时刻 > 0 && Number(data.value.NPC?.[name]?.['最后更新'] ?? 0) === 时刻;
+};
 const 进行中数 = (name: string) => 读取台账(data.value.NPC?.[name]?.['未完成事项']).filter(事务 => 事务.状态 === '进行中').length;
 const 过期数 = (name: string) => 事实档案({ NPC: { [name]: data.value.NPC?.[name] }, 剧情时间: data.value.剧情时间 }).过期数;
 const 是孕期 = (name: string) => {
   const 卡 = data.value.NPC?.[name];
-  return 卡?.['是否怀孕'] === '是' || String(卡?.['是否怀孕'] ?? '') === 'true' || String(卡?.['生理周期'] ?? '').includes('孕期');
+  const 孕 = 卡?.['是否怀孕'] === '是' || String(卡?.['是否怀孕'] ?? '') === 'true' || String(卡?.['生理周期'] ?? '').includes('孕期');
+  if (!孕) return false;
+  if (!immersiveMode.value) return true;
+  const 知晓 = String(卡?.['怀孕知晓'] ?? '').trim();
+  return 知晓 === '确认' || 知晓 === '已确认';
 };
 const 是恋爱 = (name: string) => 是恋爱对象(data.value.NPC?.[name]);
 function 立场提示(name: string): { 文本: string; title: string } | null {
-  return 渲染立场_面板(data.value.NPC?.[name], String(data.value.剧情时间 ?? ''), 是恋爱(name));
+  const 提示 = 渲染立场_面板(data.value.NPC?.[name], String(data.value.剧情时间 ?? ''), 是恋爱(name));
+  if (!提示) return null;
+  return immersiveMode.value ? { 文本: 提示.文本, title: `对主角立场：${提示.文本}` } : 提示;
 }
 </script>

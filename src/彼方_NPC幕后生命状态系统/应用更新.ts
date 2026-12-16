@@ -1,6 +1,8 @@
 import { 合并, 回写人际近况 } from './卡合并';
-import { 是休眠, 已故键, 死亡原因键, 死亡时间键, 休眠键, 是已故, 是恋爱对象 } from './卡字段';
-import { 新建立场诊断, 立场值键 } from './立场规则';
+import { 是休眠, 已故键, 死亡原因键, 死亡时间键, 休眠键, 是已故, 是恋爱对象, 已照面键, 生理已检键, 生理空检键 } from './卡字段';
+import { PHYSIO_FIELDS } from './生理规则';
+import { 新建立场诊断, 立场值键, 立场档键 } from './立场规则';
+import { 应用后台互动 } from './空间与互动';
 import { parseStoryTimeRange } from './剧情时间';
 import { 认出NPC } from './模型请求';
 import { 对齐副模型生理补丁, 允许副模型字段 } from './生理副模型';
@@ -57,7 +59,8 @@ function 归一已故NPC(raw: unknown): 已故条目[] {
     return [...按名.values()];
 }
 
-function applyUpdate(data: 彼方数据, parsed: Record<string, any> | null, playerName: string | null = null, autoTrack = true, 生理监测 = true, subPhysioParsed: Record<string, any> | null = null, inSceneHint: readonly string[] = [], 生理走副接口 = false): 更新结果 {
+function applyUpdate(data: 彼方数据, parsed: Record<string, any> | null, playerName: string | null = null, autoTrack = true, 生理监测 = true, subPhysioParsed: Record<string, any> | null = null, inSceneHint: readonly string[] = [], 生理走副接口 = false, 本轮楼层?: number): 更新结果 {
+    const 本轮时刻 = Date.now();
     const newData: 彼方数据 = { ...data, 名单: [...data.名单], NPC: _.cloneDeep(data.NPC), 统计: { ...data.统计 } };
     const 摘要: 更新摘要 = { 更新: [], 移除: [], 已故: [], 跳过: [], 未回票: {} };
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return { 数据: newData, 摘要 };
@@ -76,7 +79,15 @@ function applyUpdate(data: 彼方数据, parsed: Record<string, any> | null, pla
             || (!!原名 && 同场集.has(原名))
             || 拆曾用名(旧卡?.['曾用名']).some(n => 同场集.has(n))
             || 拆曾用名(新卡?.['曾用名']).some(n => 同场集.has(n));
-        const 合并后 = 合并(旧卡, 新卡, { 剧情时间: storyTimeText, 写入: '增量', 空值: '跳过', 钩子: '全部', 生理关闭: !生理监测, 主角名: playerName ?? '', 立场诊断, 本轮同场 }, 诊断);
+        const 合并后 = 合并(旧卡, 新卡, { 剧情时间: storyTimeText, 写入: '增量', 空值: '跳过', 钩子: '全部', 生理关闭: !生理监测, 主角名: playerName ?? '', 立场诊断, 本轮同场, 本轮时刻, 本轮楼层 }, 诊断);
+        const 原已照面 = String(旧卡?.[已照面键] ?? '').trim();
+        if (本轮同场 || 是恋爱对象(合并后) || ['相熟', '交好', '亲近'].includes(String(合并后[立场档键] ?? ''))) {
+            合并后[已照面键] = '是';
+        } else if (!旧卡) {
+            合并后[已照面键] = '否';
+        } else if (原已照面) {
+            合并后[已照面键] = 原已照面;
+        }
         if (!是恋爱对象(合并后)) {
             立场汇总.非恋爱人数++;
             const 原始事件 = 新卡?.['立场事件'];
@@ -204,16 +215,40 @@ function applyUpdate(data: 彼方数据, parsed: Record<string, any> | null, pla
         }
     }
     if (回写记录.length > 0) console.info(`[彼方] 幕后完成回写「人际关系」: ${回写记录.join('、')}`);
+    应用后台互动(newData, parsed['后台互动'], storyTimeText, inSceneHint);
     if (立场汇总.非恋爱人数 > 0) {
         const 丢弃总数 = 立场汇总.缺依据 + 立场汇总.非法;
         const 丢弃明细 = 丢弃总数 > 0 ? `（缺依据 ${立场汇总.缺依据} / 非法 ${立场汇总.非法}）` : '（缺依据/非法）';
         console.info(`[彼方] 立场汇总（非恋爱 ${立场汇总.非恋爱人数} 人）：收到立场事件 ${立场汇总.收到事件人数} 人 / 变更立场值 ${立场汇总.变更人数} 人 / 丢弃 ${丢弃总数} 条${丢弃明细}`);
     }
     if (skippedNewNpcs.length > 0) console.info(`[彼方] 「自动建档」已关闭, 本次跳过新角色(未建档): ${skippedNewNpcs.join('、')}`);
+    if (生理监测 && (!生理走副接口 || subPhysioParsed !== null)) {
+        for (const 名 of newData.名单 ?? []) {
+            const 卡 = newData.NPC[名];
+            if (!卡 || 是休眠(卡) || 是已故(卡)) continue;
+            const 有生理 = PHYSIO_FIELDS.some(f => 卡[f] !== undefined && 卡[f] !== null && String(卡[f] ?? '').trim() !== '');
+            const 已判 = String(卡[生理已检键] ?? '').trim();
+            if (有生理) {
+                卡[生理已检键] = '是';
+                delete 卡[生理空检键];
+            } else if (已判 === '是' || 已判 === '不适用') {
+                delete 卡[生理空检键];
+            } else {
+                const 次数 = Number(卡[生理空检键] ?? 0);
+                const 下一轮 = (Number.isFinite(次数) ? Math.max(0, 次数) : 0) + 1;
+                if (下一轮 >= 2) {
+                    卡[生理已检键] = '不适用';
+                    delete 卡[生理空检键];
+                } else {
+                    卡[生理空检键] = 下一轮;
+                }
+            }
+        }
+    }
     const notUpdatedNpcs = newData.名单.filter((n: string) => !updatedNames.includes(n) && !removedSet.has(n) && !deceasedNpcs.includes(n) && !是休眠(newData.NPC[n]) && !是已故(newData.NPC[n]));
     if (notUpdatedNpcs.length > 0) console.warn(`[彼方] 以下已追踪NPC本次整卡未返回(状态保持旧值, 剧情已推进时可能漏更新): ${notUpdatedNpcs.join('、')}`);
     newData.统计.更新次数 = (newData.统计.更新次数 ?? 0) + 1;
-    newData.统计.最后更新 = Date.now();
+    newData.统计.最后更新 = 本轮时刻;
     return { 数据: newData, 摘要: { 更新: updatedNames, 移除: removedNpcs, 已故: deceasedNpcs, 跳过: skippedNewNpcs, 未回票: 未回票记录 } };
 }
 

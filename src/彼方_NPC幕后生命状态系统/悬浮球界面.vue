@@ -8,7 +8,7 @@
       @keydown.enter.prevent="onOrbClick" @keydown.space.prevent="onOrbClick"
     >
       <span class="bf-orb-glyph" aria-hidden="true"></span>
-      <span v-if="球状态 === 'err' || 球状态 === 'warn'" class="bf-orb-beacon" aria-hidden="true"></span>
+      <span v-if="球状态 === 'err' || 球状态 === 'warn' || 有交汇星点" class="bf-orb-beacon" :class="{ 'is-meet': 有交汇星点 }" aria-hidden="true"></span>
       <span v-if="updatingActive" class="bf-orb-spinner" aria-hidden="true"></span>
     </div>
 
@@ -28,6 +28,17 @@
             <span v-if="updating" class="bf-spinner" aria-hidden="true"></span>
             <PhArrowsClockwise v-else :size="13" weight="bold" aria-hidden="true" />
             <span>{{ 更新按钮文案 }}</span>
+          </button>
+          <button
+            class="bf-icon-btn"
+            :class="{ 'is-active': immersiveMode }"
+            :title="immersiveMode ? '沉浸视角（已遮罩秘密与底牌，点按切回上帝视角）' : '上帝视角（点按切为沉浸防剧透模式）'"
+            :aria-label="immersiveMode ? '切换回上帝视角' : '切换为沉浸视角'"
+            :aria-pressed="immersiveMode"
+            @click="toggleImmersive"
+          >
+            <PhEyeSlash v-if="immersiveMode" :size="16" weight="regular" aria-hidden="true" />
+            <PhEye v-else :size="16" weight="regular" aria-hidden="true" />
           </button>
           <button class="bf-icon-btn" :title="theme === 'light' ? '切换到夜间模式' : '切换到日间模式'" :aria-label="theme === 'light' ? '切换到夜间模式' : '切换到日间模式'" @click="toggleTheme">
             <PhSun v-if="theme === 'light'" :size="16" weight="regular" aria-hidden="true" />
@@ -124,14 +135,17 @@ import { 解析名单 } from '../共用/世界书排除';
 import { 规范标签规则项 } from '../共用/楼层标签过滤';
 import { storeToRefs } from 'pinia';
 import type { Ref } from 'vue';
-import { PhArrowsClockwise, PhMoon, PhSun, PhX } from '@phosphor-icons/vue';
+import { PhArrowsClockwise, PhEye, PhEyeSlash, PhMoon, PhSun, PhX } from '@phosphor-icons/vue';
 import { chatCompletion, fetchModelList } from './api';
+import { 测试决策接口 } from './决策模型';
 import { useSettingsStore } from './settings';
 import { useStateStore } from './数据仓';
 import { useConsoleStore, useDebugStore, useMainPromptStore } from './日志仓';
 import { useUpdatingStore } from './任务中断';
 import { 加NPC, 移除NPC, 更新状态卡, 清空彼方数据, 清空生理数据, 建变更环境, 导出数据, 导入数据, 处理变更结果 } from './数据变更';
 import { 建档字段, type NpcStateCard } from './卡字段';
+import { 读取快照序列 } from './快照';
+import { 计算本轮变更摘要, 提取主动交汇动态 } from './变更视图';
 import { 一致性面板键, 建一致性面板, 事实档案 } from './一致性面板';
 import { NPC面板键, 建NPC面板 } from './NPC面板';
 import { 情感倾向表, 名分词表, 开局好感值表, 开局情欲值表, 决定标记动作, 默认开局草稿, 开局补丁 } from './恋爱规则';
@@ -170,8 +184,26 @@ onUnmounted(() => 停止监听聊天切换.stop());
 
 const stateStore = useStateStore(), { data } = storeToRefs(stateStore);
 stateStore.reload(host);
-const debugStore = useDebugStore(), { log: debugLog } = storeToRefs(debugStore);
+const debugStore = useDebugStore(), { log: debugLog, lastSkip } = storeToRefs(debugStore);
 debugStore.恢复(host);
+const immersiveMode = computed(() => !!settings.value.界面?.沉浸模式);
+const toggleImmersive = () => {
+  (settings.value.界面 ??= { 沉浸模式: false }).沉浸模式 = !immersiveMode.value;
+};
+const 快照序列 = ref<Array<{ 楼层: number; NPC: Record<string, Record<string, any>> }>>([]);
+function 刷新快照序列() {
+  快照序列.value = 读取快照序列(host, 10);
+}
+watch(data, 刷新快照序列, { immediate: true });
+const 上一快照NPC = computed<Record<string, Record<string, any>> | null>(() => {
+  const seq = 快照序列.value;
+  if (seq.length < 2) return null;
+  const idx = seq.findIndex(s => s.楼层 === data.value.锚点楼层);
+  if (idx === 0) return null;
+  if (idx > 0) return seq[idx - 1].NPC;
+  return seq[seq.length - 2].NPC;
+});
+const 主动交汇动态 = computed(() => 提取主动交汇动态(data.value));
 const updatingStore = useUpdatingStore(), { active: updatingActive, message: updatingMessage } = storeToRefs(updatingStore);
 const mainPromptStore = useMainPromptStore(), { prompt: mainPrompt, time: mainPromptTime, count: mainPromptCount, stats: mainPromptStats } = storeToRefs(mainPromptStore);
 const consoleStore = useConsoleStore(), { lines: consoleLines } = storeToRefs(consoleStore);
@@ -214,6 +246,7 @@ watch(panelOpen, 开 => setToastSuppressed(开));
 const tab = ref<'dashboard' | 'npc' | 'consistency' | 'logs' | 'settings'>('dashboard');
 const showKey = ref(false), fetchingModels = ref(false), testing = ref(false);
 const showSubKey = ref(false), fetchingSubModels = ref(false), testingSub = ref(false), selectedSubPreset = ref('');
+const showDecisionKey = ref(false), testingDecision = ref(false);
 const updating = computed(() => updatingActive.value), isDragging = ref(false);
 
 // API 配置预设
@@ -321,13 +354,15 @@ const 面板提示条 = computed<{ type: 'error' | 'warning'; message: string } 
   if (运行状态.value === 'err') return { type: 'error', message: (debugLog.value?.error ?? '').split('\n')[0].slice(0, 80) || '更新失败，请查看日志' };
   return 最近提示.value?.type === 'warning' ? { type: 'warning', message: 最近提示.value.message } : null;
 });
+const 有交汇星点 = computed(() => 主动交汇动态.value.length > 0 && (球状态.value === 'idle' || 球状态.value === 'ok'));
 const 球悬停文案 = computed(() => {
   if (panelOpen.value) return '收起彼方';
   const 态 = 球状态.value;
   if (态 === 'err') return `彼方 · 报错：${面板提示条.value?.message || '更新失败'}（点开查看）`;
   if (态 === 'running') return `彼方 · ${updatingMessage.value || '更新中…'}`;
   if (态 === 'warn') return `彼方 · 提醒：${最近提示.value?.message || '请关注面板提示'}`;
-  return 态 === 'ok' ? '彼方 · 更新完成' : 态 === 'off' ? '彼方 · 已停用（点开设置可重新启用）' : '打开彼方';
+  const 交汇尾 = 有交汇星点.value ? `（${主动交汇动态.value.length} 人有交汇动向）` : '';
+  return (态 === 'ok' ? '彼方 · 更新完成' : 态 === 'off' ? '彼方 · 已停用（点开设置可重新启用）' : '打开彼方') + 交汇尾;
 });
 const 面板态类 = computed(() => (运行状态.value === 'idle' ? '' : `is-${运行状态.value}`));
 const 更新按钮文案 = computed(() => (updating.value ? '更新中' : ({ idle: '更新', running: '更新中', ok: '已更新', err: '重试' })[运行状态.value]));
@@ -344,6 +379,8 @@ const 运行文字 = computed(() => {
   return ready.value ? `接口已就绪 · ${settings.value.接口.模型}` : '未配置模型 · 点设置填写';
 });
 const 本轮有变化人数 = computed(() => {
+  if (上一快照NPC.value !== null)
+    return 计算本轮变更摘要(data.value, 上一快照NPC.value, debugLog.value?.备注 ?? []).人物.length;
   const 时刻 = Number(stats.value.最后更新 ?? 0);
   return 时刻 ? Object.values(data.value.NPC ?? {}).filter(卡 => Number((卡 as any)?.['最后更新'] ?? 0) === 时刻).length : 0;
 });
@@ -942,6 +979,33 @@ const loadSubModels = () => 拉取模型列表(settings.value.副接口, fetchin
 const testSubConnection = () => 测试接口连接(settings.value.副接口, testingSub, {
   传接口: true, 缺少提示: '请先填写副接口地址并选择模型', 成功前缀: '副接口', 失败日志: '[彼方] 测试副接口连接失败:', 失败标题: '彼方·副接口测试失败',
 });
+async function testDecisionConnection() {
+  if (!String(settings.value.决策?.地址 ?? '').trim() || !String(settings.value.决策?.模型 ?? '').trim()) {
+    return toastWarning('请先填写决策接口地址与模型名');
+  }
+  testingDecision.value = true;
+  try {
+    const res = await 测试决策接口(settings.value);
+    if (res.总数 === 0) {
+      toastWarning(res.明细[0]?.错误 || '未配置有效决策密钥');
+      return;
+    }
+    if (res.可用数 === res.总数) {
+      toastSuccess(`决策模型连接正常：${res.可用数}/${res.总数} 可用，平均耗时 ${res.平均耗时ms}ms`);
+    } else if (res.可用数 > 0) {
+      const 失败摘要 = res.明细.filter(m => !m.ok).map(m => `${m.掩码}:${m.错误 || '失败'}`).join('；');
+      toastWarning(`决策模型部分可用：${res.可用数}/${res.总数} 可用（${失败摘要}）`);
+    } else {
+      const 失败摘要 = res.明细.map(m => `${m.掩码}:${m.错误 || '失败'}`).join('；');
+      toastError(`决策模型连接失败：${失败摘要}`, '彼方·决策测试失败');
+    }
+  } catch (error) {
+    console.error('[彼方·决策模型] 测试连接失败:', error);
+    toastError(error instanceof Error ? error.message : String(error), '彼方·决策测试失败');
+  } finally {
+    testingDecision.value = false;
+  }
+}
 
 async function manualUpdate() {
   if (!settings.value.启用幕后) return toastWarning('幕后系统已关闭(设置→启用幕后), 如需更新请先开启');
@@ -978,6 +1042,7 @@ function 导入备份() {
 provide(NPC面板键, 建NPC面板({
   数据: data, 选中的人: selectedNpc, 选中卡: selectedNpcCard, 更新中: updating,
   自动建档: autoTrackEnabled, 头像色号, 建变更: () => 建变更环境(host), 切换恋爱对象,
+  immersiveMode, 快照序列,
 }));
 provide(一致性面板键, 建一致性面板({ 数据: data, 去人物页: openNpc, 头像色号 }));
 provide(仪表盘面板键, 建仪表盘面板({
@@ -985,6 +1050,10 @@ provide(仪表盘面板键, 建仪表盘面板({
   自动休眠楼层: computed(() => settings.value.更新.自动休眠楼层 ?? 60),
   头像色号, newNpcName, openAddDialog, removeNpc, openNpc, reload, clearAll, clearing,
   建变更: () => 建变更环境(host),
+  immersiveMode, 上一快照NPC, 日志备注: computed(() => debugLog.value?.备注 ?? []),
+  主动交汇动态, lastSkip, clearSkip: debugStore.clearSkip,
+  apiReady: ready, worldbookTarget: computed(() => settings.value.更新.世界书写入),
+  goSettings: () => { tab.value = 'settings'; }, manualUpdate,
 }));
 provide(日志面板键, 建日志面板({
   debugLog, debugStore, mainPrompt, mainPromptTime, mainPromptCount, mainPromptStats,
@@ -994,7 +1063,8 @@ provide(设置面板键, 建设置面板({
   清空生理数据: () => 处理变更结果(清空生理数据(data.value, 建变更环境(host))),
   settings, showKey, 模型候选开, 选模型, fetchingModels, testing, loadModels, testConnection,
   showSubKey, 副模型候选开, 选副模型, fetchingSubModels, testingSub, loadSubModels, testSubConnection,
-  selectedSubPreset, applySubApiPreset, presetName, selectedPreset, saveApiPreset, loadApiPreset, deleteApiPreset,
+  selectedSubPreset, applySubApiPreset, showDecisionKey, testingDecision, testDecisionConnection,
+  presetName, selectedPreset, saveApiPreset, loadApiPreset, deleteApiPreset,
   tagDraft, worldbookAlwaysDraft, worldbookExcludeDraft, 导出数据: 导出备份, 导入数据: 导入备份, 导入文本,
 }));
 </script>

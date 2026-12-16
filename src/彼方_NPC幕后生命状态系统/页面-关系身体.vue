@@ -8,12 +8,12 @@
       <template v-for="轴 in 恋爱轴" :key="轴.键">
         <div class="bf-love-row">
           <span class="bf-love-axis">{{ 轴.名 }}</span>
-          <div class="bf-scale" :class="轴.类" role="img" :aria-label="`${轴.名} ${card[轴.阶段键] || ''} ${card[轴.值键] ?? ''}`">
+          <div class="bf-scale" :class="轴.类" role="img" :aria-label="immersiveMode ? `${轴.名} ${card[轴.阶段键] || ''}` : `${轴.名} ${card[轴.阶段键] || ''} ${card[轴.值键] ?? ''}`">
             <span v-for="名 in 轴.档" :key="名" class="bf-scale-step" :class="档类(名, card[轴.阶段键], 轴.档)"><i></i><b>{{ 名 }}</b></span>
           </div>
-          <span class="bf-love-num">{{ card[轴.值键] ?? '—' }}</span>
+          <span class="bf-love-num">{{ immersiveMode ? '•' : (card[轴.值键] ?? '—') }}</span>
         </div>
-        <p v-if="轴.键 === 'affection' && 今日额度 !== null" class="bf-love-quota">今天好感还能涨 <b>{{ 今日额度 }}</b> 点<template v-if="今日额度 === 0">（今天的额度用完了，明天再聊）</template></p>
+        <p v-if="!immersiveMode && 轴.键 === 'affection' && 今日额度 !== null" class="bf-love-quota">今天好感还能涨 <b>{{ 今日额度 }}</b> 点<template v-if="今日额度 === 0">（今天的额度用完了，明天再聊）</template></p>
       </template>
       <div v-if="card['恋爱态度']" class="bf-love-attitudes"><p class="bf-love-attitude">{{ card['恋爱态度'] }}</p></div>
       <p v-if="标签.length" class="bf-love-tags"><span v-for="标签名 in 标签" :key="标签名" class="bf-chip bf-chip-love">{{ 标签名 }}</span></p>
@@ -22,13 +22,20 @@
   <section v-if="周期 || 孕期" class="bf-block bf-block-body" aria-labelledby="bf-body-title">
     <header class="bf-section-head">
       <h3 id="bf-body-title">身体</h3>
-      <span v-if="孕期" class="bf-block-aside">本人知晓：<b>{{ card['怀孕知晓'] || '未知' }}</b></span>
+      <span v-if="遮罩孕期" class="bf-block-aside">沉浸遮罩中</span>
+      <span v-else-if="孕期" class="bf-block-aside">本人知晓：<b>{{ card['怀孕知晓'] || '未知' }}</b></span>
       <span v-else class="bf-block-aside">周期 {{ 周期?.长 }} 天</span>
     </header>
-    <template v-if="孕期">
+    <template v-if="遮罩孕期">
+      <div class="bf-secret-mask">
+        <button type="button" class="bf-text-btn" @click="临时看孕期 = true">生理状态（角色本人尚未确认，沉浸模式已隐藏，点击临时查看）</button>
+      </div>
+    </template>
+    <template v-else-if="孕期">
       <p class="bf-body-stage">孕期&emsp;孕 {{ 孕期.周 }} 周<template v-if="孕期.日"> + {{ 孕期.日 }} 天</template></p>
       <div class="bf-preg-bar" role="img" :aria-label="`孕程 ${孕程比例}%`"><i :style="{ width: `${孕程比例}%` }"></i></div>
       <p class="bf-body-note">{{ 迹象 }}</p>
+      <button v-if="immersiveMode && !孕期已确认 && 临时看孕期" type="button" class="bf-text-btn bf-mask-rehide" @click="临时看孕期 = false">重新遮罩</button>
     </template>
     <template v-else-if="周期">
       <p class="bf-body-stage">{{ card['生理周期'] }}</p>
@@ -43,12 +50,19 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { 身体迹象 } from './身体迹象';
 import { 好感阶段表, 情欲阶段表, 标签词表, 标签上限, 今日还能涨 } from './恋爱规则';
 import { 是恋爱对象 } from './卡字段';
 
-const props = defineProps<{ card: Record<string, any>; 剧情时间?: string }>();
+const props = defineProps<{ card: Record<string, any>; 剧情时间?: string; immersiveMode?: boolean }>();
+const 临时看孕期 = ref(false);
+watch(() => [props.card, props.immersiveMode], () => { 临时看孕期.value = false; });
+const 孕期已确认 = computed(() => {
+  const v = String(props.card['怀孕知晓'] ?? '').trim();
+  return v === '确认' || v === '已确认';
+});
+const 遮罩孕期 = computed(() => !!props.immersiveMode && !!孕期.value && !孕期已确认.value && !临时看孕期.value);
 const 恋爱轴 = [
   { 键: 'affection', 名: '好感', 类: 'bf-scale-affection', 阶段键: '好感阶段', 值键: '好感值', 档: 好感阶段表.map(s => s.名) },
   { 键: 'desire', 名: '情欲', 类: 'bf-scale-desire', 阶段键: '情欲阶段', 值键: '情欲值', 档: 情欲阶段表.map(s => s.名) },

@@ -344,11 +344,11 @@ function clearAllData(host: 快照宿主): 清空结果 {
         console.error('[彼方] 清空失败: 读不到当前楼层:', error);
         return { 成功: false, 清空层: meta.清空层, 失败原因: '读不到当前楼层' };
     }
-    for (const floorId of meta.快照楼层) 删楼层变量(host, floorId);
-    清理孤儿快照楼层(host, 当前楼层, [], true);
     const fresh = { ...emptyMeta(), 清空层: 当前楼层 };
     if (!saveMeta(host, fresh, true))
         return { 成功: false, 清空层: meta.清空层, 失败原因: '清空层没能写入聊天变量' };
+    for (const floorId of meta.快照楼层) 删楼层变量(host, floorId);
+    清理孤儿快照楼层(host, 当前楼层, [], true);
     清空日志(host);
     return { 成功: true, 清空层: 当前楼层 };
 }

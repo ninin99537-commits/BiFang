@@ -30,6 +30,13 @@ function parseStoryTime(text: unknown): number | null {
     const d = new Date(0);
     d.setFullYear(+year, +month - 1, +day);
     d.setHours(+(hour ?? 0), +(minute ?? 0), 0, 0);
+    if (
+        d.getFullYear() !== +year
+        || d.getMonth() !== +month - 1
+        || d.getDate() !== +day
+        || d.getHours() !== +(hour ?? 0)
+        || d.getMinutes() !== +(minute ?? 0)
+    ) return null;
     const ts = d.getTime();
     return Number.isNaN(ts) ? null : ts;
 }

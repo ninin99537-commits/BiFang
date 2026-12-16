@@ -110,10 +110,12 @@ export function 自动沉寂休眠NPC(
         if (!Number.isFinite(最后提及) || 最后提及 < 0) continue;
         const 倍数 = 高亲密立场档.has(String(卡[立场档键] ?? '').trim()) ? 2 : 1;
         if (锚点楼层 - 最后提及 < 阈值楼层 * 倍数) continue;
-        if (阈值天数 > 0 && 今天) {
+        if (阈值天数 > 0) {
+            if (!今天) continue;
             const 上次提及日 = 读日期文本(String(卡[提及日期键] ?? ''));
-            const 间隔天 = 上次提及日 ? 日差(今天, 上次提及日) : null;
-            if (间隔天 !== null && 间隔天 < 阈值天数 * 倍数) continue;
+            if (!上次提及日) continue;
+            const 间隔天 = 日差(今天, 上次提及日);
+            if (间隔天 === null || 间隔天 < 阈值天数 * 倍数) continue;
         }
         if (读取台账(卡['未完成事项']).some(项 => 项.状态 === '进行中')) continue;
         const 新卡 = { ...卡, [休眠键]: '自动' };

@@ -28,6 +28,23 @@
         <div><dt>更新人物 / 移除</dt><dd>{{ debugLog.updatedNpcs.join('、') || '—' }}<template v-if="debugLog.removedNpcs.length"> / {{ debugLog.removedNpcs.join('、') }}</template></dd></div>
         <div><dt>回复开头</dt><dd class="bf-log-meta-preview">{{ debugLog.replyPreview || '—' }}</dd></div>
       </dl>
+      <div v-if="debugLog.决策摘要?.length" class="bf-decision-box" aria-label="决策模型本轮记录">
+        <span class="bf-decision-title">决策模型本轮记录</span>
+        <ul class="bf-decision-list">
+          <li v-for="(行, 序) in debugLog.决策摘要" :key="'dec-' + 序">{{ 行 }}</li>
+        </ul>
+      </div>
+      <details v-if="debugLog.历史?.length" class="bf-log-history">
+        <summary class="bf-log-history-title">最近 {{ debugLog.历史.length }} 轮记录</summary>
+        <ul class="bf-log-history-list">
+          <li v-for="(条, 序) in [...debugLog.历史].reverse()" :key="'his-' + 条.时间 + '-' + 序">
+            <span class="bf-log-history-time">{{ fmtTime(条.时间) }}</span>
+            <span v-if="条.楼层 !== undefined" class="bf-log-history-meta">#{{ 条.楼层 }} 楼</span>
+            <span v-if="条.变更数 !== undefined" class="bf-log-history-meta">变更 {{ 条.变更数 }}</span>
+            <span v-if="条.错误摘要" class="bf-log-history-error">{{ 条.错误摘要 }}</span>
+          </li>
+        </ul>
+      </details>
       <div class="bf-code-box">
         <div class="bf-code-head">
           <div class="bf-seg" role="group" aria-label="代码内容">

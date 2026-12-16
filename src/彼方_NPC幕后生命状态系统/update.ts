@@ -1,5 +1,6 @@
 import { chatCompletion } from './api';
-import { getSettings, isPhysioSubApiActive } from './settings';
+import { getSettings, isDecisionApiActive, isPhysioSubApiActive } from './settings';
+import { 执行后置防全知质检, 应用防全知质检结果, 格式化防全知质检摘要 } from './决策模型';
 import { 报告世界书失败, syncNpcStatesWorldbook } from './worldbook-inject';
 import { 锚点之后的快照楼层 } from './快照';
 import { 提交下一份 } from './当前状态';
@@ -38,7 +39,8 @@ async function updateNpcStates(host: Host, force = false) {
     let done = false;
     const task = (async () => {
         const run = ++generation, originChatId = host.chat.currentChatId();
-        const timing = { start: Date.now(), 前置: 0, 世界书: 0, 请求: 0, 请求次数: 0, 解析应用: 0, 收尾: 0 };
+        const timing = { start: Date.now(), 前置: 0, 世界书: 0, 前置决策: 0, 请求: 0, 请求次数: 0, 解析应用: 0, 防全知质检: 0, 收尾: 0 };
+        const 本轮备注: string[] = [];
         const debugStore = useDebugStore(), updatingStore = useUpdatingStore();
         const abortSignal = updatingStore.start('正在分析最近楼层…', '幕后');
         const 已切聊天 = () => originChatId !== null && host.chat.currentChatId() !== originChatId;
@@ -56,11 +58,18 @@ async function updateNpcStates(host: Host, force = false) {
                 toastWarning('彼方: 尚未配置接口地址或模型, 请先在设置中完成配置', '彼方');
                 return;
             }
-            const 输入 = await 收集本轮输入({ host, settings, force, timing, debugStore, onAnchor: a => { activeAnchor = a; } });
+            const 输入 = await 收集本轮输入({ host, settings, force, timing, debugStore, signal: abortSignal, onAnchor: a => { activeAnchor = a; } });
             if (!输入) return;
             检查有效();
             const { data, messages, playerName, recent, storySpan, inSceneHint } = 输入;
+            const 本轮决策摘要 = [...(输入.决策摘要 ?? [])];
             const 生理走副接口 = isPhysioSubApiActive(settings);
+            const 跳过生理副 = 生理走副接口 && Boolean(输入.决策路由?.跳过生理副接口);
+            if (跳过生理副) {
+                const 原因 = 输入.决策路由?.跳过生理副接口原因 || '决策门控判定无需调用';
+                console.info(`[彼方·决策模型] 已跳过生理副接口：${原因}`);
+                本轮备注.push(`[决策门控] 跳过生理副接口：${原因}`);
+            }
             logAnchorFloor = recent[recent.length - 1]?.message_id;
             const mainTask = 请求并校验({
                 messages, 预填充: settings.更新.预填充, 现有卡: data.NPC ?? {}, 名单: data.名单 ?? [], 玩家名: playerName,
@@ -72,7 +81,7 @@ async function updateNpcStates(host: Host, force = false) {
                 记录请求统计: 统计 => { timing.请求 = 统计.请求耗时; timing.请求次数 = 统计.请求次数; },
             });
             let 请求结果, subPhysioParsed: Record<string, any> | null = null, 副耗时 = 0;
-            if (生理走副接口) {
+            if (生理走副接口 && !跳过生理副) {
                 const 副开始 = Date.now();
                 const subTask = 请求生理副模型({ host, settings, data, recent, force, storySpan, signal: abortSignal })
                     .finally(() => { 副耗时 = Date.now() - 副开始; });
@@ -88,10 +97,27 @@ async function updateNpcStates(host: Host, force = false) {
             }
             parsed = 请求结果.parsed;
             const applyStart = Date.now();
-            const { 数据: newData, 摘要 } = applyUpdate(data, parsed, playerName, settings.更新.自动建档 !== false, settings.更新.生理监测, subPhysioParsed, inSceneHint, 生理走副接口);
+            const { 数据: newData, 摘要 } = applyUpdate(data, parsed, playerName, settings.更新.自动建档 !== false, settings.更新.生理监测, subPhysioParsed, inSceneHint, 生理走副接口, logAnchorFloor);
             logChanged = 摘要.更新.length + 摘要.移除.length;
-            debugStore.record({ time: Date.now(), updatedNpcs: 摘要.更新, removedNpcs: 摘要.移除 });
             timing.解析应用 = Date.now() - applyStart;
+            if (isDecisionApiActive(settings) && settings.决策?.防全知质检) {
+                const antiStart = Date.now();
+                const 处置 = settings.决策?.防全知处置 ?? '自动回退';
+                const 质检结果 = await 执行后置防全知质检({
+                    settings, reply: 输入.reply, playerContext: 输入.playerContext,
+                    updatedNames: 摘要.更新, inSceneHint, oldNpcMap: data.NPC ?? {}, newNpcMap: newData.NPC ?? {},
+                    signal: abortSignal,
+                });
+                timing.防全知质检 = Date.now() - antiStart;
+                const 处置结果 = 应用防全知质检结果({
+                    质检结果, 处置,
+                    oldNpcMap: data.NPC ?? {}, newNpcMap: newData.NPC ?? {},
+                });
+                if (处置结果.备注.length > 0) 本轮备注.push(...处置结果.备注);
+                本轮决策摘要.push(格式化防全知质检摘要(质检结果, 处置));
+            }
+            const 合并备注 = [...(debugStore.log?.备注 ?? []), ...本轮备注];
+            debugStore.record({ time: Date.now(), updatedNpcs: 摘要.更新, removedNpcs: 摘要.移除, 备注: 合并备注, 决策摘要: 本轮决策摘要 });
             const finalizeStart = Date.now(), anchorFloor = recent[recent.length - 1].message_id, filter = 正文过滤(settings.标签);
             newData.处理到楼层 = anchorFloor;
             newData.清空层 = 0;
@@ -113,7 +139,7 @@ async function updateNpcStates(host: Host, force = false) {
                 const 说明 = 冲突楼层.length > 0
                     ? `本轮结果因手动修改未保存: 楼层 #${冲突楼层.join('、#')} 上有更新的快照, 本轮锚点 #${anchorFloor} 之后已有它。界面已回到上一次保存的状态。`
                     : `本轮状态没能存进楼层 #${anchorFloor}(楼层可能已被删除或变量写入失败), 界面已回到上一次保存的状态, 请重新更新一次。`;
-                debugStore.record({ time: Date.now(), error: 说明 });
+                debugStore.record({ time: Date.now(), error: 说明, 备注: debugStore.log?.备注 ?? [] });
                 host.toast.warn(`彼方: ${说明}`, '彼方');
             } else if (!已切聊天() && settings.更新.世界书写入 !== '关闭') {
                 const 最新正文 = recent.length > 0 ? filter(recent[recent.length - 1].message ?? '') : '';
@@ -121,7 +147,10 @@ async function updateNpcStates(host: Host, force = false) {
                 syncNpcStatesWorldbook(host, newData, settings.更新.世界书写入, { 未回票: 摘要.未回票, 生理监测: settings.更新.生理监测, 同场名单 }).catch(error => 报告世界书失败(host, error));
             }
             timing.收尾 = Date.now() - finalizeStart;
-            console.info(`[彼方] 本次更新总耗时 ${secs(Date.now() - timing.start)}s = 前置 ${secs(timing.前置)}s + 世界书 ${secs(timing.世界书)}s + 主接口请求 ${secs(timing.请求)}s(${timing.请求次数}次)${生理走副接口 ? ` + 生理副接口 ${secs(副耗时)}s(与主接口并行)` : ''} + 解析应用 ${secs(timing.解析应用)}s + 收尾 ${secs(timing.收尾)}s`);
+            const 决策耗时段 = `${timing.前置决策 > 0 ? ` + 前置决策 ${secs(timing.前置决策)}s` : ''}`;
+            const 质检耗时段 = `${timing.防全知质检 > 0 ? ` + 防全知质检 ${secs(timing.防全知质检)}s` : ''}`;
+            const 副耗时段 = 生理走副接口 ? (跳过生理副 ? ' + 生理副接口(门控跳过)' : ` + 生理副接口 ${secs(副耗时)}s(与主接口并行)`) : '';
+            console.info(`[彼方] 本次更新总耗时 ${secs(Date.now() - timing.start)}s = 前置 ${secs(timing.前置)}s + 世界书 ${secs(timing.世界书)}s${决策耗时段} + 主接口请求 ${secs(timing.请求)}s(${timing.请求次数}次)${副耗时段} + 解析应用 ${secs(timing.解析应用)}s${质检耗时段} + 收尾 ${secs(timing.收尾)}s`);
             console.info(`[彼方] 幕后NPC状态更新完成: ${摘要.更新.join('、') || '(本次无重要NPC变化)'}${摘要.移除.length > 0 ? `; 已移除: ${摘要.移除.join('、')}` : ''}`);
             if (提交结果.ok) toastSuccess(摘要.更新.length > 0 ? `彼方: 已更新 ${摘要.更新.length} 个NPC的幕后状态${摘要.移除.length > 0 ? `，移除 ${摘要.移除.length} 个NPC` : ''}` : 摘要.移除.length > 0 ? `彼方: 已移除 ${摘要.移除.length} 个NPC` : '彼方: 本次没有重要NPC的幕后状态变化', '彼方');
         } catch (error) {
@@ -145,8 +174,18 @@ async function updateNpcStates(host: Host, force = false) {
         } finally {
             done = true; isUpdating = false; activeUpdatePromise = null; activeAnchor = null; updatingStore.stop('幕后');
             const 当前日志 = !已切聊天() ? debugStore.log : null;
-            if (当前日志 && !写入日志(host, { 时间: 当前日志.time, 请求: 当前日志.request, 响应: 当前日志.response, 错误: 当前日志.error, ...(logAnchorFloor !== undefined ? { 楼层: logAnchorFloor } : {}), ...(logChanged !== undefined ? { 变更数: logChanged } : {}) }))
-                host.toast.warn('彼方: 日志没能存进聊天变量, 重载后这一轮的记录会消失', '彼方');
+            if (当前日志) {
+                const 写成功 = 写入日志(host, {
+                    时间: 当前日志.time, 请求: 当前日志.request, 响应: 当前日志.response, 错误: 当前日志.error,
+                    ...(logAnchorFloor !== undefined ? { 楼层: logAnchorFloor } : {}), ...(logChanged !== undefined ? { 变更数: logChanged } : {}),
+                    ...(当前日志.决策摘要?.length ? { 决策摘要: 当前日志.决策摘要 } : {}),
+                    模型: 当前日志.model, replyIds: 当前日志.replyIds, replyPreview: 当前日志.replyPreview,
+                    updatedNpcs: 当前日志.updatedNpcs, removedNpcs: 当前日志.removedNpcs,
+                    规模: 当前日志.规模, 备注: 当前日志.备注,
+                });
+                if (!写成功) host.toast.warn('彼方: 日志没能存进聊天变量, 重载后这一轮的记录会消失', '彼方');
+                else debugStore.同步历史(host);
+            }
         }
     })();
     if (!done) activeUpdatePromise = task;
@@ -154,4 +193,3 @@ async function updateNpcStates(host: Host, force = false) {
 }
 
 export { updateNpcStates, 取消幕后更新, 等待在途更新, 当前更新锚点, 切分支应忽略 };
-

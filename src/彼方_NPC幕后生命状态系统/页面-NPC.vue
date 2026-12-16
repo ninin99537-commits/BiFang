@@ -25,7 +25,7 @@
           <div class="bf-profile-id">
             <div class="bf-profile-name-row">
               <h2 class="bf-profile-name">{{ selectedNpc }}</h2>
-              <span v-if="立场提示" class="bf-stand" :title="立场提示.title">立场：{{ 立场提示.文本 }}</span>
+              <span v-if="立场提示" class="bf-stand" :title="立场悬停">立场：{{ 立场提示.文本 }}</span>
               <button v-if="selectedNpcCard['身份锚点'] && !editingNpc" class="bf-text-btn bf-lock-pill" :class="{ 'is-on': 锚点已锁 }" :disabled="updating" :aria-pressed="锚点已锁" :title="锚点已锁 ? '身份锚点已锁定: 幕后模型改不动它(你在编辑里照样能改)。点一下解锁' : '锁定身份锚点: 之后幕后模型不再改写它'" @click="切换锚点锁">
                 <PhLock v-if="锚点已锁" :size="12" weight="fill" aria-hidden="true" /><PhLockOpen v-else :size="12" weight="regular" aria-hidden="true" />{{ 锚点已锁 ? '锚点已锁' : '锁锚点' }}
               </button>
@@ -120,16 +120,16 @@
       </section>
 
       <section v-if="!editingNpc && 立场提示" class="bf-block" aria-labelledby="bf-stand-title">
-        <header class="bf-section-head"><h3 id="bf-stand-title">对主角立场</h3><span class="bf-block-aside" :title="立场提示.title">当前 <b>{{ 立场提示.文本 }}</b></span></header>
-        <div class="bf-stand-bar-wrap" :title="立场提示.title">
+        <header class="bf-section-head"><h3 id="bf-stand-title">对主角立场</h3><span class="bf-block-aside" :title="立场悬停">当前 <b>{{ 立场提示.文本 }}</b></span></header>
+        <div class="bf-stand-bar-wrap" :title="立场悬停">
           <div class="bf-scale bf-scale-stand" role="img" :aria-label="`对主角立场 ${立场提示.文本}`">
             <span v-for="(档, 序) in 立场档名们" :key="档" class="bf-scale-step" :class="{ 'is-now': 序 === 当前立场档序, 'is-neg': 序 === 当前立场档序 && 立场是负端档(档), 'is-past': 当前立场档序 >= 0 && 序 < 当前立场档序 }"><i></i><b>{{ 档 }}</b></span>
           </div>
-          <p class="bf-stand-sub">非恋爱人物单轴距离 · 超过 {{ 立场衰减起算天数 }} 天未互动会缓慢向「路人」回落，悬停可查看机械数值。</p>
+          <p class="bf-stand-sub">非恋爱人物单轴距离 · 超过 {{ 立场衰减起算天数 }} 天未互动会缓慢向「路人」回落{{ immersiveMode ? '。' : '，悬停可查看机械数值。' }}</p>
         </div>
       </section>
 
-      <RelationBody v-if="!editingNpc" :card="selectedNpcCard" :剧情时间="剧情时间文本" />
+      <RelationBody v-if="!editingNpc" :card="selectedNpcCard" :剧情时间="剧情时间文本" :immersive-mode="immersiveMode" />
 
       <section class="bf-notes" aria-labelledby="bf-notes-title">
         <header class="bf-section-head"><h3 id="bf-notes-title">人物侧记</h3></header>
@@ -179,13 +179,19 @@
                 <textarea v-else-if="editingNpc" v-model="editDraft[field]" class="bf-textarea bf-textarea-sm" rows="2" :aria-label="field"></textarea>
                 <details v-else-if="field === '往事'" class="bf-past-fold">
                   <summary>
-                    <span class="bf-past-sum-left"><b>往事档案</b><span class="bf-past-sum-count">{{ 列表项(field).length }} 条 · 长期记忆（仅幕后模型读取）</span></span>
+                    <span class="bf-past-sum-left"><b>往事档案</b><span class="bf-past-sum-count">{{ 列表项(field).length }} 条 · {{ immersiveMode ? '沉浸遮罩中（点击展开查看）' : '长期记忆（仅幕后模型读取）' }}</span></span>
                     <span class="bf-past-sum-toggle"><span class="txt-open">展开查看</span><span class="txt-close">收起</span></span>
                   </summary>
                   <ul class="bf-past-list">
                     <li v-for="(条, 序) in 列表项(field)" :key="序"><span class="bf-past-who">{{ 拆往事条目(条).对象 }}</span><span class="bf-past-date">{{ 拆往事条目(条).日期 }}</span><span class="bf-past-text">{{ 拆往事条目(条).正文 }}</span></li>
                   </ul>
                 </details>
+                <div v-else-if="immersiveMode && field === '藏起来的打算' && !临时看秘密" class="bf-secret-mask">
+                  <button type="button" class="bf-text-btn" @click="临时看秘密 = true">（沉浸模式已隐藏秘密打算，点击临时查看）</button>
+                </div>
+                <div v-else-if="immersiveMode && field === '知情' && !临时看知情" class="bf-secret-mask">
+                  <button type="button" class="bf-text-btn" @click="临时看知情 = true">（已遮罩知情账本，点击临时查看）</button>
+                </div>
                 <ul v-else-if="列表字段.includes(field)" class="bf-note-list">
                   <li v-for="(条, 序) in 列表项(field)" :key="序">
                     <template v-if="field === '近期关键事件'"><span class="bf-tl-date">{{ 拆日期事件(条).日期 }}</span><span class="bf-tl-rail" aria-hidden="true"><i></i></span><span class="bf-tl-text">{{ 拆日期事件(条).正文 }}</span></template>
@@ -198,11 +204,27 @@
                   </li>
                 </ul>
                 <template v-else>{{ cleanText(selectedNpcCard[field]) }}</template>
+                <button v-if="!editingNpc && immersiveMode && field === '藏起来的打算' && 临时看秘密" type="button" class="bf-text-btn bf-mask-rehide" @click="临时看秘密 = false">重新遮罩</button>
+                <button v-if="!editingNpc && immersiveMode && field === '知情' && 临时看知情" type="button" class="bf-text-btn bf-mask-rehide" @click="临时看知情 = false">重新遮罩</button>
               </dd>
             </div>
           </dl>
         </template>
       </section>
+
+      <details v-if="!editingNpc && 时间轴条目.length > 0" class="bf-past-fold bf-timeline-fold">
+        <summary>
+          <span class="bf-past-sum-left"><b>演变足迹</b><span class="bf-past-sum-count">{{ 时间轴条目.length }} 条 · 快照迁移 / 近期事件 / 往事</span></span>
+          <span class="bf-past-sum-toggle"><span class="txt-open">展开查看</span><span class="txt-close">收起</span></span>
+        </summary>
+        <ul class="bf-footprint-list">
+          <li v-for="项 in 时间轴条目" :key="项.id" class="bf-footprint-item" :class="'is-' + 项.来源">
+            <span class="bf-footprint-time">{{ 项.时间 }}</span>
+            <span class="bf-chip bf-footprint-tag">{{ 项.标签 }}</span>
+            <span class="bf-footprint-text">{{ 项.内容 }}</span>
+          </li>
+        </ul>
+      </details>
     </article>
 
     <div v-else class="bf-empty bf-profile-empty">
@@ -222,7 +244,7 @@ import RelationBody from './页面-关系身体.vue';
 import { 台账上限 } from './事务台账';
 import { 拆分生活状态 } from './生活状态';
 import { 位置简写表 } from './位置简写';
-import { 是休眠, 死亡原因键, 死亡时间键 } from './卡字段';
+import { 是休眠, 死亡原因键, 死亡时间键, 已照面键 } from './卡字段';
 import { 计算年龄与生日 } from './出生日期';
 import { 渲染立场_面板, 立场档名们, 立场档键, 立场是负端档, 立场衰减起算天数 } from './立场规则';
 
@@ -235,6 +257,7 @@ const {
   生活状态项, 设生活状态项, 生活状态类目, 近期事件项, 设近期事件项, 近期事件上限,
   生理阶段, 生理明细, 周期长度, 设生理阶段, 设生理明细, 生理阶段选项,
   拖动排序, 可拖动,
+  immersiveMode, 时间轴条目,
 } = useNPC面板();
 
 const 索引列表 = ref<HTMLElement | null>(null);
@@ -244,6 +267,8 @@ const 已故触发按钮 = ref<HTMLElement | null>(null);
 const 展开事务 = ref<string | null>(null);
 const 新增展开 = ref(false);
 const 已办展开 = ref(false);
+const 临时看秘密 = ref(false);
+const 临时看知情 = ref(false);
 let sortable: ReturnType<typeof useSortable> | null = null;
 
 const 索引名字 = computed(() => npcEntries.value.map(([名]) => 名));
@@ -256,6 +281,11 @@ const 可见台账 = computed(() => (已办展开.value ? 台账条目.value : �
 const 简写位置 = computed(() => 位置简写表(Object.fromEntries(npcEntries.value.map(([名, 卡]) => [名, 卡?.['位置']]))));
 const 生活状态条目 = computed(() => 拆分生活状态(toValue(selectedNpcCard)?.['生活状态'], 剧情时间文本.value));
 const 立场提示 = computed(() => 渲染立场_面板(toValue(selectedNpcCard), 剧情时间文本.value, 是恋爱对象.value));
+const 立场悬停 = computed(() => {
+  const 提示 = 立场提示.value;
+  if (!提示) return '';
+  return immersiveMode.value ? `对主角立场：${提示.文本}` : 提示.title;
+});
 const 当前立场档序 = computed(() => 立场档名们.indexOf(String(toValue(selectedNpcCard)?.[立场档键] ?? '').trim()));
 
 const 状态芯片们 = computed(() => {
@@ -264,6 +294,7 @@ const 状态芯片们 = computed(() => {
   if (当前已故.value) 列表.push({ key: 'dead', cls: 'bf-chip bf-chip-deceased', title: '已故：已停止幕后推演，世界书仅保留已故档案以防剧情遗忘', 文本: '已故' });
   else if (已休眠.value) 列表.push({ key: 'sleep', cls: 'bf-chip bf-chip-sleep', title: '休眠中：暂停幕后更新、不写入主 AI 世界书、不参与烟火联动', 文本: '休眠中' });
   if (!是恋爱对象.value && 有恋爱数据.value) 列表.push({ key: 'love', cls: 'bf-chip bf-chip-love', title: '恋爱已暂停（数值与名分保留，重新标记后接着算）', 文本: '恋爱已暂停' });
+  if (toValue(selectedNpcCard)?.[已照面键] === '否') 列表.push({ key: 'unmet', cls: 'bf-chip', title: '尚未与主角正式照面', 文本: '未照面' });
   return 列表;
 });
 
@@ -332,7 +363,7 @@ function 键盘排序(事件: KeyboardEvent, 序号: number) {
   void nextTick(() => 索引列表.value?.querySelectorAll<HTMLElement>('.bf-dir-item')[目标]?.focus());
 }
 
-const 拆日期事件 = (原文: string) => { const m = String(原文 ?? '').match(/^\s*(\d{4}-\d{2}-\d{2})\s+(.*)$/); return m ? { 日期: m[1], 正文: m[2] } : { 日期: '—', 正文: String(原文 ?? '') }; };
+const 拆日期事件 = (原文: string) => { const m = String(原文 ?? '').match(/^\s*(\d{3,6}-\d{2}-\d{2})\s+(.*)$/); return m ? { 日期: m[1], 正文: m[2] } : { 日期: '—', 正文: String(原文 ?? '') }; };
 const 拆人际条目 = (原文: string) => { const m = String(原文 ?? '').match(/^\s*([^：:]+?)\s*[：:]\s*(.*)$/); return m ? { 对象: m[1], 描述: m[2] } : { 对象: '相关', 描述: String(原文 ?? '') }; };
 const 拆往事条目 = (原文: string) => { const 拆 = 拆人际条目(原文); const 事 = 拆日期事件(拆.描述); return { 对象: 拆.对象, 日期: 事.日期, 正文: 事.正文 }; };
 const 提交新增 = () => { 新增一条事务(); if (!新增事务草稿.value.trim()) 新增展开.value = false; };
@@ -352,7 +383,8 @@ watch(() => deceasedDraft.open, async 开着 => {
     if (来源?.isConnected) void nextTick(() => 来源.focus());
   }
 });
-watch(selectedNpc, () => { 展开事务.value = null; 已办展开.value = false; nextTick(回到顶部); });
+watch(selectedNpc, () => { 展开事务.value = null; 已办展开.value = false; 临时看秘密.value = false; 临时看知情.value = false; nextTick(回到顶部); });
+watch(immersiveMode, () => { 临时看秘密.value = false; 临时看知情.value = false; });
 onBeforeUnmount(() => { sortable?.stop(); sortable = null; });
 onMounted(() => nextTick(回到顶部));
 </script>

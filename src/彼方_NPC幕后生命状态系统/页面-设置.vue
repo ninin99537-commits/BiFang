@@ -126,6 +126,43 @@
           </div>
         </div>
 
+        <label class="bf-switch-row"><span class="bf-switch-copy"><b>决策模型（Gemini Decisions · 可选）</b><span>纯可选增强层：多 Key 轮询防限流、前置语义路由（隐式时间跳跃/生理副接口门控）与后置防全知质检</span></span><input v-model="settings.决策.启用" type="checkbox" class="bf-switch" /></label>
+        <div class="bf-setting-sub" :class="{ 'is-off': !settings.决策.启用 }">
+          <div class="bf-set-row"><label class="bf-form-label" for="bf-decision-url">决策地址</label><input id="bf-decision-url" v-model="settings.决策.地址" class="bf-input bf-mono" placeholder="https://generativelanguage.googleapis.com/v1beta/decisions" /></div>
+          <div class="bf-set-row bf-set-row-inline">
+            <span class="bf-form-label">密钥池</span>
+            <span class="bf-hint">{{ 决策密钥数 > 0 ? `已配置 ${决策密钥数} 个密钥（轮询均摊 + 429 自动切换）` : '尚未配置密钥（自定义无鉴权反代可留空）' }}</span>
+            <button type="button" class="bf-btn bf-btn-sm" @click="showDecisionKey = !showDecisionKey">{{ showDecisionKey ? '隐藏密钥池' : '显示/编辑密钥池' }}</button>
+          </div>
+          <div v-if="showDecisionKey" class="bf-set-row">
+            <label class="bf-field-block">
+              <span class="bf-form-label">多 Key 列表</span>
+              <textarea v-model="settings.决策.密钥" class="bf-textarea bf-textarea-sm bf-mono" rows="4" placeholder="一行一个 API Key，也支持逗号/分号分隔，# 开头为注释&#10;AIzaSy..."></textarea>
+              <span class="bf-hint">已识别 {{ 决策密钥数 }} 个有效密钥（自动去重，轮询均摊额度，遇到 429/401/403 自动冷却并切换下一个）。</span>
+            </label>
+          </div>
+          <div class="bf-set-pairs">
+            <div class="bf-set-row"><label class="bf-form-label" for="bf-decision-model">决策模型</label><input id="bf-decision-model" v-model="settings.决策.模型" class="bf-input bf-mono" placeholder="gemini-decision-1 / gemini-decision-2" /></div>
+            <div class="bf-set-row"><label class="bf-form-label" for="bf-decision-timeout">超时秒数</label><input id="bf-decision-timeout" v-model.number="settings.决策.超时秒数" class="bf-input bf-set-num" type="number" min="3" max="60" /></div>
+          </div>
+          <div class="bf-set-actions">
+            <button type="button" class="bf-btn bf-btn-sm" :disabled="testingDecision" @click="testDecisionConnection">{{ testingDecision ? '测试中…' : '测试连接' }}</button>
+          </div>
+          <template v-for="项 in 决策开关项" :key="项.键">
+            <label class="bf-switch-row"><span class="bf-switch-copy"><b>{{ 项.标题 }}</b><span>{{ 项.说明 }}</span></span><input :checked="读值(项.组, 项.键)" type="checkbox" class="bf-switch" @change="写值(项.组, 项.键, ($event.target as HTMLInputElement).checked)" /></label>
+          </template>
+          <div class="bf-set-pairs">
+            <div class="bf-set-row">
+              <span id="bf-decision-action-label" class="bf-form-label">防全知处置</span>
+              <div class="bf-seg" role="group" aria-labelledby="bf-decision-action-label">
+                <button v-for="方式 in 防全知处置表" :key="方式" type="button" class="bf-seg-btn" :class="{ active: settings.决策.防全知处置 === 方式 }" :aria-pressed="settings.决策.防全知处置 === 方式" @click="settings.决策.防全知处置 = 方式">{{ 方式 }}</button>
+              </div>
+            </div>
+            <div class="bf-set-row"><label class="bf-form-label" for="bf-decision-threshold">拦截阈值</label><input id="bf-decision-threshold" v-model.number="settings.决策.拦截阈值" class="bf-input bf-set-num" type="number" min="0.5" max="0.98" step="0.02" /></div>
+          </div>
+          <p class="bf-hint">走 Google 原生 v1beta/decisions REST，通常需在浏览器可访问或反代环境下使用；任何超时、限流或网络故障均静默降级，绝不阻断主更新。</p>
+        </div>
+
         <template v-for="项 in 更新底开关" :key="项.键">
           <label class="bf-switch-row"><span class="bf-switch-copy"><b>{{ 项.标题 }}</b><span>{{ 项.说明 }}</span></span><input :checked="读值(项.组, 项.键)" type="checkbox" class="bf-switch" @change="写值(项.组, 项.键, ($event.target as HTMLInputElement).checked)" /></label>
           <p v-if="项.提示" class="bf-hint">{{ 项.提示 }}</p>
@@ -217,16 +254,19 @@
 
 <script setup lang="ts">
 import { use设置面板 } from './设置面板';
+import { 解析决策密钥池 } from './决策模型';
 import { 校验标签规则 } from '../共用/楼层标签过滤';
 
 const {
   settings, showKey, modelList, 模型候选开, 选模型, fetchingModels, testing, loadModels, testConnection,
   showSubKey, subModelList, 副模型候选开, 选副模型, fetchingSubModels, testingSub, loadSubModels, testSubConnection,
   selectedSubPreset, applySubApiPreset,
+  showDecisionKey, testingDecision, testDecisionConnection, 防全知处置表,
   presetName, presetNames, selectedPreset, saveApiPreset, loadApiPreset, deleteApiPreset,
   worldbookAlwaysDraft, worldbookExcludeDraft, tagDraft, 世界书写入目标表, 提示条模式列表,
   导出数据, 导入数据, 导入文本, 清空生理数据,
 } = use设置面板();
+const 决策密钥数 = computed(() => 解析决策密钥池(settings.value.决策?.密钥).length);
 const 标签正则错误 = computed(() => 校验标签规则(settings.value.标签?.列表));
 
 type 开关项 = { 组?: string; 键: string; 标题: string; 说明: string; 提示?: string };
@@ -253,6 +293,11 @@ const 更新频次项: 数字项[] = [
 const 更新中开关: 开关项[] = [
   { 组: '更新', 键: '自动建档', 标题: '正文新角色自动建档', 说明: '只追踪剧情中有持续作用的人物', 提示: '关闭后只更新已追踪的人物；手动加到名单里的名字仍会建档。' },
   { 组: '更新', 键: '追踪当前角色', 标题: '追踪当前角色卡角色', 说明: '仅群聊时角色卡名才是角色', 提示: '角色写在世界书里时保持关闭。' },
+];
+const 决策开关项: 开关项[] = [
+  { 组: '决策', 键: '前置路由', 标题: '前置语义路由', 说明: '识别隐式时间跳跃、新重要角色、新承诺与死亡信号，补强跨度并附简短前置提示' },
+  { 组: '决策', 键: '生理门控', 标题: '生理副接口门控', 说明: '全员已初始化且正文无性行为/生理转折时跳过生理副接口请求，节省额度' },
+  { 组: '决策', 键: '防全知质检', 标题: '后置防全知质检', 说明: '落盘前逐字段审查未在场已有 NPC 的变更，拦截无渠道泄露现场事件的越界内容' },
 ];
 const 更新底开关: 开关项[] = [
   { 组: '更新', 键: '联动烟火保密', 标题: '联动烟火保密事件', 说明: '仅把与已追踪 NPC 姓名或所属组织相关的烟火保密进展发给幕后模型，供当事人物更新「藏起来的打算」', 提示: '未安装烟火或无相关保密事件时自动跳过；无关 NPC 严格不可见，且不注入主 AI。' },

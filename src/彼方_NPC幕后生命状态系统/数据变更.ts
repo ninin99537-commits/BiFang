@@ -1,7 +1,8 @@
 // 彼方数据变更入口：增删改卡、锁字段、休眠/已故、事务状态、面板顺序、清空与导入导出。
+import { klona } from 'klona';
 import type { Host } from './host';
 import { getSettings } from './settings';
-import { CARD_FIELDS, 字段分组表, 扩展编辑字段, 可锁字段, 已锁字段, 锁定键, 休眠键, 是休眠, 已故键, 死亡原因键, 死亡时间键, 是已故 } from './卡字段';
+import { CARD_FIELDS, 全部生理键, 扩展编辑字段, 可锁字段, 已锁字段, 锁定键, 休眠键, 是休眠, 已故键, 死亡原因键, 死亡时间键, 是已故 } from './卡字段';
 import { 合并 } from './卡合并';
 import type { 空值语义 } from './卡合并';
 import { 清空全部, 提交下一份 } from './当前状态';
@@ -25,16 +26,18 @@ export interface 变更环境 {
 }
 
 export function 建变更环境(host: 变更宿主): 变更环境 {
-    const 目标 = getSettings(host).更新.世界书写入;
+    const s = getSettings(host);
+    const 目标 = s.启用幕后 ? s.更新.世界书写入 : '关闭';
     return {
         世界书写入: 目标,
         保存: 数据 => 提交下一份(host, 数据, '状态没能存进楼层(楼层可能已被删除或变量写入失败)').ok,
         清空: () => 清空全部(host),
         同步世界书: (数据, 写入) => {
-            const s = getSettings(host);
-            return syncNpcStatesWorldbook(host, 数据, 写入 ? 目标 : '关闭', {
-                生理监测: s.更新.生理监测,
-                同场名单: 计算当前同场名单(host, 数据, s.标签),
+            const cur = getSettings(host);
+            const 当前目标 = cur.启用幕后 && 写入 ? cur.更新.世界书写入 : '关闭';
+            return syncNpcStatesWorldbook(host, 数据, 当前目标, {
+                生理监测: cur.更新.生理监测,
+                同场名单: 计算当前同场名单(host, 数据, cur.标签),
             });
         },
         现在: Date.now,
@@ -117,6 +120,31 @@ export function 移除NPC(数据: 彼方数据, 名字: string, 环境: 变更�
     return 提交并同步(数据, { ...数据, 名单: (数据.名单 ?? []).filter(名 => 名 !== 名字), NPC }, `已移除 NPC: ${名字}`, 环境);
 }
 
+export function 撤销单人本轮变更(
+    数据: 彼方数据,
+    名字: string,
+    上一快照NPC: Record<string, any> | null | undefined,
+    环境: 变更环境,
+): 变更返回 {
+    if (!上一快照NPC || typeof 上一快照NPC !== 'object' || Array.isArray(上一快照NPC)) {
+        return 未改动(数据, '找不到上一份快照，无法撤销');
+    }
+    const 旧卡 = 上一快照NPC[名字];
+    if (!旧卡 || typeof 旧卡 !== 'object') {
+        if (!(名字 in (数据.NPC ?? {})) && !(数据.名单 ?? []).includes(名字)) {
+            return 未改动(数据, `当前状态中没有 ${名字}`);
+        }
+        const 新NPC = { ...(数据.NPC ?? {}) };
+        delete 新NPC[名字];
+        const 新名单 = (数据.名单 ?? []).filter(名 => 名 !== 名字);
+        return 提交并同步(数据, { ...数据, 名单: 新名单, NPC: 新NPC }, `已撤销本轮新建人物: ${名字}`, 环境);
+    }
+    const 恢复卡 = klona(旧卡);
+    const 新名单 = (数据.名单 ?? []).includes(名字) ? [...(数据.名单 ?? [])] : [...(数据.名单 ?? []), 名字];
+    const 新NPC = { ...(数据.NPC ?? {}), [名字]: 恢复卡 };
+    return 提交并同步(数据, { ...数据, 名单: 新名单, NPC: 新NPC }, `已将 ${名字} 恢复至上一份快照状态`, 环境);
+}
+
 export const 更新状态卡 = (数据: 彼方数据, 名字: string, 草稿: Record<string, any>, 环境: 变更环境): 变更返回 =>
     写草稿卡(数据, 名字, 草稿, '删除', false, `已保存 ${名字} 的状态`, 环境);
 
@@ -190,12 +218,11 @@ export function 新增事务(数据: 彼方数据, 名字: string, 内容: strin
 }
 
 export function 清空生理数据(数据: 彼方数据, 环境: 变更环境): 变更返回 {
-    const 生理字段 = 字段分组表['生理'] ?? [];
     let 清了几张 = 0;
     const NPC = Object.fromEntries(Object.entries(数据.NPC ?? {}).map(([名, 卡]) => {
         const 副本 = { ...(卡 ?? {}) };
-        if (生理字段.some(键 => 键 in 副本)) 清了几张 += 1;
-        for (const 键 of 生理字段) delete 副本[键];
+        if (全部生理键.some(键 => 键 in 副本)) 清了几张 += 1;
+        for (const 键 of 全部生理键) delete 副本[键];
         return [名, 副本];
     }));
     return 提交并同步(数据, { ...数据, NPC }, 清了几张 > 0 ? `已清空 ${清了几张} 个 NPC 的生理数据` : '没有可清的生理数据', 环境);

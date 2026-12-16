@@ -8,7 +8,11 @@ function normalizeBaseUrl(url: string) {
     const raw = (url ?? '').trim();
     if (!raw) return '';
     if (raw.endsWith('#')) return raw.slice(0, -1).trim().replace(/\/+$/, '');
-    const trimmed = raw.replace(/\/+$/, '');
+    const trimmed = raw
+        .replace(/\?.*$/, '')
+        .replace(/\/+$/, '')
+        .replace(/\/chat\/completions$/i, '')
+        .replace(/\/+$/, '');
     return !trimmed ? '' : /\/v\d+(?:[a-z]+\d*)?(?:\/|$)/i.test(trimmed) ? trimmed : `${trimmed}/v1`;
 }
 function 解析接口参数(host: 接口宿主, options?: any) {

@@ -15,6 +15,7 @@ const 明细条名前缀 = '【彼方】NPC明细·';
 const 防递归默认 = { prevent_incoming: true, prevent_outgoing: true, delay_until: null } as const;
 const 次级键默认 = { logic: 'not_any' as const, keys: [] as string[] };
 const 是明细条名 = (e: any): boolean => String(e?.name ?? '').startsWith(明细条名前缀);
+const 是彼方全部条目 = (e: any): boolean => isBifangEntry(e) || 是明细头或尾(e) || 是明细条名(e);
 const 符合常驻角色 = (e: any, 角色: 常驻角色): boolean =>
     角色 === '概要' ? 是概要条(e) : 角色 === '头' ? 是明细头(e) : 是明细尾(e);
 
@@ -148,8 +149,8 @@ async function syncNpcStatesWorldbook(host: Pick<Host, 'worldbook'> & { persona?
     if (目标 === '关闭' || (npcEntries.length === 0 && 自动休眠条目.length === 0 && 已故条目.length === 0)) {
         for (const name of 已有世界书(host)) {
             await 串行写世界书(name, async () => {
-                if (目标 === '关闭' || (await host.worldbook.entries(name)).some(isBifangEntry))
-                    await host.worldbook.remove(name, isBifangEntry);
+                if (目标 === '关闭' || (await host.worldbook.entries(name)).some(是彼方全部条目))
+                    await host.worldbook.remove(name, 是彼方全部条目);
             });
         }
         return;

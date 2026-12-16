@@ -88,12 +88,30 @@ export function 变动标记(种类: unknown): string {
     return !值 ? '' : (值 === '新增' ? '本轮新增' : `本轮${值}`);
 }
 
-function 内容公历日期(内容: string, 年份: string): string {
+function 简写公历日期(月: string, 日: string, 今天公历: string, 今公历序: number | null): string {
+    const 年文 = String(今天公历 ?? '').split('-')[0];
+    if (!年文) return '';
+    const 组装 = (年: string) => `${年}-${月.padStart(2, '0')}-${日.padStart(2, '0')}`;
+    const 今年份 = 组装(年文);
+    const 今年序 = 日序(今年份);
+    const 基准序 = 今公历序 ?? 日序(今天公历);
+    if (基准序 !== null && 今年序 !== null && 今年序 < 基准序) {
+        const 下年 = String(Number(年文) + 1).padStart(年文.length, '0');
+        const 下年份 = 组装(下年);
+        const 下年序 = 日序(下年份);
+        // 取离今天更近的一次：10-19 在 10-22 应仍算 3 天前过期；
+        // 12 月写的「1 月 5 日」则离下一年更近，推为下一年。
+        if (下年序 !== null && 下年序 - 基准序 < 基准序 - 今年序) return 下年份;
+    }
+    return 今年份;
+}
+
+function 内容公历日期(内容: string, 今天公历: string, 今公历序: number | null): string {
     const 去农历 = 剥离农历片段(内容);
     const 全 = 读日期文本(去农历);
     if (全) return 全;
     const m = 去农历.match(简写公历正则);
-    return m && 年份 ? `${年份}-${m[1].padStart(2, '0')}-${m[2].padStart(2, '0')}` : '';
+    return m ? 简写公历日期(m[1], m[2], 今天公历, 今公历序) : '';
 }
 
 function 算约定与剩余(内容文本: string, 今天公历: string, 今公历序: number | null, 今天农历: ReturnType<typeof 读农历日期>): { 约定: string; 剩余天数: number | null } {
@@ -107,14 +125,15 @@ function 算约定与剩余(内容文本: string, 今天公历: string, 今公�
         return { 约定: '', 剩余天数: null };
     }
     if (今公历序 !== null) {
-        const 约定 = 内容公历日期(内容文本, 今天公历.split('-')[0]);
+        const 约定 = 内容公历日期(内容文本, 今天公历, 今公历序);
         return { 约定, 剩余天数: 天差(日序(约定), 今公历序) };
     }
     if (今天农历) {
         const 基准公历 = 农历基准公历(今天农历);
         if (基准公历) {
-            const 约定 = 内容公历日期(内容文本, 基准公历.split('-')[0]);
-            return { 约定, 剩余天数: 天差(日序(约定), 日序(基准公历)) };
+            const 基准序 = 日序(基准公历);
+            const 约定 = 内容公历日期(内容文本, 基准公历, 基准序);
+            return { 约定, 剩余天数: 天差(日序(约定), 基准序) };
         }
         const 简写 = 内容文本.match(简写公历正则);
         return { 约定: 读日期文本(内容文本) || (简写 ? 简写[0].trim() : ''), 剩余天数: null };
@@ -376,5 +395,3 @@ export function 状态类(状态: unknown): 'ongoing' | 'done' | 'void' {
     const 合法 = 合法状态(状态);
     return 合法 === '进行中' ? 'ongoing' : 合法 === '已作废' ? 'void' : 'done';
 }
-
-
