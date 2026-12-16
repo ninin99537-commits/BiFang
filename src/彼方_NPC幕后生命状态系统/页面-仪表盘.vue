@@ -46,7 +46,8 @@
       <ul class="bf-meet-list">
         <li v-for="(项, 序) in 主动交汇动态" :key="'meet-' + 项.名 + '-' + 序" class="bf-meet-item" :class="{ 'is-urgent': 项.紧迫 }">
           <button type="button" class="bf-text-btn bf-meet-who" @click="openNpc(项.名)">{{ 项.名 }}</button>
-          <span class="bf-meet-reason">{{ 项.理由 }}</span>
+          <span class="bf-meet-reason" :title="项.理由">{{ 项.理由 }}</span>
+          <button type="button" class="bf-text-btn bf-meet-fill" @click="写进输入框(项)">写进输入框</button>
         </li>
       </ul>
     </section>
@@ -92,17 +93,17 @@
       </div>
     </details>
 
-    <details v-if="可见Diff列表.length > 0 || 防全知拦截备注.length > 0" class="bf-diff-bar">
+    <details v-if="可见Diff列表.length > 0 || (!immersiveMode && 防全知拦截备注.length > 0)" class="bf-diff-bar">
       <summary class="bf-health-head">
         <span class="bf-health-title">本轮幕后变动（Diff）</span>
         <span class="bf-health-badges">
           <span v-if="可见Diff列表.length" class="bf-chip bf-chip-changed">{{ 可见Diff列表.length }} 人变动</span>
-          <span v-if="防全知拦截备注.length" class="bf-chip bf-chip-late">防全知 {{ 防全知拦截备注.length }}</span>
+          <span v-if="!immersiveMode && 防全知拦截备注.length" class="bf-chip bf-chip-late">防全知 {{ 防全知拦截备注.length }}</span>
           <span v-if="immersiveMode" class="bf-chip">沉浸已过滤隐私</span>
         </span>
       </summary>
       <div class="bf-diff-body">
-        <ul v-if="防全知拦截备注.length" class="bf-diff-guards">
+        <ul v-if="!immersiveMode && 防全知拦截备注.length" class="bf-diff-guards">
           <li v-for="(行, 序) in 防全知拦截备注" :key="'guard-' + 序">{{ 行 }}</li>
         </ul>
         <ul v-if="可见Diff列表.length" class="bf-diff-list">
@@ -239,6 +240,7 @@ import { 读取台账 } from './事务台账';
 import { 事实档案 } from './一致性面板';
 import { 是恋爱对象, 是休眠, 是自动休眠 } from './卡字段';
 import { 渲染立场_面板 } from './立场规则';
+import { toastSuccess } from './toast';
 
 const {
   npcList, newNpcName, openAddDialog, autoTrackEnabled, data, removeNpc, openNpc,
@@ -269,8 +271,18 @@ const 可见Diff列表 = computed(() =>
       ...人,
       变更项: immersiveMode.value ? 人.变更项.filter(项 => !项.隐私) : 人.变更项,
     }))
-    .filter(人 => 人.新增 || 人.变更项.length > 0),
+    .filter(人 => 人.变更项.length > 0),
 );
+async function 写进输入框(项: { 名: string; 理由: string }) {
+  const 文本 = `【引子】${项.名}：${项.理由}`.replace(/\p{Cc}+/gu, ' ').trim();
+  const 安全 = 文本.replace(/\\/g, '\\\\').replace(/\|/g, '\\|').replace(/\{(?=\{)/g, '{ ').replace(/\}(?=\})/g, '} ');
+  const g = globalThis as Record<string, any>;
+  const slash: ((c: string) => Promise<unknown>) | undefined = g.triggerSlash ?? g.TavernHelper?.triggerSlash ?? g.parent?.TavernHelper?.triggerSlash;
+  try {
+    if (typeof slash === 'function') { await slash(`/setinput ${安全}`); toastSuccess('已写入输入框'); return; }
+  } catch { /* 回退剪贴板 */ }
+  try { if (navigator.clipboard?.writeText) { await navigator.clipboard.writeText(文本); toastSuccess('已复制到剪贴板'); } } catch { /* 静默 */ }
+}
 const 格式化时刻 = (ts: number): string => {
   if (!ts) return '';
   const d = new Date(ts);

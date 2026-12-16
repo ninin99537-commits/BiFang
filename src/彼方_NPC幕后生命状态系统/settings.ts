@@ -282,4 +282,3 @@ function isDecisionApiActive(settings: any): boolean {
 
 export { Settings, getSettings, invalidateReadCache, isPhysioSubApiActive, isDecisionApiActive, useSettingsStore, 世界书写入目标表, 提示条模式列表, 防全知处置表 };
 export type { 设置宿主, 世界书写入目标, 防全知处置 };
-

@@ -75,7 +75,7 @@ async function updateNpcStates(host: Host, force = false) {
                 messages, 预填充: settings.更新.预填充, 现有卡: data.NPC ?? {}, 名单: data.名单 ?? [], 玩家名: playerName,
                 自动建档: settings.更新.自动建档 !== false, 生理监测: 生理走副接口 ? false : settings.更新.生理监测,
                 signal: abortSignal, 最多尝试: (settings.更新.重试次数 ?? 2) + 1,
-                发请求: (msgs, opts) => { 检查有效(); return chatCompletion(host, msgs, opts); },
+                发请求: (msgs, opts) => { 检查有效(); return chatCompletion(host, msgs, { ...opts, timeoutMs: 180_000 }); },
                 记日志: partial => { if (!已切聊天()) debugStore.record(partial); },
                 报进度: 文字 => { updatingStore.message = 文字; },
                 记录请求统计: 统计 => { timing.请求 = 统计.请求耗时; timing.请求次数 = 统计.请求次数; },

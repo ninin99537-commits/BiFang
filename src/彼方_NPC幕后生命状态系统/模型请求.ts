@@ -1,5 +1,5 @@
 import { parse as parseJson5 } from 'json5';
-import { 建档必填字段, 每次必返字段, 允许AI清空字段, 值形态表, 顶层保留键 } from './卡字段';
+import { 建档必填字段, 每次必返字段, 允许AI清空字段, 值形态表, 顶层保留键, CARD_FIELDS } from './卡字段';
 import { PHYSIO_FIELDS } from './生理规则';
 import { parseStoryTime } from './剧情时间';
 import { 去信封 } from '../共用/去信封';
@@ -17,7 +17,7 @@ function 括号诊断(text: string): string {
     return `诊断: '{' ${左} / '}' ${右} / '"' ${引号}${判}`;
 }
 function 像彼方载荷(text: string) {
-    return PAYLOAD_KEYS.some(k => text.includes(`"${k}"`) || text.includes(`'${k}'`));
+    return PAYLOAD_KEYS.some(k => text.includes(`"${k}"`) || text.includes(`'${k}'`) || text.includes(`${k}:`));
 }
 function 剥离思考标签(text: string): string {
     const s = String(text ?? '').replace(/<think\b[^>]*>[\s\S]*?<\/think>/gi, '');
@@ -133,7 +133,7 @@ export function 认出NPC(parsed: unknown): Array<{ 名: string; 卡: Record<str
     const 顶层 = parsed as Record<string, any>;
     const 新格式 = typeof 顶层['NPC'] === 'object' && 顶层['NPC'] !== null && !Array.isArray(顶层['NPC']);
     for (const [名, 卡] of Object.entries((新格式 ? 顶层['NPC'] : 顶层) as Record<string, any>)) {
-        if (!新格式 && (isReservedTopLevelKey(名) || 名 === '在场NPC')) continue;
+        if (!新格式 && (isReservedTopLevelKey(名) || 名 === '在场NPC' || CARD_FIELDS.includes(名))) continue;
         if (卡 && typeof 卡 === 'object' && !Array.isArray(卡)) 结果.push({ 名, 卡 });
     }
     if (Array.isArray(顶层['在场NPC'])) {
@@ -154,6 +154,7 @@ export function 认出NPC(parsed: unknown): Array<{ 名: string; 卡: Record<str
 function validateParsedFormat(parsed: unknown, existingCards: Record<string, any> = {}, skipCheckNames: Set<string> | null = null, 生理开 = false) {
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed))
         throw Error('AI 返回的 JSON 结构不符合预期(顶层不是对象)');
+    if (Array.isArray((parsed as Record<string, any>)['NPC'])) throw Error('"NPC" 必须是对象映射(名字→状态卡), 不能是数组');
     const storyTime = (parsed as Record<string, any>)['剧情时间'];
     if (storyTime && typeof storyTime === 'object' && !Array.isArray(storyTime)) {
         const bad = ['开始', '结束'].flatMap(k => {
@@ -173,7 +174,7 @@ function validateParsedFormat(parsed: unknown, existingCards: Record<string, any
         const requiredFields = isNew ? REQUIRED_CARD_FIELDS : CORE_CARD_FIELDS;
         const missingNormal = requiredFields.filter(f => {
             const v = card?.[f];
-            if (值形态表[f] === '台账数组') return !Array.isArray(v) && !(typeof v === 'string' && v.trim());
+            if (值形态表[f] === '台账数组') return !Array.isArray(v);
             return typeof v !== 'string' || (!允许AI清空字段.includes(f) && !v.trim());
         });
         if (missingNormal.length > 0)
@@ -214,6 +215,7 @@ async function 请求并校验(params: 请求参数): Promise<{ parsed: any; 请
             return parsed;
         },
         名字: '彼方', 结构失败标签: '更新失败', 中断文案: '用户已中断本次更新',
+        判断错误: (error, 阶段) => /输出被截断|finish_reason\s*=\s*length/.test(error.message ?? '') ? '致命' : (阶段 === '请求' ? '接口' : '反馈'),
         取重试理由: (error) => /JSON|解析/.test(error.message ?? '') ? 'AI 返回的 JSON 不完整' : 'AI 返回格式不符合要求',
     });
 }

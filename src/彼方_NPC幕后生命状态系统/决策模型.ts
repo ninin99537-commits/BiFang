@@ -22,7 +22,7 @@ export const 防全知审查字段 = [
     '身份锚点',
     '生活状态',
     '言行习惯',
-    '恋爱态度',
+    '恋爱态度', '暗线账本', '异常痕迹', '资源/筹码',
 ] as const;
 
 export type 防全知审查字段名 = (typeof 防全知审查字段)[number];
@@ -479,17 +479,17 @@ export async function 执行前置决策路由(params: {
     ].join('\n');
 
     const questions = {
-        时间跨度: {
+        time_span: {
             type: 'choice',
             instructions: '判断【本轮正文回复】隐含或明示的剧情时间推进跨度（相比上次剧情时间或本轮开头）。',
             criteria: {
-                无: '几乎没有时间推进，或无法判断任何时间流逝',
-                短: '几分钟到约 2 小时以内（同一场景或相邻短时段）',
-                中: '约 2 小时到 3 天以内（跨时段、睡了一觉、次日或隔天）',
-                长: '3 天以上（数日、数周、数月或更长时间跳跃）',
+                none: '几乎没有时间推进，或无法判断任何时间流逝',
+                short: '几分钟到约 2 小时以内（同一场景或相邻短时段）',
+                medium: '约 2 小时到 3 天以内（跨时段、睡了一觉、次日或隔天）',
+                long: '3 天以上（数日、数周、数月或更长时间跳跃）',
             },
         },
-        含性行为或生理转折: {
+        physio_event: {
             type: 'noul',
             instructions: '判断【本轮正文回复】是否明确描写了性行为/亲密体液接触，或女性生理转折（如验孕/怀疑怀孕/确认怀孕/流产/分娩/断奶/初潮/停经/更换持续避孕措施）。',
             criteria: {
@@ -497,7 +497,7 @@ export async function 执行前置决策路由(params: {
                 false_description: '正文仅为普通对话、日常、战斗或非性亲密互动，无上述性行为或生理转折',
             },
         },
-        有新重要角色出场: {
+        new_major_npc: {
             type: 'noul',
             instructions: '判断【本轮正文回复】中是否出现不在【已追踪NPC】名单内、且带有明确姓名并实际出场互动的新重要角色（排除一次性路人/店员）。',
             criteria: {
@@ -505,7 +505,7 @@ export async function 执行前置决策路由(params: {
                 false_description: '没有新的具名重要角色出场，或只出现了已追踪角色与一次性功能路人',
             },
         },
-        有新承诺: {
+        new_promise: {
             type: 'noul',
             instructions: '判断【本轮正文回复】中是否产生了新的明确约定、承诺、委托或待办事项。',
             criteria: {
@@ -513,7 +513,7 @@ export async function 执行前置决策路由(params: {
                 false_description: '没有产生新的明确约定或待办承诺',
             },
         },
-        有角色死亡: {
+        character_death: {
             type: 'noul',
             instructions: '判断【本轮正文回复】中是否明确确认有已命名角色死亡（仅昏迷、重伤或失联不算）。',
             criteria: {
@@ -532,14 +532,18 @@ export async function 执行前置决策路由(params: {
     });
     if (!res) return null;
 
-    const aSpan = res.answers['时间跨度'];
-    const aPhysio = res.answers['含性行为或生理转折'];
-    const aNewNpc = res.answers['有新重要角色出场'];
-    const aPromise = res.answers['有新承诺'];
-    const aDeath = res.answers['有角色死亡'];
+    const aSpan = res.answers['time_span'];
+    const aPhysio = res.answers['physio_event'];
+    const aNewNpc = res.answers['new_major_npc'];
+    const aPromise = res.answers['new_promise'];
+    const aDeath = res.answers['character_death'];
 
+    const 跨度映射: Record<string, '短' | '中' | '长' | '无'> = {
+        short: '短', medium: '中', long: '长', none: '无',
+        短: '短', 中: '中', 长: '长', 无: '无',
+    };
     const rawTier = String(aSpan?.choice ?? '').trim();
-    const spanTier: '短' | '中' | '长' | '无' = rawTier === '短' || rawTier === '中' || rawTier === '长' ? rawTier : '无';
+    const spanTier: '短' | '中' | '长' | '无' = 跨度映射[rawTier] ?? '无';
     const spanConf = typeof aSpan?.confidence === 'number' ? aSpan.confidence : 0;
 
     const toNoul = (ans?: 决策答案项) => {
@@ -611,7 +615,7 @@ export function 格式化前置路由摘要(结果: 前置决策结果 | null): 
 
 export function 格式化防全知质检摘要(结果: 防全知质检结果 | null, 处置: '自动回退' | '仅告警'): string {
     if (!结果) return '防全知质检：未生效（已静默降级，详见下方运行记录）';
-    if (结果.审查数 === 0) return '防全知质检 · 无需审查（本轮无未在场已有 NPC 变更字段）';
+    if (结果.审查数 === 0) return '防全知质检 · 无需审查（本轮无已有活跃 NPC 变更字段）';
     const 头 = `防全知质检 · ${结果.使用密钥掩码 || '(默认)'} · ${结果.耗时ms}ms · 审查 ${结果.审查数} 项`;
     if (结果.命中.length === 0) return `${头} · 全部通过`;
     const 明细 = 结果.命中.map(h => `${h.npc}.${h.field}(${Math.round(h.概率 * 100)}%)`).join('、');
@@ -656,6 +660,7 @@ export async function 执行后置防全知质检(params: {
     type 待审项 = {
         key: string;
         npc: string;
+        在场: boolean;
         field: 防全知审查字段名;
         oldValue: unknown;
         newValue: unknown;
@@ -673,7 +678,6 @@ export async function 执行后置防全知质检(params: {
             同场集.has(npc)
             || 拆别名(oldCard['曾用名']).some(a => 同场集.has(a))
             || 拆别名(newCard['曾用名']).some(a => 同场集.has(a));
-        if (在场) continue;
 
         for (const field of 防全知审查字段) {
             const oldText = 字段转对比文本(oldCard[field]);
@@ -682,6 +686,7 @@ export async function 执行后置防全知质检(params: {
             待审列表.push({
                 key: `q_${待审列表.length}`,
                 npc,
+                在场,
                 field,
                 oldValue: oldCard[field],
                 newValue: newCard[field],
@@ -692,35 +697,44 @@ export async function 执行后置防全知质检(params: {
     }
 
     if (待审列表.length === 0) {
-        console.info('[彼方·决策模型] 防全知质检跳过：本轮无未在场已有 NPC 字段变化');
+        console.info('[彼方·决策模型] 防全知质检跳过：本轮无已有活跃 NPC 字段变化');
         return { 审查数: 0, 命中: [], 耗时ms: 0 };
     }
 
     const 变更明细 = 待审列表
         .map(item => {
             const 变更值 = 提取变更展示(item.field, item.oldText, item.newText);
-            return `[${item.key}] NPC「${item.npc}」字段「${item.field}」\n  旧值: ${item.oldText || '(空)'}\n  新值: ${变更值}`;
+            return `[${item.key}] ${item.在场 ? '正文提及/可能在场' : '未在场幕后'} NPC「${item.npc}」字段「${item.field}」\n  旧值: ${item.oldText || '(空)'}\n  新值: ${变更值}`;
         })
         .join('\n');
 
     const inputParts = [
-        `【本轮最新正文（以下幕后NPC未在场）】\n${String(params.reply ?? '').trim()}`,
+        `【本轮最新正文】\n${String(params.reply ?? '').trim()}`,
     ];
     if (String(params.playerContext ?? '').trim()) {
-        inputParts.push(`【本轮玩家输入（幕后NPC不可见）】\n${String(params.playerContext).trim()}`);
+        inputParts.push(`【本轮玩家输入（其中未说出口的心理活动与不可见动作对在场角色同样不可见；幕后角色对整段输入完全不可见）】\n${String(params.playerContext).trim()}`);
     }
-    inputParts.push(`【待审查的未在场NPC变更字段】\n${变更明细}`);
+    inputParts.push(`【待审查的 NPC 变更字段】\n${变更明细}`);
 
     const questions: Record<string, any> = {};
     for (const item of 待审列表) {
-        questions[item.key] = {
-            type: 'noul',
-            instructions: `审查 [${item.key}] 中未在场幕后 NPC「${item.npc}」的变更字段「${item.field}」是否违反防全知原则（无合理渠道却知晓本轮正文或玩家输入中的现场事件）。`,
-            criteria: {
-                true_description: '变更后的字段泄露了本轮正文或玩家输入中的事件/地点/状态/人物动向，且正文未明确写出任何告知渠道或远端联络',
-                false_description: '变更后的字段属于该 NPC 自身独立生活流/作息推进/旧卡固有信息延续，或正文中明确写了他人转述/通讯告知/由该 NPC 自己发起的远端联络',
-            },
-        };
+        questions[item.key] = item.在场
+            ? {
+                type: 'noul',
+                instructions: `审查 [${item.key}] 中正文提及/可能在场 NPC「${item.npc}」的变更字段「${item.field}」是否违反防全知原则：① 仅在正文中被别人顺口提起名字而本人未在场却知晓现场事件；② 对玩家未说出口的心理独白/隐藏行动进行读心，或提前知晓到场前/离场后/隔室里发生且无人告知的事；③ 将该 NPC 自己的「藏起来的打算」/暗线未公开内容泄进会注入主 AI 的公开可见字段。`,
+                criteria: {
+                    true_description: '存在以下任一违规：只是被别人提起名字并非真的在场却知晓现场事件；对玩家内心独白/未告知的私下动作/到场前或隔室事件出现读心或全知表现；把本该隐藏的暗线秘密泄进注入主 AI 的公开字段',
+                    false_description: '该 NPC 实际在场亲眼所见、亲耳所闻、直接参与对话或被明确告知的公开内容，或其合理的情绪反应与生活推进',
+                },
+            }
+            : {
+                type: 'noul',
+                instructions: `审查 [${item.key}] 中未在场幕后 NPC「${item.npc}」的变更字段「${item.field}」是否违反防全知原则（无合理渠道却知晓本轮正文或玩家输入中的现场事件），或把该 NPC 的暗线账本/藏起来的打算中未公开的内容抄进了会注入主 AI 的可见字段（心事/当前目标/人际关系/近期关键事件/异常痕迹/资源筹码等）。`,
+                criteria: {
+                    true_description: '变更后的字段泄露了本轮正文或玩家输入中的事件/地点/状态/人物动向且正文未明确写出任何告知渠道或远端联络；或者泄露了暗线账本/藏起来的打算里未公开的内容（本应隐藏却写进了会注入主 AI 的字段）',
+                    false_description: '变更后的字段属于该 NPC 自身独立生活流/作息推进/旧卡固有信息延续，或正文中明确写了他人转述/通讯告知/由该 NPC 自己发起的远端联络',
+                },
+            };
     }
 
     const res = await 调用决策接口({
@@ -753,7 +767,7 @@ export async function 执行后置防全知质检(params: {
     }
 
     if (命中.length === 0) {
-        console.info(`[彼方·决策模型] 防全知质检通过 (${res.使用密钥掩码}, ${res.耗时ms}ms)：审查 ${待审列表.length} 项未在场变更，未发现越界`);
+        console.info(`[彼方·决策模型] 防全知质检通过 (${res.使用密钥掩码}, ${res.耗时ms}ms)：审查 ${待审列表.length} 项变更，未发现越界`);
     }
 
     return {

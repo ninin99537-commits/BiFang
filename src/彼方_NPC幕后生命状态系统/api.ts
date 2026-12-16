@@ -3,6 +3,7 @@ import type { Host } from './host';
 
 type 接口宿主 = Pick<Host, 'model' | 'vars'>;
 const 直连超时 = 300_000;
+const 截断错误文案 = '输出被截断(finish_reason=length): 已达「最大输出Token」上限，请调大最大输出Token或精简追踪名单；本轮不自动重试';
 
 function normalizeBaseUrl(url: string) {
     const raw = (url ?? '').trim();
@@ -166,12 +167,14 @@ async function 直连请求(host: 接口宿主, base: string, cfg: ReturnType<ty
         if (cfg.流式) {
             if (!response.body) throw Error('接口不支持流式响应(body 为空), 请关闭「流式输出」后重试');
             const reader = response.body.getReader(), decoder = new TextDecoder();
-            let content = '', reasoning = '', buffer = '';
+            let content = '', reasoning = '', buffer = '', 结束原因 = '';
             const 处理事件 = (事件文本: string) => {
                 const 载荷 = 事件文本.split(/\r?\n/).filter(l => l.startsWith('data:')).map(l => l.slice(5).replace(/^ /, '')).join('\n').trim();
                 if (!载荷 || 载荷 === '[DONE]') return;
                 try {
-                    const delta = JSON.parse(载荷)?.choices?.[0]?.delta ?? {};
+                    const choice = JSON.parse(载荷)?.choices?.[0];
+                    if (typeof choice?.finish_reason === 'string' && choice.finish_reason) 结束原因 = choice.finish_reason;
+                    const delta = choice?.delta ?? {};
                     if (typeof delta.content === 'string') content += delta.content;
                     if (typeof delta.reasoning_content === 'string') reasoning += delta.reasoning_content;
                 } catch { /* 忽略非完整 SSE 分片 */ }
@@ -187,6 +190,7 @@ async function 直连请求(host: 接口宿主, base: string, cfg: ReturnType<ty
                 buffer += decoder.decode();
                 if (buffer.trim()) 处理事件(buffer);
             } catch (error) { return 翻译中断(error); }
+            if (结束原因 === 'length') throw Error(截断错误文案);
             if (!content) throw Error(reasoning.length > 0
                 ? `响应中没有找到有效的正文内容。模型只返回了推理内容(${reasoning.length}字)而没有正文, 通常是「最大输出Token」被推理占满, 请调大最大输出Token。`
                 : `响应中没有找到有效的正文内容(${requestContext(host, options)})。请检查模型名是否正确、是否支持当前参数。`);
@@ -194,6 +198,7 @@ async function 直连请求(host: 接口宿主, base: string, cfg: ReturnType<ty
         }
         const data = await response.json();
         if (data?.error) { const msg = typeof data.error === 'string' ? data.error : (data.error?.message ?? JSON.stringify(data.error)); throw Error(`接口返回错误: ${String(msg).slice(0, 300)}${policyBlockHint(String(msg))}`); }
+        if (data?.choices?.[0]?.finish_reason === 'length') throw Error(截断错误文案);
         const content = extractTextContent(data?.choices?.[0]);
         if (!content) throw Error(`响应中没有找到有效的正文内容。${describeEmptyContent(data?.choices?.[0], data)}`);
         return content;

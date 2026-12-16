@@ -140,10 +140,10 @@
         <template v-for="组 in 展示侧记分组" :key="组.key">
           <h4 class="bf-notes-group">{{ 组.标题 }}</h4>
           <dl class="bf-notes-grid">
-            <div v-for="field in 组.字段" :key="field" class="bf-note" :class="{ 'is-wide': 列表字段.includes(field), 'is-secret': !editingNpc && field === '藏起来的打算', 'is-timeline': !editingNpc && field === '近期关键事件', 'is-rel': !editingNpc && field === '人际关系', 'is-know': !editingNpc && field === '知情' }">
+            <div v-for="field in 组.字段" :key="field" class="bf-note" :class="{ 'is-wide': 列表字段.includes(field), 'is-secret': !editingNpc && (field === '藏起来的打算' || field === '暗线账本'), 'is-timeline': !editingNpc && field === '近期关键事件', 'is-rel': !editingNpc && field === '人际关系', 'is-know': !editingNpc && field === '知情' }">
               <dt v-if="editingNpc || field !== '往事'" :title="字段说明表[field] || field">
-                <PhEyeSlash v-if="!editingNpc && field === '藏起来的打算'" :size="12" weight="regular" aria-hidden="true" /><span>{{ field }}</span>
-                <span v-if="!editingNpc && field === '藏起来的打算'" class="bf-chip bf-chip-secret">仅幕后可见 · 不注入主 AI</span>
+                <PhEyeSlash v-if="!editingNpc && (field === '藏起来的打算' || field === '暗线账本')" :size="12" weight="regular" aria-hidden="true" /><span>{{ field }}</span>
+                <span v-if="!editingNpc && (field === '藏起来的打算' || field === '暗线账本')" class="bf-chip bf-chip-secret">仅幕后可见 · 不注入主 AI</span>
               </dt>
               <dd>
                 <template v-if="editingNpc && 字段控件表[field]">
@@ -186,8 +186,8 @@
                     <li v-for="(条, 序) in 列表项(field)" :key="序"><span class="bf-past-who">{{ 拆往事条目(条).对象 }}</span><span class="bf-past-date">{{ 拆往事条目(条).日期 }}</span><span class="bf-past-text">{{ 拆往事条目(条).正文 }}</span></li>
                   </ul>
                 </details>
-                <div v-else-if="immersiveMode && field === '藏起来的打算' && !临时看秘密" class="bf-secret-mask">
-                  <button type="button" class="bf-text-btn" @click="临时看秘密 = true">（沉浸模式已隐藏秘密打算，点击临时查看）</button>
+                <div v-else-if="immersiveMode && (field === '藏起来的打算' || field === '暗线账本') && !临时看秘密" class="bf-secret-mask">
+                  <button type="button" class="bf-text-btn" @click="临时看秘密 = true">（沉浸模式已隐藏秘密内容，点击临时查看）</button>
                 </div>
                 <div v-else-if="immersiveMode && field === '知情' && !临时看知情" class="bf-secret-mask">
                   <button type="button" class="bf-text-btn" @click="临时看知情 = true">（已遮罩知情账本，点击临时查看）</button>
@@ -204,7 +204,7 @@
                   </li>
                 </ul>
                 <template v-else>{{ cleanText(selectedNpcCard[field]) }}</template>
-                <button v-if="!editingNpc && immersiveMode && field === '藏起来的打算' && 临时看秘密" type="button" class="bf-text-btn bf-mask-rehide" @click="临时看秘密 = false">重新遮罩</button>
+                <button v-if="!editingNpc && immersiveMode && (field === '藏起来的打算' || field === '暗线账本') && 临时看秘密" type="button" class="bf-text-btn bf-mask-rehide" @click="临时看秘密 = false">重新遮罩</button>
                 <button v-if="!editingNpc && immersiveMode && field === '知情' && 临时看知情" type="button" class="bf-text-btn bf-mask-rehide" @click="临时看知情 = false">重新遮罩</button>
               </dd>
             </div>

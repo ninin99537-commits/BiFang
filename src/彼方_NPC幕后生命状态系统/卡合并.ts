@@ -1,5 +1,5 @@
 // 彼方 · 卡合并：按 卡字段.ts 的合并方式把新值合入旧卡，并执行清理/判定钩子。
-import { CARD_FIELDS, 字段分组表, 废弃键, 改名字段, 合并方式表, 不进快照的键, 上限条数表, 条目校验表, 挤出归档字段, 待归档键, 待归档上限, 此前动向键, 动向时间键, 此前动向上限, 已锁字段, 补日期字段, 是恋爱对象, 是休眠, 允许AI清空字段, 主动交汇键, 事件结算键 } from './卡字段';
+import { CARD_FIELDS, 字段分组表, 废弃键, 改名字段, 合并方式表, 值形态表, 不进快照的键, 上限条数表, 条目校验表, 挤出归档字段, 待归档键, 待归档上限, 此前动向键, 动向时间键, 此前动向上限, 已锁字段, 补日期字段, 是恋爱对象, 是休眠, 允许AI清空字段, 主动交汇键, 事件结算键 } from './卡字段';
 import { 解析知情条目 } from './知情';
 import type { NpcStateCard } from './卡字段';
 import { RACE_SCALE_FIELDS, normalizeRaceScale, 一致化生理 } from './生理规则';
@@ -279,6 +279,8 @@ function 合并往事(旧值: unknown, 新值: string, 写入: 写入语义, 上
     return (上限 && 结果.length > 上限 ? 结果.slice(0, 上限) : 结果).join('；');
 }
 
+const 字段字符上限: Record<string, number> = { 暗线账本: 600, 异常痕迹: 160, '资源/筹码': 240 };
+
 function 按方式合(名: string, 旧值: unknown, 新值: unknown, 语境: 合并语境, 诊断?: 台账诊断): unknown {
     switch (合并方式表[名]) {
         case '追加':
@@ -314,7 +316,7 @@ function 按方式合(名: string, 旧值: unknown, 新值: unknown, 语境: 合
                 文本 = 过滤后;
             }
             const 上限 = 上限条数表[名];
-            return 上限 ? 截断条目(文本, 上限) : 文本;
+            return 上限 ? 截断条目(文本, 上限) : 文本.slice(0, 字段字符上限[名]);
         }
     }
 }
@@ -369,6 +371,7 @@ export function 合并(
     for (const 名 of 字段们) {
         if ((生理关 && 生理字段.has(名)) || (恋爱关 && 恋爱字段.has(名))) { 丢弃.push(名); continue; }
         const 新值 = 条目补日期(名, 迁过的新卡?.[名], 语境);
+        if (语境.写入 === '增量' && 新值 !== undefined && 新值 !== null && (值形态表[名] === '台账数组' ? !Array.isArray(新值) : typeof 新值 !== 'string')) continue;
         if (锁住.has(名)) {
             if (新值 !== undefined && 新值 !== null && 非空串(新值) && 非空串(新值) !== 非空串(merged[名])) 锁拦下.push(名);
             continue;

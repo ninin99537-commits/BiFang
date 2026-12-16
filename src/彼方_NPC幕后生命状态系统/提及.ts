@@ -90,7 +90,7 @@ export function 自动唤醒休眠NPC(NPC: Record<string, any>, 正文: string):
 
 export type 自动休眠选项 = { 剧情时间?: string; 阈值天数?: number; 跳过名?: ReadonlySet<string> };
 
-/** 自动沉寂休眠：豁免恋爱对象/进行中事项/已休眠/跳过名，高亲密立场阈值翻倍，可选双阈值天数 */
+/** 自动沉寂休眠：豁免恋爱对象/进行中事项/有暗线账本/已休眠/跳过名，高亲密立场阈值翻倍，可选双阈值天数 */
 export function 自动沉寂休眠NPC(
     NPC: Record<string, any>,
     锚点楼层: number,
@@ -117,7 +117,7 @@ export function 自动沉寂休眠NPC(
             const 间隔天 = 日差(今天, 上次提及日);
             if (间隔天 === null || 间隔天 < 阈值天数 * 倍数) continue;
         }
-        if (读取台账(卡['未完成事项']).some(项 => 项.状态 === '进行中')) continue;
+        if (读取台账(卡['未完成事项']).some(项 => 项.状态 === '进行中') || String(卡['暗线账本'] ?? '').trim()) continue;
         const 新卡 = { ...卡, [休眠键]: '自动' };
         清理休眠台账(新卡);
         出[名] = 新卡;

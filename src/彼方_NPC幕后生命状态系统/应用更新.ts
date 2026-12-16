@@ -64,8 +64,10 @@ function applyUpdate(data: 彼方数据, parsed: Record<string, any> | null, pla
     const newData: 彼方数据 = { ...data, 名单: [...data.名单], NPC: _.cloneDeep(data.NPC), 统计: { ...data.统计 } };
     const 摘要: 更新摘要 = { 更新: [], 移除: [], 已故: [], 跳过: [], 未回票: {} };
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return { 数据: newData, 摘要 };
-    const storyTimeText = parseStoryTimeRange(parsed['剧情时间']).text;
-    if (storyTimeText) newData.剧情时间 = storyTimeText;
+    const 新区间 = parseStoryTimeRange(parsed['剧情时间']), 旧区间 = parseStoryTimeRange(data.剧情时间);
+    let storyTimeText = 新区间.text;
+    if (storyTimeText && (新区间.endTs !== null || 旧区间.endTs === null)) newData.剧情时间 = storyTimeText;
+    else if (storyTimeText) { console.warn(`[彼方] 本轮剧情时间无法解析("${storyTimeText.slice(0, 40)}"), 已保留旧时间基准: ${String(data.剧情时间 ?? '').slice(0, 40)}`); storyTimeText = String(data.剧情时间 ?? ''); }
     else console.warn('[彼方] AI 输出缺少"剧情时间": 本轮跳过跨度补写(无时间基准), 生理周期推进沿用旧基准');
     const isTrackedNpc = (name: string) => newData.名单.includes(name) || !!newData.NPC[name], 同场集 = new Set(inSceneHint);
     const skippedNewNpcs: string[] = [], updatedNames: string[] = [];
@@ -114,7 +116,7 @@ function applyUpdate(data: 彼方数据, parsed: Record<string, any> | null, pla
         else if (合并后?.['未完成事项变动'] !== undefined) delete 合并后['未完成事项变动'];
         return 合并后;
     };
-    const removedNpcs = Array.isArray(parsed['移除NPC']) ? parsed['移除NPC'].map(String).filter(Boolean) : [];
+    const removedNpcs = Array.isArray(parsed['移除NPC']) ? parsed['移除NPC'].map(String).filter(Boolean).filter((n: string) => newData.名单.includes(n)) : [];
     const removedSet = new Set(removedNpcs), deceasedEntries = 归一已故NPC(parsed['已故NPC']);
     const deceasedSet = new Set(deceasedEntries.map(e => e.名));
     // 阶段 1：主角剔除、autoTrack、防诈尸与改名迁移
