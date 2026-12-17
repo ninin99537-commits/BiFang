@@ -195,6 +195,15 @@ function loadSettings(host: 设置宿主): 设置 {
             return migrated;
         }
     } catch (error) { console.warn('[彼方] 读取本地设置失败:', error); }
+    try {
+        const old = host.vars.get({ type: 'script', script_id: host.vars.scriptId() });
+        if (isObj(old)) {
+            const migrated = Settings.parse(migrateSettings(old));
+            首次落盘(host, migrated);
+            host.vars.update(() => ({}), { type: 'script' });
+            return migrated;
+        }
+    } catch (error) { console.warn('[彼方] 迁移旧设置失败:', error); }
     return Settings.parse({});
 }
 

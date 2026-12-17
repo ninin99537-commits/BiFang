@@ -243,7 +243,6 @@ import { 事实档案 } from './一致性面板';
 import { 是恋爱对象, 是休眠, 是自动休眠, 是已故 } from './卡字段';
 import { 渲染立场_面板 } from './立场规则';
 import { toastSuccess } from './toast';
-import { 执行斜杠命令 } from './host';
 
 const {
   npcList, newNpcName, openAddDialog, autoTrackEnabled, data, removeNpc, openNpc,
@@ -279,8 +278,10 @@ const 可见Diff列表 = computed(() =>
 async function 写进输入框(项: { 名: string; 理由: string }) {
   const 文本 = `【引子】${项.名}：${项.理由}`.replace(/\p{Cc}+/gu, ' ').trim();
   const 安全 = 文本.replace(/\\/g, '\\\\').replace(/\|/g, '\\|').replace(/\{(?=\{)/g, '{ ').replace(/\}(?=\})/g, '} ');
+  const g = globalThis as Record<string, any>;
+  const slash: ((c: string) => Promise<unknown>) | undefined = g.triggerSlash ?? g.TavernHelper?.triggerSlash ?? g.parent?.TavernHelper?.triggerSlash;
   try {
-    if (await 执行斜杠命令(`/setinput ${安全}`)) { toastSuccess('已写入输入框'); return; }
+    if (typeof slash === 'function') { await slash(`/setinput ${安全}`); toastSuccess('已写入输入框'); return; }
   } catch { /* 回退剪贴板 */ }
   try { if (navigator.clipboard?.writeText) { await navigator.clipboard.writeText(文本); toastSuccess('已复制到剪贴板'); } } catch { /* 静默 */ }
 }

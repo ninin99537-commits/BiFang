@@ -250,7 +250,6 @@ import { 是休眠, 死亡原因键, 死亡时间键, 主动交汇键, 已照面
 import { 计算年龄与生日 } from './出生日期';
 import { 渲染立场_面板, 立场档名们, 立场档键, 立场是负端档, 立场衰减起算天数 } from './立场规则';
 import { toastSuccess } from './toast';
-import { 执行斜杠命令 } from './host';
 
 const {
   npcEntries, autoTrackEnabled, selectedNpc, selectedNpcCard, data, 头像色号,
@@ -341,8 +340,10 @@ async function 写进输入框() {
   }
   const 文本 = `【引子】${名}：${理由}`.replace(/\p{Cc}+/gu, ' ').trim();
   const 安全 = 文本.replace(/\\/g, '\\\\').replace(/\|/g, '\\|').replace(/\{(?=\{)/g, '{ ').replace(/\}(?=\})/g, '} ');
+  const g = globalThis as Record<string, any>;
+  const slash: ((c: string) => Promise<unknown>) | undefined = g.triggerSlash ?? g.TavernHelper?.triggerSlash ?? g.parent?.TavernHelper?.triggerSlash;
   try {
-    if (await 执行斜杠命令(`/setinput ${安全}`)) { toastSuccess('已写入输入框'); return; }
+    if (typeof slash === 'function') { await slash(`/setinput ${安全}`); toastSuccess('已写入输入框'); return; }
   } catch { /* 回退剪贴板 */ }
   try { if (navigator.clipboard?.writeText) { await navigator.clipboard.writeText(文本); toastSuccess('已复制到剪贴板'); } } catch { /* 静默 */ }
 }
