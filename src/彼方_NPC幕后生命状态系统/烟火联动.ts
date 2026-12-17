@@ -9,7 +9,7 @@ export const 保密联动上限 = 6;
 
 export interface 烟火保密关联条 {
     标题: string; 阶段: string; 地点?: string; 组织?: string; 代表人物?: string;
-    描述: string; 最近进展?: string; 关联人物: string[]; 仅组织命中?: string[];
+    描述: string; 最近进展?: string; 关联人物: string[]; 直接命中?: string[]; 仅组织命中?: string[];
 }
 export interface 烟火保密切片 { 楼层: number; 条目: 烟火保密关联条[]; }
 type 只读烟火宿主 = Pick<Host, 'vars' | 'chat'>;
@@ -71,6 +71,7 @@ export function 提取烟火保密切片(载荷: Record<string, any> | null | un
         候选.push({
             条: {
                 标题, 阶段, 描述: 描述 || 背景, 关联人物,
+                ...(直接命中.length > 0 ? { 直接命中 } : {}),
                 ...(地点 ? { 地点 } : {}), ...(组织 ? { 组织 } : {}), ...(代表人物 ? { 代表人物 } : {}),
                 ...(末步 ? { 最近进展: 末步 } : {}), ...(组织命中.length > 0 ? { 仅组织命中: 组织命中 } : {}),
             },

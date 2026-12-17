@@ -5,18 +5,18 @@ import { 名字出现, 上下文, 最近回复, 正文过滤, 时间提示, 补�
 import { 剧情跨度 } from './剧情时间';
 import { getPersonaTextForNpc, 创建本轮求值环境, 建世界书索引, 读取世界书段 } from './worldbook';
 import { 压缩记忆回溯 } from './记忆回溯';
-import { 是恋爱对象, 待归档键 } from './卡字段';
+import { 是恋爱对象, 待归档键, 是已故, 是自动休眠, 休眠键, 生理已检键 } from './卡字段';
 import { 立场值键, 立场待重判键 } from './立场规则';
 import { updateClearLayer, 读取快照序列 } from './快照';
 import { 从存储重读 } from './当前状态';
 import { 生成近期轨迹, 轨迹上限 } from './轨迹';
 import { toastWarning } from './toast';
-import { 确保周期长度 } from './生理规则';
+import { 确保周期长度, PHYSIO_FIELDS } from './生理规则';
 import { 卡视图, 播种回写, 是否触发归档 } from './卡视图';
 import { 待核对事务 } from './事务台账';
 import { 计算同地幕后分组, 计算远程传信候选 } from './空间与互动';
 import { 计算规模 } from './规模';
-import { 格式化烟火保密切片, 读取烟火保密切片 } from './烟火联动';
+import { 格式化烟火保密切片, 读取烟火保密切片, type 烟火保密切片 } from './烟火联动';
 import { 提及名字们, 自动唤醒休眠NPC, 自动沉寂休眠NPC } from './提及';
 
 type 取料参数 = { host: any; settings: any; force: any; timing: any; debugStore: any; signal?: AbortSignal; onAnchor?: (anchor: number) => void };
@@ -76,8 +76,7 @@ export async function 收集本轮输入(参数: 取料参数) {
     if (typeof 锚点楼层 === 'number') 参数.onAnchor?.(锚点楼层);
 
     const 唤醒结果 = 自动唤醒休眠NPC(data.NPC ?? {}, reply);
-    const 本轮唤醒名单 = 唤醒结果.唤醒;
-    const 本轮唤醒集合 = new Set(本轮唤醒名单);
+    let 本轮唤醒名单 = [...唤醒结果.唤醒];
     if (本轮唤醒名单.length > 0) {
         data = { ...data, NPC: 唤醒结果.NPC };
         console.info(`[彼方] 正文重新提及，已自动唤醒沉寂角色: ${本轮唤醒名单.join('、')}`);
@@ -98,8 +97,8 @@ export async function 收集本轮输入(参数: 取料参数) {
         }
     }
 
-    const tracked = 追踪NPC(host, settings, data);
-    const inSceneHint = tracked.filter((name: string) => 提及名字们(name, data.NPC?.[name]).some(n => 名字出现(reply, n)));
+    let tracked = 追踪NPC(host, settings, data);
+    let inSceneHint = tracked.filter((name: string) => 提及名字们(name, data.NPC?.[name]).some(n => 名字出现(reply, n)));
     const replyIds = new Set(recent.map(m => m.message_id));
     const rawContext = 上下文(host, 锚点楼层, filter, 1, replyIds, 清空生效 ? clearLayer : 0);
     const context = 压缩记忆回溯(rawContext);
@@ -127,14 +126,99 @@ export async function 收集本轮输入(参数: 取料参数) {
     if (recentTrace)
         console.info(`[彼方] 近期轨迹: 用 ${轨迹结果.用了快照数} 份快照, 写出 ${轨迹结果.写出条数} 条变化${轨迹结果.跳过形状不一致 ? `, 跳过 ${轨迹结果.跳过形状不一致} 个形状不一致字段` : ''}${轨迹结果.截掉清空层前 ? `, 清空层截掉 ${轨迹结果.截掉清空层前} 份` : ''}`);
 
-    const currentCards: Record<string, any> = {};
     const 生理走副接口 = isPhysioSubApiActive(settings);
+
+    // 决策前置路由：必须放在建卡/同地分组/人设拉取之前，才能让在场分类与语义唤醒参与本轮派生
+    let 决策路由: 前置决策结果 | null = null;
+    const 本轮决策摘要: string[] = [];
+    const 决策启用 = isDecisionApiActive(settings)
+        && (settings.决策?.前置路由 || (生理走副接口 && settings.决策?.生理门控));
+    if (决策启用) {
+        const decisionStart = Date.now();
+        const 原始追踪卡: Record<string, any> = {};
+        for (const name of tracked) {
+            if (data.NPC[name]) 原始追踪卡[name] = data.NPC[name];
+        }
+        const 休眠候选 = Object.entries(data.NPC ?? {})
+            .filter(([, 卡]) => 卡 && typeof 卡 === 'object' && 是自动休眠(卡 as any))
+            .sort((a, b) => Number((b[1] as any)?.['最后提及楼层'] ?? 0) - Number((a[1] as any)?.['最后提及楼层'] ?? 0))
+            .slice(0, 4)
+            .map(([名, 卡]) => ({
+                名,
+                线索: [String((卡 as any)['位置'] ?? '').trim(), String((卡 as any)['当前在做'] ?? '').trim()].filter(Boolean).join('；').slice(0, 80) || undefined,
+            }));
+        // 仅组织命中候选：用原始卡先预筛（不走卡视图），真正注入用的切片仍在人设拉取后按原口径重建
+        const 预切片 = settings.更新.联动烟火保密 !== false && Object.keys(data.NPC ?? {}).length > 0
+            ? 读取烟火保密切片(host, data.NPC ?? {}, 锚点楼层)
+            : null;
+        const 保密候选 = (预切片?.条目 ?? []).flatMap(项 => (项.仅组织命中 ?? []).map(名 => ({
+            名, 标题: 项.标题, 组织: 项.组织,
+            身份: [String((data.NPC[名] as any)?.['身份锚点'] ?? '').trim(), String((data.NPC[名] as any)?.['人设参考'] ?? '').trim()].filter(Boolean).join('；').slice(0, 100) || undefined,
+        }))).slice(0, 4);
+        决策路由 = await 执行前置决策路由({
+            settings, reply, currentStoryTime: data.剧情时间, tracked, inSceneHint,
+            currentCards: 原始追踪卡, storySpanResult: spanResult,
+            autoTrack: settings.更新.自动建档 !== false, 生理走副接口, 休眠候选, 保密候选, signal: 参数.signal,
+        });
+        timing.前置决策 = Date.now() - decisionStart;
+        本轮决策摘要.push(格式化前置路由摘要(决策路由));
+        if (决策路由?.跨度补强文本) {
+            storySpan = !spanResult ? 决策路由.跨度补强文本 : `${storySpan}；${决策路由.跨度补强文本}`;
+        }
+        // 在场三分类：高置信度的「仅提及 / 远端联络」不算现场在场；未判定者保持原字符串匹配口径
+        if (决策路由?.在场判定) {
+            inSceneHint = inSceneHint.filter((name: string) => {
+                const 判定 = 决策路由!.在场判定?.[name];
+                return 判定 !== '仅提及' && 判定 !== '远端联络';
+            });
+        }
+        // 语义唤醒：仅自动休眠可被唤醒；移除休眠键并刷新最后提及，避免当轮被自动沉寂立刻再睡回去
+        if (决策路由?.语义唤醒?.length) {
+            const 新NPC = { ...(data.NPC ?? {}) };
+            const 新增唤醒: string[] = [];
+            for (const 名 of 决策路由.语义唤醒) {
+                const 卡 = 新NPC[名];
+                if (!卡 || 是已故(卡) || !是自动休眠(卡)) continue;
+                const 新卡: Record<string, any> = {};
+                for (const [k, v] of Object.entries(卡)) {
+                    if (k === 休眠键 || k === '最后提及日期') continue;
+                    新卡[k] = v;
+                }
+                if (typeof 锚点楼层 === 'number' && Number.isFinite(锚点楼层)) 新卡['最后提及楼层'] = 锚点楼层;
+                新NPC[名] = 新卡;
+                本轮唤醒名单.push(名);
+                新增唤醒.push(名);
+            }
+            if (新增唤醒.length > 0) {
+                data = { ...data, NPC: 新NPC };
+                本轮唤醒名单 = [...new Set(本轮唤醒名单)];
+                tracked = 追踪NPC(host, settings, data);
+                console.info(`[彼方·决策模型] 语义唤醒休眠角色: ${新增唤醒.join('、')}`);
+                // 门控基于唤醒前的名单算出来；新唤醒角色若缺生理初始化，本轮不能跳过生理副接口
+                if (生理走副接口 && 决策路由.跳过生理副接口) {
+                    const 有未初始化 = 新增唤醒.some(名 => {
+                        const 卡 = 新NPC[名];
+                        if (!卡 || 是已故(卡)) return false;
+                        const 有生理 = PHYSIO_FIELDS.some(f => 卡[f] !== undefined && 卡[f] !== null && String(卡[f] ?? '').trim() !== '');
+                        const 已判 = String(卡[生理已检键] ?? '').trim();
+                        return !有生理 && 已判 !== '是' && 已判 !== '不适用';
+                    });
+                    if (有未初始化) {
+                        决策路由 = { ...决策路由, 跳过生理副接口: false, 跳过生理副接口原因: undefined };
+                        console.info(`[彼方·决策模型] 语义唤醒含未初始化生理角色，本轮改为调用生理副接口`);
+                    }
+                }
+            }
+        }
+    }
+
+    const currentCards: Record<string, any> = {};
     const 视图时间 = 跨度基准时刻 || data.剧情时间;
     for (const name of tracked) {
         const oldCard = data.NPC[name];
         if (!oldCard) continue;
         播种回写(oldCard, { 本轮剧情时刻: storyTimeHint, 生理开: settings.更新.生理监测, 确保周期长度 });
-        const 本轮未出场 = !inSceneHint.includes(name) && !本轮唤醒集合.has(name);
+        const 本轮未出场 = !inSceneHint.includes(name) && !本轮唤醒名单.includes(name);
         const 无待核对 = 待核对事务(oldCard['未完成事项'], 视图时间).length === 0;
         const 无待归档 = !(oldCard[待归档键] !== undefined && 是否触发归档(oldCard[待归档键], 视图时间));
         const 短跨度轻流转 = 本轮未出场 && spanResult?.档 === '短' && 无待核对 && 无待归档;
@@ -172,32 +256,24 @@ export async function 收集本轮输入(参数: 取料参数) {
         久未更新.push({ 名: name, 跨度: 个人.文本 });
     }
 
-    const 烟火保密切片 = settings.更新.联动烟火保密 !== false && Object.keys(currentCards).length > 0
+    let 烟火保密切片: 烟火保密切片 | null = settings.更新.联动烟火保密 !== false && Object.keys(currentCards).length > 0
         ? 读取烟火保密切片(host, currentCards, 锚点楼层)
         : null;
+    // 应用「仅组织命中」复核结果：高置信度判定接触不到的角色从该条目的模糊关联里剔除
+    if (决策路由?.保密接触判定?.length && 烟火保密切片) {
+        const 剔除集 = new Set(决策路由.保密接触判定.filter(x => !x.可接触).map(x => `${x.标题}\u0000${x.名}`));
+        const 新条目 = 烟火保密切片.条目.map(项 => {
+            const 直接集 = new Set(项.直接命中 ?? []);
+            // 只剔除「仅组织命中」的模糊关联；若同名字也在直接命中里（外源构造的切片），保留其直接关联
+            const 关联人物 = (项.关联人物 ?? []).filter(名 => 直接集.has(名) || !剔除集.has(`${项.标题}\u0000${名}`));
+            const 仅组织命中 = (项.仅组织命中 ?? []).filter(名 => !剔除集.has(`${项.标题}\u0000${名}`));
+            return { ...项, 关联人物, 仅组织命中: 仅组织命中.length > 0 ? 仅组织命中 : [] };
+        }).filter(项 => 项.关联人物.length > 0);
+        烟火保密切片 = 新条目.length > 0 ? { 楼层: 烟火保密切片.楼层, 条目: 新条目 } : null;
+    }
     const 烟火保密动态 = 烟火保密切片 ? 格式化烟火保密切片(烟火保密切片) : '';
     if (烟火保密切片)
         console.info(`[彼方] 已联动烟火关联保密事件 (${烟火保密切片.条目.length} 条，来自烟火 #${烟火保密切片.楼层} 楼快照)`);
-
-    let 决策路由: 前置决策结果 | null = null;
-    const 本轮决策摘要: string[] = [];
-    if (isDecisionApiActive(settings) && (settings.决策?.前置路由 || (生理走副接口 && settings.决策?.生理门控))) {
-        const decisionStart = Date.now();
-        const 原始追踪卡: Record<string, any> = {};
-        for (const name of tracked) {
-            if (data.NPC[name]) 原始追踪卡[name] = data.NPC[name];
-        }
-        决策路由 = await 执行前置决策路由({
-            settings, reply, currentStoryTime: data.剧情时间, tracked, inSceneHint,
-            currentCards: 原始追踪卡, storySpanResult: spanResult,
-            autoTrack: settings.更新.自动建档 !== false, 生理走副接口, signal: 参数.signal,
-        });
-        timing.前置决策 = Date.now() - decisionStart;
-        本轮决策摘要.push(格式化前置路由摘要(决策路由));
-        if (决策路由?.跨度补强文本) {
-            storySpan = !spanResult ? 决策路由.跨度补强文本 : `${storySpan}；${决策路由.跨度补强文本}`;
-        }
-    }
 
     const { messages } = buildUpdateMessages({
         reply, replyCount: recent.length, context, tracked, inSceneHint, currentCards,
@@ -226,5 +302,5 @@ export async function 收集本轮输入(参数: 取料参数) {
     debugStore.record({ time: Date.now(), model: settings.接口.模型, replyIds: replyIdsList, replyPreview: reply.slice(0, 150), request: 请求体, 规模, 决策摘要: 本轮决策摘要 });
     console.info(`[彼方] 开始更新幕后NPC状态 (使用最近 ${recent.length} 条回复: #${replyIdsList.join(', #')})`);
 
-    return { data, messages, playerName, recent, storySpan, inSceneHint, 决策路由, 决策摘要: 本轮决策摘要, playerContext: rawContext, reply };
+    return { data, messages, playerName, recent, storySpan, inSceneHint, 决策路由, 决策摘要: 本轮决策摘要, playerContext: rawContext, reply, 本轮唤醒名单 };
 }

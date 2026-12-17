@@ -1,13 +1,13 @@
 import { chatCompletion } from './api';
 import { getSettings, isDecisionApiActive, isPhysioSubApiActive } from './settings';
-import { 执行后置防全知质检, 应用防全知质检结果, 格式化防全知质检摘要 } from './决策模型';
+import { 执行后置防全知质检, 应用防全知质检结果, 格式化防全知质检摘要, type 防全知质检结果 } from './决策模型';
 import { 报告世界书失败, syncNpcStatesWorldbook } from './worldbook-inject';
 import { 锚点之后的快照楼层 } from './快照';
 import { 提交下一份 } from './当前状态';
 import { useDebugStore } from './日志仓';
 import { useUpdatingStore } from './任务中断';
 import { toastError, toastInfo, toastSuccess, toastWarning, 设提示条模式 } from './toast';
-import { 请求并校验 } from './模型请求';
+import { 请求并校验, 认出NPC } from './模型请求';
 import { applyUpdate, maskBaseUrl } from './应用更新';
 import { 收集本轮输入 } from './更新输入';
 import { 请求生理副模型 } from './生理副模型';
@@ -15,10 +15,131 @@ import { 正文过滤, 名字出现 } from './聊天取料';
 import { 记录提及, 自动沉寂休眠NPC, 提及名字们 } from './提及';
 import { 写入日志 } from './日志落盘';
 import type { Host } from './host';
+import { 是已故, 是休眠, 是恋爱对象, 已故键, 死亡原因键, 死亡时间键, 休眠键, 已照面键, 事件结算键 } from './卡字段';
+import {
+    立场值键, 立场档键, 立场基准日期键, 立场上次互动日期键, 立场日涨键, 立场待重判键, 立场依据键,
+    折算立场事件, 立场分值表,
+} from './立场规则';
 
 let isUpdating = false, generation = 0, activeUpdatePromise: Promise<void> | null = null, activeAnchor: number | null = null;
 const secs = (ms: number) => (ms / 1000).toFixed(1);
 const toErr = (e: unknown) => (e instanceof Error ? e : Error(String(e)));
+
+const 恋爱回退字段 = [
+    '好感值', '情欲值', '好感阶段', '情欲阶段', '名分', '恋爱标签', '恋爱态度', '恋爱开局',
+    '情感倾向', '好感日涨', '上次互动日期', '恋爱基准日期', 事件结算键,
+] as const;
+const 恋爱动向行 = /名分→|情感倾向→|好感[+−]|情欲[+−]|(?:好感|情欲|名分)开局/;
+const 恋爱行首 = /^(?:好感开局|情欲开局|名分开局|好感[+−]|情欲[+−]|名分→|情感倾向→)/;
+const 立场回退字段 = [
+    立场值键, 立场档键, 立场基准日期键, 立场上次互动日期键, 立场日涨键, 立场待重判键, 立场依据键,
+    已照面键, 事件结算键,
+] as const;
+
+/** 高冲击候选：非恋爱立场强度=大、恋爱关系定性变化、活跃角色新标已故 */
+function 构造高冲击候选(parsed: any, oldNpcMap: Record<string, any>, 新已故者: readonly string[]) {
+    const out: Array<{ 键: string; npc: string; 类型: string }> = [];
+    const 已见 = new Set<string>();
+    const 加 = (键: string, npc: string, 类型: string) => {
+        if (已见.has(键)) return;
+        已见.add(键);
+        out.push({ 键, npc, 类型 });
+    };
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        for (const { 名, 卡 } of 认出NPC(parsed)) {
+            const 曾用 = String(卡?.['曾用名'] ?? '').split(/[、,，；;/|]/).map(s => s.trim()).filter(Boolean);
+            const 旧 = oldNpcMap?.[名] ?? 曾用.map(n => oldNpcMap?.[n]).find(x => x && typeof x === 'object');
+            if (!旧 || typeof 旧 !== 'object' || 是已故(旧) || 是休眠(旧)) continue;
+            const 旧恋爱 = 是恋爱对象(旧);
+            if (!旧恋爱) {
+                const 原始 = 卡?.['立场事件'];
+                const 事件们 = Array.isArray(原始) ? 原始 : (原始 && typeof 原始 === 'object' ? [原始] : []);
+                // 与 立场规则 同口径：折算出有效事件、必须有依据、强度=大（9 分）
+                if (事件们.some((e: any) => {
+                    if (!e || typeof e !== 'object' || !String(e['依据'] ?? '').trim()) return false;
+                    const 折 = 折算立场事件(e);
+                    return !!折 && 折.分值 >= (立场分值表['大'] ?? 9);
+                })) {
+                    加(`立场:${名}`, 名, '非恋爱立场大幅跃迁（强度=大）');
+                }
+            } else {
+                const 原始 = 卡?.['恋爱事件'];
+                const 事件们 = Array.isArray(原始) ? 原始 : (原始 && typeof 原始 === 'object' ? [原始] : []);
+                const 定性事件 = 事件们.some((e: any) => e && typeof e === 'object' && (
+                    ['开局', '名分'].includes(String(e['轴'] ?? '').trim())
+                    || ['确认关系', '婚约', '结婚', '无恋爱的性关系', '分手', '离婚'].includes(String(e['类型'] ?? '').trim())
+                ));
+                const 新名分 = String(卡?.['名分'] ?? '').trim();
+                if (定性事件 || (新名分 && 新名分 !== String(旧['名分'] ?? '').trim())) {
+                    加(`恋爱:${名}`, 名, '恋爱关系定性变化（名分/关系定性）');
+                }
+            }
+        }
+    }
+    for (const 名 of 新已故者) {
+        const 旧 = oldNpcMap?.[名];
+        if (旧 && typeof 旧 === 'object' && !是已故(旧)) 加(`已故:${名}`, 名, '活跃角色新标已故');
+    }
+    return out;
+}
+
+/** 应用高冲击复核命中：只告警，或按处置回退对应耦合字段 */
+function 应用高冲击复核(params: {
+    结果: 防全知质检结果 | null;
+    处置: '自动回退' | '仅告警';
+    oldNpcMap: Record<string, any>;
+    newNpcMap: Record<string, any>;
+    摘要已故?: string[];
+}): string[] {
+    const 命中 = params.结果?.高冲击命中 ?? [];
+    if (命中.length === 0) return [];
+    const 备注: string[] = [];
+    for (const h of 命中) {
+        备注.push(`[高冲击复核] 「${h.npc}」${h.类型}：正文未找到实质依据（概率${Math.round(h.概率 * 100)}%，置信度${Math.round(h.置信度 * 100)}%）`);
+        if (params.处置 !== '自动回退') continue;
+        const 新 = params.newNpcMap?.[h.npc];
+        const 曾用 = String(新?.['曾用名'] ?? '').split(/[、,，；;/|]/).map(s => s.trim()).filter(Boolean);
+        const 旧 = params.oldNpcMap?.[h.npc] ?? 曾用.map(n => params.oldNpcMap?.[n]).find(x => x && typeof x === 'object');
+        if (!旧 || !新 || typeof 旧 !== 'object' || typeof 新 !== 'object') continue;
+        if (h.键.startsWith('立场:')) {
+            for (const k of 立场回退字段) {
+                if (旧[k] === undefined) delete 新[k]; else 新[k] = 旧[k];
+            }
+            备注.push(`[高冲击回退] 「${h.npc}」立场耦合字段已回退`);
+        } else if (h.键.startsWith('恋爱:')) {
+            for (const k of 恋爱回退字段) {
+                if (旧[k] === undefined) delete 新[k]; else 新[k] = 旧[k];
+            }
+            // 近期关键事件只剔除恋爱回合写入的动向行（同段里的其它合法事件保留）
+            const 新串 = String(新['近期关键事件'] ?? '').trim();
+            if (新串) {
+                const 旧串 = String(旧['近期关键事件'] ?? '').trim();
+                if (恋爱行首.test(新串)) {
+                    // 恋爱回合写出的动向行会整段覆盖「近期关键事件」；依据里可能自带「；」，不能按分号拆
+                    if (旧串) 新['近期关键事件'] = 旧串; else delete 新['近期关键事件'];
+                } else {
+                    const 余 = 新串.split(/[；;\n]+/).map(s => s.trim()).filter(Boolean).filter(s => !恋爱动向行.test(s)).join('；');
+                    if (!余) {
+                        if (旧串) 新['近期关键事件'] = 旧串; else delete 新['近期关键事件'];
+                    } else if (余 !== 新串) {
+                        新['近期关键事件'] = 余;
+                    }
+                }
+            }
+            备注.push(`[高冲击回退] 「${h.npc}」恋爱耦合字段已回退`);
+        } else if (h.键.startsWith('已故:')) {
+            for (const k of [已故键, 死亡原因键, 死亡时间键, 休眠键]) {
+                if (旧[k] === undefined) delete 新[k]; else 新[k] = 旧[k];
+            }
+            if (params.摘要已故) {
+                const 位 = params.摘要已故.indexOf(h.npc);
+                if (位 >= 0) params.摘要已故.splice(位, 1);
+            }
+            备注.push(`[高冲击回退] 「${h.npc}」已故标记已回退`);
+        }
+    }
+    return 备注;
+}
 
 function 等待在途更新(): Promise<void> { return activeUpdatePromise ?? Promise.resolve(); }
 function 取消幕后更新(): void { generation++; useUpdatingStore().cancel('幕后'); }
@@ -61,7 +182,7 @@ async function updateNpcStates(host: Host, force = false) {
             const 输入 = await 收集本轮输入({ host, settings, force, timing, debugStore, signal: abortSignal, onAnchor: a => { activeAnchor = a; } });
             if (!输入) return;
             检查有效();
-            const { data, messages, playerName, recent, storySpan, inSceneHint } = 输入;
+            const { data, messages, playerName, recent, storySpan, inSceneHint, 本轮唤醒名单 } = 输入;
             const 本轮决策摘要 = [...(输入.决策摘要 ?? [])];
             const 生理走副接口 = isPhysioSubApiActive(settings);
             const 跳过生理副 = 生理走副接口 && Boolean(输入.决策路由?.跳过生理副接口);
@@ -103,9 +224,13 @@ async function updateNpcStates(host: Host, force = false) {
             if (isDecisionApiActive(settings) && settings.决策?.防全知质检) {
                 const antiStart = Date.now();
                 const 处置 = settings.决策?.防全知处置 ?? '自动回退';
+                const 远端联系人 = Object.entries(输入.决策路由?.在场判定 ?? {})
+                    .filter(([, v]) => v === '远端联络').map(([n]) => n);
+                const 高冲击候选 = 构造高冲击候选(parsed, data.NPC ?? {}, 摘要.已故);
                 const 质检结果 = await 执行后置防全知质检({
                     settings, reply: 输入.reply, playerContext: 输入.playerContext,
                     updatedNames: 摘要.更新, inSceneHint, oldNpcMap: data.NPC ?? {}, newNpcMap: newData.NPC ?? {},
+                    远端联系人, 高冲击候选,
                     signal: abortSignal,
                 });
                 timing.防全知质检 = Date.now() - antiStart;
@@ -115,6 +240,14 @@ async function updateNpcStates(host: Host, force = false) {
                 });
                 if (处置结果.备注.length > 0) 本轮备注.push(...处置结果.备注);
                 本轮决策摘要.push(格式化防全知质检摘要(质检结果, 处置));
+                const 高冲击笔记 = 应用高冲击复核({
+                    结果: 质检结果, 处置,
+                    oldNpcMap: data.NPC ?? {}, newNpcMap: newData.NPC ?? {}, 摘要已故: 摘要.已故,
+                });
+                if (高冲击笔记.length > 0) {
+                    本轮备注.push(...高冲击笔记);
+                    本轮决策摘要.push(`高冲击复核：${高冲击笔记.length} 条`);
+                }
             }
             const 合并备注 = [...(debugStore.log?.备注 ?? []), ...本轮备注];
             debugStore.record({ time: Date.now(), updatedNpcs: 摘要.更新, removedNpcs: 摘要.移除, 备注: 合并备注, 决策摘要: 本轮决策摘要 });
@@ -124,7 +257,10 @@ async function updateNpcStates(host: Host, force = false) {
             newData.NPC = 记录提及(newData.NPC ?? {}, recent, filter, newData.剧情时间 ?? '').NPC;
             const 沉寂阈值 = settings.更新.自动休眠楼层 ?? 0;
             if (沉寂阈值 > 0) {
-                const 休眠结果 = 自动沉寂休眠NPC(newData.NPC, anchorFloor, 沉寂阈值, { 剧情时间: newData.剧情时间 ?? '', 阈值天数: settings.更新.自动休眠天数 ?? 0 });
+                const 休眠结果 = 自动沉寂休眠NPC(newData.NPC, anchorFloor, 沉寂阈值, {
+                    剧情时间: newData.剧情时间 ?? '', 阈值天数: settings.更新.自动休眠天数 ?? 0,
+                    跳过名: new Set(本轮唤醒名单 ?? []),
+                });
                 if (休眠结果.休眠.length > 0) {
                     newData.NPC = 休眠结果.NPC;
                     console.info(`[彼方] 连续超过 ${沉寂阈值} 楼未提及（无待续承诺且非恋爱对象），已自动沉寂休眠: ${休眠结果.休眠.join('、')}`);
@@ -143,7 +279,9 @@ async function updateNpcStates(host: Host, force = false) {
                 host.toast.warn(`彼方: ${说明}`, '彼方');
             } else if (!已切聊天() && settings.更新.世界书写入 !== '关闭') {
                 const 最新正文 = recent.length > 0 ? filter(recent[recent.length - 1].message ?? '') : '';
-                const 同场名单 = 最新正文 ? Object.entries(newData.NPC ?? {}).filter(([名, 卡]) => 提及名字们(名, 卡).some(n => 名字出现(最新正文, n))).map(([名]) => 名) : [];
+                const 同场名单 = 输入.决策路由?.在场判定
+                    ? inSceneHint
+                    : (最新正文 ? Object.entries(newData.NPC ?? {}).filter(([名, 卡]) => 提及名字们(名, 卡).some(n => 名字出现(最新正文, n))).map(([名]) => 名) : []);
                 syncNpcStatesWorldbook(host, newData, settings.更新.世界书写入, { 未回票: 摘要.未回票, 生理监测: settings.更新.生理监测, 同场名单 }).catch(error => 报告世界书失败(host, error));
             }
             timing.收尾 = Date.now() - finalizeStart;

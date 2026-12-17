@@ -126,7 +126,7 @@
           </div>
         </div>
 
-        <label class="bf-switch-row"><span class="bf-switch-copy"><b>决策模型（Gemini Decisions · 可选）</b><span>纯可选增强层：多 Key 轮询防限流、前置语义路由（隐式时间跳跃/生理副接口门控）与后置防全知质检</span></span><input v-model="settings.决策.启用" type="checkbox" class="bf-switch" /></label>
+        <label class="bf-switch-row"><span class="bf-switch-copy"><b>决策模型（Gemini Decisions · 可选）</b><span>纯可选增强层：多 Key 轮询（跨插件共享冷却）、前置路由（时间跨度/生理门控/在场三分类/休眠语义唤醒/保密复核）与后置防全知+高冲击复核</span></span><input v-model="settings.决策.启用" type="checkbox" class="bf-switch" /></label>
         <div class="bf-setting-sub" :class="{ 'is-off': !settings.决策.启用 }">
           <div class="bf-set-row"><label class="bf-form-label" for="bf-decision-url">决策地址</label><input id="bf-decision-url" v-model="settings.决策.地址" class="bf-input bf-mono" placeholder="https://generativelanguage.googleapis.com/v1beta/decisions" /></div>
           <div class="bf-set-row bf-set-row-inline">

@@ -41,12 +41,20 @@ export const 防全知审查字段 = [
 
 export type 防全知审查字段名 = (typeof 防全知审查字段)[number];
 
+export type 在场判定值 = '在场' | '仅提及' | '远端联络';
+
 export interface 前置决策结果 {
     时间跨度?: { 档: '短' | '中' | '长' | '无'; 置信度: number };
     含性行为或生理转折?: { 是: boolean; 概率: number; 置信度: number };
     有新重要角色出场?: { 是: boolean; 概率: number; 置信度: number };
     有新承诺?: { 是: boolean; 概率: number; 置信度: number };
     有角色死亡?: { 是: boolean; 概率: number; 置信度: number };
+    /** 本轮名字命中者经语义复核后的真实在场情况（仅收录高置信度判定） */
+    在场判定?: Record<string, 在场判定值>;
+    /** 休眠角色中被正文间接牵动、应恢复追踪的名单 */
+    语义唤醒?: string[];
+    /** 仅组织命中的保密关联复核结果：可接触=false 表示高置信度判定接触不到，应剔除 */
+    保密接触判定?: Array<{ 名: string; 标题: string; 可接触: boolean }>;
     跳过生理副接口: boolean;
     跳过生理副接口原因?: string;
     跨度补强文本?: string;
@@ -66,6 +74,7 @@ export interface 防全知命中项 {
 export interface 防全知质检结果 {
     审查数: number;
     命中: 防全知命中项[];
+    高冲击命中?: Array<{ 键: string; npc: string; 类型: string; 概率: number; 置信度: number }>;
     使用密钥掩码?: string;
     耗时ms: number;
 }
@@ -90,17 +99,37 @@ export async function 执行前置决策路由(params: {
     storySpanResult: { 小时: number; 档: '短' | '中' | '长'; 文本: string } | null;
     autoTrack: boolean;
     生理走副接口: boolean;
+    /** 尚处于自动休眠、可被语义牵动唤醒的候选（由调用方挑好并带旧状态线索） */
+    休眠候选?: Array<{ 名: string; 线索?: string }>;
+    /** 烟火保密联动里「仅组织命中」的模糊关联候选 */
+    保密候选?: Array<{ 名: string; 标题: string; 组织?: string; 身份?: string }>;
     signal?: AbortSignal;
     fetchFn?: typeof fetch;
 }): Promise<前置决策结果 | null> {
-    const input = [
+    // 单次请求题数预算 15：基础 5 题 + 在场判定 ≤5 + 休眠唤醒 ≤4 + 保密接触复核 ≤4
+    const 剩余题额 = Math.max(0, 15 - 5);
+    const 在场候选 = [...new Set((params.inSceneHint ?? []).map(x => String(x ?? '').trim()).filter(Boolean))].slice(0, Math.min(5, 剩余题额));
+    const 休眠候选 = (params.休眠候选 ?? [])
+        .filter(x => x && String(x.名 ?? '').trim())
+        .slice(0, Math.min(4, Math.max(0, 剩余题额 - 在场候选.length)));
+    const 保密候选 = (params.保密候选 ?? [])
+        .filter(x => x && String(x.名 ?? '').trim() && String(x.标题 ?? '').trim())
+        .slice(0, Math.min(4, Math.max(0, 剩余题额 - 在场候选.length - 休眠候选.length)));
+    const inputLines = [
         `【上次剧情时间】${params.currentStoryTime || '(未知)'}`,
         `【已追踪NPC】${params.tracked.length > 0 ? params.tracked.join('、') : '(无)'}`,
         `【本轮提及名字】${params.inSceneHint.length > 0 ? params.inSceneHint.join('、') : '(无)'}`,
         `【本轮正文回复】\n${String(params.reply ?? '').trim()}`,
-    ].join('\n');
+    ];
+    if (休眠候选.length > 0) {
+        inputLines.push(`【休眠角色候选（可能被正文间接牵动）】\n${休眠候选.map((x, i) => `#${i}｜${x.名}${x.线索 ? `｜${x.线索}` : ''}`).join('\n')}`);
+    }
+    if (保密候选.length > 0) {
+        inputLines.push(`【烟火保密联动·仅组织命中候选（需复核是否有接触可能）】\n${保密候选.map((x, i) => `#${i}｜${x.标题}｜关联人物：${x.名}${x.组织 ? `｜涉事组织：${x.组织}` : ''}${x.身份 ? `｜身份线索：${x.身份}` : ''}`).join('\n')}`);
+    }
+    const input = inputLines.join('\n');
 
-    const questions = {
+    const questions: Record<string, any> = {
         time_span: {
             type: 'choice',
             instructions: '判断【本轮正文回复】隐含或明示的剧情时间推进跨度（相比上次剧情时间或本轮开头）。',
@@ -144,6 +173,37 @@ export async function 执行前置决策路由(params: {
             },
         },
     };
+    在场候选.forEach((名, i) => {
+        questions[`present_${i}`] = {
+            type: 'choice',
+            instructions: `判断【本轮提及名字】中的「${名}」在本轮正文里的实际存在形式。`,
+            criteria: {
+                in_scene: '本人真正在当前场景中出场、互动或可被现场看见',
+                mentioned_only: '仅在对话、回忆或转述中被提起名字，本人并未到场',
+                remote_contact: '通过电话、传信、术法等远端联络知晓通话内容，但本人不在现场',
+            },
+        };
+    });
+    休眠候选.forEach(({ 名, 线索 }, i) => {
+        questions[`wake_${i}`] = {
+            type: 'noul',
+            instructions: `判断【本轮正文回复】是否通过代称、组织、地点事件或明确牵连，间接牵动了处于休眠的 NPC「${名}」${线索 ? `（休眠前状态：${线索}）` : ''}，需要恢复对其的追踪。`,
+            criteria: {
+                true_description: `正文通过代称、组织、地点事件、他人转述或明确牵连，实质牵动了休眠 NPC「${名}」的处境/关系/计划，应恢复追踪`,
+                false_description: `正文与该休眠 NPC「${名}」无实质牵连，或只是泛泛提及不相干的同名/同类事物`,
+            },
+        };
+    });
+    保密候选.forEach(({ 名, 标题, 组织 }, i) => {
+        questions[`org_access_${i}`] = {
+            type: 'noul',
+            instructions: `判断关联人物「${名}」按其身份、层级与处境，是否真有可能接触到保密事件「${标题}」${组织 ? `（涉事组织：${组织}）` : ''}的保密动向。只是同属一个组织或语料里出现组织名，不等于能接触该机密。`,
+            criteria: {
+                true_description: `按其身份/层级/岗位，有现实渠道或理由接触到保密事件「${标题}」的动向`,
+                false_description: `仅同组织、同地域或泛泛关联，按身份/层级判断几乎不可能接触到该保密事件的具体动向`,
+            },
+        };
+    });
 
     const res = await 调用决策接口({
         settings: params.settings,
@@ -179,6 +239,37 @@ export async function 执行前置决策路由(params: {
     const 有新承诺 = toNoul(aPromise);
     const 有角色死亡 = toNoul(aDeath);
 
+    const 在场判定: Record<string, 在场判定值> = {};
+    在场候选.forEach((名, i) => {
+        const ans = res.answers[`present_${i}`];
+        if (!ans || typeof ans !== 'object' || typeof ans.choice !== 'string') return;
+        const conf = typeof ans.confidence === 'number' ? ans.confidence : 0;
+        if (!(conf >= 0.75)) return;
+        const choice = ans.choice.trim();
+        const 判定: 在场判定值 | '' = choice === 'in_scene' ? '在场'
+            : choice === 'mentioned_only' ? '仅提及'
+                : choice === 'remote_contact' ? '远端联络' : '';
+        if (判定) 在场判定[名] = 判定;
+    });
+
+    const 语义唤醒: string[] = [];
+    休眠候选.forEach(({ 名 }, i) => {
+        const ans = res.answers[`wake_${i}`];
+        if (!ans || typeof ans !== 'object' || typeof ans.noul !== 'number' || !Number.isFinite(ans.noul)) return;
+        const conf = typeof ans.confidence === 'number' ? ans.confidence : 0;
+        if (ans.noul >= 0.8 && conf >= 0.75) 语义唤醒.push(名);
+    });
+
+    const 保密接触判定: Array<{ 名: string; 标题: string; 可接触: boolean }> = [];
+    保密候选.forEach(({ 名, 标题 }, i) => {
+        const ans = res.answers[`org_access_${i}`];
+        if (!ans || typeof ans !== 'object' || typeof ans.noul !== 'number' || !Number.isFinite(ans.noul)) return;
+        const conf = typeof ans.confidence === 'number' ? ans.confidence : 0;
+        if (conf < 0.7) return;
+        if (ans.noul <= 0.35) 保密接触判定.push({ 名, 标题, 可接触: false });
+        else if (ans.noul >= 0.65) 保密接触判定.push({ 名, 标题, 可接触: true });
+    });
+
     let 跨度补强文本: string | undefined;
     if (
         (params.storySpanResult === null && spanConf >= 0.75 && spanTier !== '无')
@@ -206,6 +297,9 @@ export async function 执行前置决策路由(params: {
         有新重要角色出场,
         有新承诺,
         有角色死亡,
+        ...(Object.keys(在场判定).length > 0 ? { 在场判定 } : {}),
+        ...(语义唤醒.length > 0 ? { 语义唤醒 } : {}),
+        ...(保密接触判定.length > 0 ? { 保密接触判定 } : {}),
         跳过生理副接口,
         跳过生理副接口原因,
         跨度补强文本,
@@ -229,6 +323,16 @@ export function 格式化前置路由摘要(结果: 前置决策结果 | null): 
     if (结果.有新重要角色出场?.是) 信号.push('新角色');
     if (结果.有新承诺?.是) 信号.push('新承诺');
     if (结果.有角色死亡?.是) 信号.push('角色死亡');
+    const 在场值 = Object.values(结果.在场判定 ?? {});
+    if (在场值.length > 0) {
+        const 仅提及数 = 在场值.filter(v => v === '仅提及').length;
+        const 远端数 = 在场值.filter(v => v === '远端联络').length;
+        const 在场数 = 在场值.filter(v => v === '在场').length;
+        片段.push(`在场判定=${在场数}在场${仅提及数 > 0 ? `/${仅提及数}仅提及` : ''}${远端数 > 0 ? `/${远端数}远端` : ''}`);
+    }
+    if (结果.语义唤醒?.length) 片段.push(`语义唤醒=${结果.语义唤醒.join('、')}`);
+    const 保密剔除 = (结果.保密接触判定 ?? []).filter(x => !x.可接触).length;
+    if (保密剔除 > 0) 片段.push(`保密接触剔除=${保密剔除}`);
     if (信号.length > 0) 片段.push(`信号=${信号.join('+')}`);
     if (结果.跨度补强文本) 片段.push('已补强跨度');
     if (结果.跳过生理副接口) 片段.push('门控跳过生理副接口');
@@ -237,11 +341,15 @@ export function 格式化前置路由摘要(结果: 前置决策结果 | null): 
 
 export function 格式化防全知质检摘要(结果: 防全知质检结果 | null, 处置: '自动回退' | '仅告警'): string {
     if (!结果) return '防全知质检：未生效（已静默降级，详见下方运行记录）';
-    if (结果.审查数 === 0) return '防全知质检 · 无需审查（本轮无已有活跃 NPC 变更字段）';
+    const 高冲击 = 结果.高冲击命中 ?? [];
+    if (结果.审查数 === 0 && 高冲击.length === 0) return '防全知质检 · 无需审查（本轮无已有活跃 NPC 变更字段）';
     const 头 = `防全知质检 · ${结果.使用密钥掩码 || '(默认)'} · ${结果.耗时ms}ms · 审查 ${结果.审查数} 项`;
-    if (结果.命中.length === 0) return `${头} · 全部通过`;
+    if (结果.命中.length === 0 && 高冲击.length === 0) return `${头} · 全部通过`;
     const 明细 = 结果.命中.map(h => `${h.npc}.${h.field}(${Math.round(h.概率 * 100)}%)`).join('、');
-    return `${头} · ${处置} ${结果.命中.length} 项（${明细}）`;
+    const 高明细 = 高冲击.length > 0 ? `；高冲击复核命中 ${高冲击.length} 项（${高冲击.map(h => `${h.npc}.${h.类型}`).join('、')}）` : '';
+    return 结果.命中.length > 0
+        ? `${头} · ${处置} ${结果.命中.length} 项（${明细}）${高明细}`
+        : `${头} · 无防全知命中${高明细}`;
 }
 
 function 字段转对比文本(val: unknown): string {
@@ -273,16 +381,23 @@ export async function 执行后置防全知质检(params: {
     playerContext?: string;
     updatedNames: readonly string[];
     inSceneHint: readonly string[];
+    /** 经在场三分类判定为「仅远端联络」的 NPC */
+    远端联系人?: readonly string[];
+    /** 需复核正文是否提供实质依据的高冲击跃迁（立场大跳/恋爱定性/新标已故） */
+    高冲击候选?: Array<{ 键: string; npc: string; 类型: string }>;
     oldNpcMap: Record<string, any>;
     newNpcMap: Record<string, any>;
     signal?: AbortSignal;
     fetchFn?: typeof fetch;
 }): Promise<防全知质检结果 | null> {
     const 同场集 = new Set(params.inSceneHint ?? []);
+    const 远端集 = new Set(params.远端联系人 ?? []);
+    const 高冲击候选 = params.高冲击候选 ?? [];
     type 待审项 = {
         key: string;
         npc: string;
         在场: boolean;
+        远端: boolean;
         field: 防全知审查字段名;
         oldValue: unknown;
         newValue: unknown;
@@ -296,10 +411,14 @@ export async function 执行后置防全知质检(params: {
         const newCard = params.newNpcMap?.[npc];
         if (!oldCard || !newCard || typeof oldCard !== 'object' || typeof newCard !== 'object') continue;
         if (是已故(oldCard) || 是已故(newCard) || 是休眠(oldCard) || 是休眠(newCard)) continue;
-        const 在场 =
+        const 远端 =
+            远端集.has(npc)
+            || 拆别名(oldCard['曾用名']).some(a => 远端集.has(a))
+            || 拆别名(newCard['曾用名']).some(a => 远端集.has(a));
+        const 在场 = !远端 && (
             同场集.has(npc)
             || 拆别名(oldCard['曾用名']).some(a => 同场集.has(a))
-            || 拆别名(newCard['曾用名']).some(a => 同场集.has(a));
+            || 拆别名(newCard['曾用名']).some(a => 同场集.has(a)));
 
         for (const field of 防全知审查字段) {
             const oldText = 字段转对比文本(oldCard[field]);
@@ -309,6 +428,7 @@ export async function 执行后置防全知质检(params: {
                 key: `q_${待审列表.length}`,
                 npc,
                 在场,
+                远端,
                 field,
                 oldValue: oldCard[field],
                 newValue: newCard[field],
@@ -318,7 +438,7 @@ export async function 执行后置防全知质检(params: {
         }
     }
 
-    if (待审列表.length === 0) {
+    if (待审列表.length === 0 && 高冲击候选.length === 0) {
         console.info('[彼方·决策模型] 防全知质检跳过：本轮无已有活跃 NPC 字段变化');
         return { 审查数: 0, 命中: [], 耗时ms: 0 };
     }
@@ -326,7 +446,7 @@ export async function 执行后置防全知质检(params: {
     const 变更明细 = 待审列表
         .map(item => {
             const 变更值 = item.newText ? 提取变更展示(item.field, item.oldText, item.newText) : '(已清空)';
-            return `[${item.key}] ${item.在场 ? '正文提及/可能在场' : '未在场幕后'} NPC「${item.npc}」字段「${item.field}」\n  旧值: ${item.oldText || '(空)'}\n  新值: ${变更值}`;
+            return `[${item.key}] ${item.在场 ? '正文提及/可能在场' : item.远端 ? '仅远端联络（只能知晓通话内容，不可见现场画面）' : '未在场幕后'} NPC「${item.npc}」字段「${item.field}」\n  旧值: ${item.oldText || '(空)'}\n  新值: ${变更值}`;
         })
         .join('\n');
 
@@ -337,6 +457,9 @@ export async function 执行后置防全知质检(params: {
         inputParts.push(`【本轮玩家输入（其中未说出口的心理活动与不可见动作对在场角色同样不可见；幕后角色对整段输入完全不可见）】\n${String(params.playerContext).trim()}`);
     }
     inputParts.push(`【待审查的 NPC 变更字段】\n${变更明细}`);
+    if (高冲击候选.length > 0) {
+        inputParts.push(`【高冲击跃迁待复核】\n${高冲击候选.map((x, i) => `guard_${i}｜NPC「${x.npc}」｜${x.类型}`).join('\n')}`);
+    }
 
     const 按NPC = new Map<string, 待审项[]>();
     for (const item of 待审列表) { const 组 = 按NPC.get(item.npc) ?? []; 组.push(item); 按NPC.set(item.npc, 组); }
@@ -373,11 +496,10 @@ export async function 执行后置防全知质检(params: {
             },
         };
 
-    const 首问: Record<string, any> = {};
-    const 首组 = [...按NPC.entries()].map(([npc, items], i) => {
-        const key = `n_${i}`, 在场 = items.some(x => x.在场), 字段们 = items.map(x => x.field).join('、');
+    const 造组题 = (npc: string, items: 待审项[], key: string) => {
+        const 在场 = items.some(x => x.在场), 字段们 = items.map(x => x.field).join('、');
         const 变更行 = items.map(item => `  字段「${item.field}」: 旧值 ${item.oldText || '(空)'} → 新值 ${item.newText ? 提取变更展示(item.field, item.oldText, item.newText) : '(已清空)'}`).join('\n');
-        首问[key] = 在场
+        return 在场
             ? {
                 type: 'noul',
                 instructions: `审查 [${key}] 中正文提及/可能在场 NPC「${npc}」本轮变更的字段（${字段们}）里，是否有任一字段违反防全知原则：① 仅在正文中被别人顺口提起名字而本人未在场却知晓现场事件；② 对玩家未说出口的心理独白/隐藏行动进行读心，或提前知晓到场前/离场后/隔室里发生且无人告知的事；③ 将该 NPC 自己的「暗线账本」未公开内容泄进会注入主 AI 的公开可见字段。\n变更明细:\n${变更行}`,
@@ -394,28 +516,72 @@ export async function 执行后置防全知质检(params: {
                     false_description: '该 NPC 本轮所有变更都属于其自身独立生活流/作息推进/旧卡固有信息延续，或正文中明确写了他人转述/通讯告知/由该 NPC 自己发起的远端联络',
                 },
             };
-        return { key, npc, items };
+    };
+    const 造高冲击题 = (x: { 键: string; npc: string; 类型: string }) => ({
+        type: 'noul',
+        instructions: `复核【本轮最新正文】是否为 NPC「${x.npc}」本轮发生的「${x.类型}」提供了实质依据（正文明确写出触发事件、互动或确认，而非仅凭推测、旧档惯性或作者强行推进）。`,
+        criteria: {
+            true_description: `正文没有为「${x.类型}」提供实质依据：正文未明确写出触发事件/关键互动/确认，或该变化仅由模型自行推测、强行推进`,
+            false_description: `正文明确写出了支撑「${x.类型}」的触发事件、关键互动或确认`,
+        },
     });
 
-    const 首轮 = await 调用决策接口({ settings: params.settings, input: 输入, questions: 首问, signal: params.signal, fetchFn: params.fetchFn });
-    if (!首轮) return null;
-    let 使用密钥掩码 = 首轮.使用密钥掩码;
+    const 组条目 = [...按NPC.entries()].map(([npc, items]) => ({ npc, items }));
+    let 使用密钥掩码: string | undefined;
     const 命中: 防全知命中项[] = [];
-    for (const 组 of 首组) {
-        const 首答 = 首轮.answers[组.key];
-        if (!命中阈值(首答)) continue;
-        if (组.items.length === 1) { 命中.push(造命中(组.items[0], 首答 as 决策答案项)); continue; }
-        const 次问: Record<string, any> = {};
-        组.items.forEach((item, j) => { 次问[`f_${j}`] = 单字段问题(item); });
-        const 次轮 = await 调用决策接口({ settings: params.settings, input: 输入, questions: 次问, signal: params.signal, fetchFn: params.fetchFn });
-        if (!次轮) { console.warn(`[彼方·决策模型] 防全知质检二段定位失败，跳过 NPC「${组.npc}」的字段级命中`); continue; }
-        if (次轮.使用密钥掩码) 使用密钥掩码 = 次轮.使用密钥掩码;
-        组.items.forEach((item, j) => { const 答 = 次轮.answers[`f_${j}`]; if (命中阈值(答)) 命中.push(造命中(item, 答 as 决策答案项)); });
+    const 高冲击命中: NonNullable<防全知质检结果['高冲击命中']> = [];
+    const 待定位: Array<{ npc: string; items: 待审项[] }> = [];
+    const 待办组 = [...组条目];
+    const 待办高冲击 = 高冲击候选.map((x, i) => ({ x, i }));
+    let 已发请求 = 0;
+    let 已审项数 = 0;
+    // 首段按 15 题上限分批；guard 题与 NPC 组题一起排队分块，不静默丢弃
+    while (待办高冲击.length > 0 || 待办组.length > 0) {
+        const 题集: Record<string, any> = {};
+        const 本批guard = 待办高冲击.splice(0, 15);
+        本批guard.forEach(({ x, i }) => { 题集[`guard_${i}`] = 造高冲击题(x); });
+        const 容量 = Math.max(0, 15 - Object.keys(题集).length);
+        const 本批 = 待办组.splice(0, 容量);
+        const 本批组 = 本批.map((组, i) => ({ ...组, key: `n_${i}` }));
+        本批组.forEach((组, i) => { 题集[`n_${i}`] = 造组题(组.npc, 组.items, `n_${i}`); });
+        const 轮 = await 调用决策接口({ settings: params.settings, input: 输入, questions: 题集, signal: params.signal, fetchFn: params.fetchFn });
+        if (!轮) {
+            if (已发请求 === 0) return null;
+            console.warn('[彼方·决策模型] 防全知质检分批请求失败，跳过剩余批次');
+            break;
+        }
+        已发请求++;
+        if (轮.使用密钥掩码) 使用密钥掩码 = 轮.使用密钥掩码;
+        本批guard.forEach(({ x, i }) => {
+            const 答 = 轮.answers[`guard_${i}`];
+            if (!命中阈值(答)) return;
+            高冲击命中.push({ 键: x.键, npc: x.npc, 类型: x.类型, 概率: 答!.noul as number, 置信度: 答!.confidence ?? 0 });
+        });
+        本批组.forEach(组 => {
+            已审项数 += 组.items.length;
+            const 答题 = 轮.answers[组.key];
+            if (!命中阈值(答题)) return;
+            if (组.items.length === 1) { 命中.push(造命中(组.items[0], 答题 as 决策答案项)); return; }
+            待定位.push({ npc: 组.npc, items: 组.items });
+        });
+    }
+    // 二段定位：单 NPC 逐字段问题也按 15 题上限分块
+    for (const 组 of 待定位) {
+        for (let 起 = 0; 起 < 组.items.length; 起 += 15) {
+            const 块 = 组.items.slice(起, 起 + 15);
+            const 次问: Record<string, any> = {};
+            块.forEach((item, j) => { 次问[`f_${j}`] = 单字段问题(item); });
+            const 次轮 = await 调用决策接口({ settings: params.settings, input: 输入, questions: 次问, signal: params.signal, fetchFn: params.fetchFn });
+            if (!次轮) { console.warn(`[彼方·决策模型] 防全知质检二段定位失败，跳过 NPC「${组.npc}」的字段级命中`); continue; }
+            if (次轮.使用密钥掩码) 使用密钥掩码 = 次轮.使用密钥掩码;
+            块.forEach((item, j) => { const 答 = 次轮.answers[`f_${j}`]; if (命中阈值(答)) 命中.push(造命中(item, 答 as 决策答案项)); });
+        }
     }
 
     const 耗时ms = Date.now() - 开始时刻;
     if (命中.length === 0) console.info(`[彼方·决策模型] 防全知质检通过 (${使用密钥掩码}, ${耗时ms}ms)：审查 ${待审列表.length} 项变更(${按NPC.size} 人)，未发现越界`);
-    return { 审查数: 待审列表.length, 命中, 使用密钥掩码, 耗时ms };
+    if (高冲击命中.length === 0) console.info(`[彼方·决策模型] 高冲击复核通过 (${使用密钥掩码}, ${耗时ms}ms)：复核 ${高冲击候选.length} 项`);
+    return { 审查数: 已审项数, 命中, ...(高冲击命中.length > 0 ? { 高冲击命中 } : {}), 使用密钥掩码, 耗时ms };
 }
 
 export function 应用防全知质检结果(params: {
