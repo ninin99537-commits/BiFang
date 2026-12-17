@@ -2,7 +2,7 @@
 import { klona } from 'klona';
 import type { Host } from './host';
 import { getSettings } from './settings';
-import { CARD_FIELDS, 全部生理键, 扩展编辑字段, 可锁字段, 已锁字段, 锁定键, 休眠键, 是休眠, 已故键, 死亡原因键, 死亡时间键, 是已故 } from './卡字段';
+import { 全部生理键, 全部可编辑字段, 扩展编辑字段, 可锁字段, 已锁字段, 锁定键, 休眠键, 是休眠, 已故键, 死亡原因键, 死亡时间键, 是已故, 主动交汇键 } from './卡字段';
 import { 合并 } from './卡合并';
 import type { 空值语义 } from './卡合并';
 import { 清空全部, 提交下一份 } from './当前状态';
@@ -78,7 +78,7 @@ function 提交并同步(原数据: 彼方数据, 新数据: 彼方数据, 说�
 function 写草稿卡(数据: 彼方数据, 名字: string, 草稿: Record<string, any>, 空值: 空值语义, 加名单: boolean, 说明: string, 环境: 变更环境): 变更返回 {
     const 名单 = [...(数据.名单 ?? [])];
     if (加名单 && !名单.includes(名字)) 名单.push(名字);
-    const 卡 = 合并(数据.NPC?.[名字], 草稿 ?? {}, { 剧情时间: String(数据?.剧情时间 ?? ''), 写入: '整份', 空值, 钩子: '仅清理' }, undefined, [...CARD_FIELDS, ...扩展编辑字段]);
+    const 卡 = 合并(数据.NPC?.[名字], 草稿 ?? {}, { 剧情时间: String(数据?.剧情时间 ?? ''), 写入: '整份', 空值, 钩子: '仅清理', npc名: 名字 }, undefined, 全部可编辑字段);
     卡['最后更新'] = 环境.现在();
     return 提交并同步(数据, { ...数据, 名单, NPC: { ...(数据.NPC ?? {}), [名字]: 卡 } }, 说明, 环境);
 }
@@ -158,6 +158,15 @@ export function 切换字段锁(数据: 彼方数据, 名字: string, 字段: st
         if (新锁.length > 0) 新卡[锁定键] = 新锁;
         else delete 新卡[锁定键];
         return { 新卡, 说明: 锁上 ? `已锁定 ${名字} 的「${字段}」: 幕后不再改写它` : `已解锁 ${名字} 的「${字段}」` };
+    });
+}
+
+export function 清除主动交汇(数据: 彼方数据, 名字: string, 环境: 变更环境): 变更返回 {
+    return 更新单卡(数据, 名字, 环境, 卡 => {
+        if (!String(卡?.[主动交汇键] ?? '').trim()) return 未改动(数据, `${名字} 没有主动交汇记录`);
+        const 新卡 = { ...卡 };
+        delete 新卡[主动交汇键];
+        return { 新卡, 说明: `已清除 ${名字} 的主动交汇` };
     });
 }
 
@@ -242,7 +251,7 @@ export function 清空彼方数据(数据: 彼方数据, 环境: 变更环境): 
     if (清空返回 && !清空返回.成功) return 失败返回(数据, '外部', '未清空', 清空返回.失败原因 ?? '清空没生效');
     const 空数据 = emptyData();
     同步世界书(空数据, 环境);
-    return { kind: '提交', 数据: 空数据, 说明: '彼方: 数据已清空，清空后只分析清空之后的新楼层' };
+    return { kind: '提交', 数据: 空数据, 说明: '数据已清空，清空后只分析清空之后的新楼层' };
 }
 
 const 备份版本 = 1;
@@ -271,12 +280,18 @@ export function 导入数据(文本: string, 数据: 彼方数据, 环境: 变�
         return 失败返回(数据, '输入', '未导入', '内容不是一份数据');
     if (!Array.isArray(载荷.名单) || !载荷.NPC || typeof 载荷.NPC !== 'object' || Array.isArray(载荷.NPC))
         return 失败返回(数据, '输入', '未导入', '缺少「名单」或「NPC」');
+    const 新剧情时间 = typeof 载荷.剧情时间 === 'string' ? 载荷.剧情时间 : '';
+    const 清理NPC: Record<string, any> = {};
+    for (const [名, 卡] of Object.entries(载荷.NPC as Record<string, any>)) {
+        if (!卡 || typeof 卡 !== 'object' || Array.isArray(卡)) continue;
+        清理NPC[名] = 合并(卡, {}, { 剧情时间: 新剧情时间, 写入: '整份', 空值: '跳过', 钩子: '仅清理', npc名: 名 }, undefined, 全部可编辑字段);
+    }
     const 新数据: 彼方数据 = {
         ...数据,
         名单: 载荷.名单.map((名: unknown) => String(名 ?? '').trim()).filter(Boolean),
-        NPC: 载荷.NPC,
+        NPC: 清理NPC,
         统计: 载荷.统计 && typeof 载荷.统计 === 'object' ? 载荷.统计 : { 更新次数: 0, 最后更新: 0 },
-        剧情时间: typeof 载荷.剧情时间 === 'string' ? 载荷.剧情时间 : '',
+        剧情时间: 新剧情时间,
         暗线行动簿: Array.isArray(载荷.暗线行动簿) ? 载荷.暗线行动簿.map((s: unknown) => String(s ?? '').trim()).filter(Boolean).slice(-12) : [],
         ...(Array.isArray(载荷.面板顺序)
             ? { 面板顺序: 载荷.面板顺序.map((名: unknown) => String(名 ?? '').trim()).filter(Boolean) }

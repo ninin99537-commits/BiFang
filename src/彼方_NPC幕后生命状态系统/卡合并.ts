@@ -1,16 +1,14 @@
 // 彼方 · 卡合并：按 卡字段.ts 的合并方式把新值合入旧卡，并执行清理/判定钩子。
-import { CARD_FIELDS, 字段分组表, 废弃键, 改名字段, 合并方式表, 值形态表, 不进快照的键, 上限条数表, 条目校验表, 挤出归档字段, 待归档键, 待归档上限, 此前动向键, 动向时间键, 此前动向上限, 已锁字段, 补日期字段, 是恋爱对象, 是休眠, 允许AI清空字段, 主动交汇键, 事件结算键 } from './卡字段';
+import { CARD_FIELDS, 字段分组表, 废弃键, 改名字段, 合并方式表, 值形态表, 不进快照的键, 上限条数表, 条目校验表, 挤出归档字段, 待归档键, 待归档上限, 此前动向键, 动向时间键, 此前动向上限, 已锁字段, 补日期字段, 是恋爱对象, 是休眠, 允许AI清空字段, 主动交汇键, 事件结算键, 生理已检键, 生理空检键 } from './卡字段';
 import { 解析知情条目 } from './知情';
 import type { NpcStateCard } from './卡字段';
-import { RACE_SCALE_FIELDS, normalizeRaceScale, 一致化生理 } from './生理规则';
-import { withStoryDate } from './剧情时间';
+import { RACE_SCALE_FIELDS, PHYSIO_FIELDS, normalizeRaceScale, 一致化生理 } from './生理规则';
 import { 切区间, 区间末, 读日期文本, 开头日期, 全部日期文本, 以日期开头 } from './剧情日期';
 import { 应用恋爱回合, 校验标签, 是合法情感倾向 } from './恋爱规则';
 import { 应用立场回合, 新建立场诊断, 立场待重判键, 立场值键, 立场档键, 立场基准日期键, 立场上次互动日期键, 立场日涨键, 立场依据键, 初始立场值, 立场格式数值, 立场推算档 } from './立场规则';
 import type { 立场诊断 } from './立场规则';
 import { 合并台账, 读取台账, 清理休眠台账 } from './事务台账';
 import type { 台账诊断 } from './事务台账';
-import { 合并生活状态, 规范化生活状态 } from './生活状态';
 import _ from 'lodash';
 
 export type 空值语义 = '跳过' | '删除';
@@ -18,7 +16,7 @@ export type 钩子档位 = '全部' | '仅清理';
 export type 写入语义 = '增量' | '整份';
 export type 合并语境 = {
     剧情时间: string; 写入: 写入语义; 空值: 空值语义; 钩子: 钩子档位;
-    生理关闭?: boolean; 主角名?: string; 立场诊断?: 立场诊断; 本轮同场?: boolean; 本轮时刻?: number; 本轮楼层?: number;
+    生理关闭?: boolean; 主角名?: string; 立场诊断?: 立场诊断; 本轮同场?: boolean; 本轮时刻?: number; 本轮楼层?: number; npc名?: string;
 };
 
 // ── 字符串切分 / 规范化 / 去重 / 截断原语 ──
@@ -291,10 +289,6 @@ function 按方式合(名: string, 旧值: unknown, 新值: unknown, 语境: 合
         }
         case '词表':
             return 校验标签(String(新值)) || 校验标签(String(旧值 ?? '')) || undefined;
-        case '按类目': {
-            const 补日 = withStoryDate(非空串(新值), 语境.剧情时间);
-            return 规范化生活状态(语境.写入 === '整份' ? 补日 : 合并生活状态(旧值, 补日));
-        }
         case '按对象':
             return 合并往事(旧值, 非空串(新值), 语境.写入, 上限条数表[名]);
         default: {
@@ -352,6 +346,9 @@ export function 合并(
     字段们: readonly string[] = CARD_FIELDS,
 ): NpcStateCard {
     const merged: NpcStateCard = { ...(旧卡 ?? {}) };
+    if ((String(merged['是否怀孕'] ?? '') === 'true' || merged['是否怀孕'] === '是') && !String(merged['生理周期'] ?? '').includes('孕期')) {
+        merged['生理周期'] = '孕期 孕0周+0天';
+    }
     for (const 废弃 of 废弃键) delete merged[废弃];
     for (const 临时 of 不进快照的键()) delete merged[临时];
     const 迁移后 = 迁移旧字段名(merged);
@@ -360,6 +357,7 @@ export function 合并(
         Object.assign(merged, 迁移后);
     }
     const 迁过的新卡 = 迁移旧字段名(新卡) ?? 新卡;
+    const npc名 = 非空串(语境.npc名);
     const 旧在做 = 非空串(merged['当前在做']), 旧位置 = 非空串(merged['位置']), 旧动向时间 = 非空串(merged[动向时间键]);
 
     const AI路径 = 语境.钩子 === '全部';
@@ -401,8 +399,6 @@ export function 合并(
     }
 
     // 清理型自愈（两档都跑）
-    if (typeof merged['生活状态'] === 'string' && merged['生活状态'].trim())
-        merged['生活状态'] = 规范化生活状态(withStoryDate(merged['生活状态'], 语境.剧情时间));
     if (merged['近期关键事件']) merged['近期关键事件'] = dedupeRecentEvents(merged['近期关键事件'], 剧情今天(语境));
     if (是休眠(merged)) 清理休眠台账(merged);
     if (语境.写入 === '增量' && typeof merged['人际关系'] === 'string' && merged['人际关系'].trim()) {
@@ -418,7 +414,7 @@ export function 合并(
         merged[立场待重判键] = '是';
         delete merged[立场基准日期键]; delete merged[立场上次互动日期键]; delete merged[立场日涨键];
         delete merged[立场依据键];
-        console.info(`[彼方] ${merged['曾用名'] || ''} 取消了恋爱标记 → 立场重置为 ${初始立场值}（路人），已标记「待重判」`);
+        console.info(`[彼方] ${npc名} 取消了恋爱标记 → 立场重置为 ${初始立场值}（路人），已标记「待重判」`);
     }
 
     if (语境.钩子 !== '全部') return merged;
@@ -433,7 +429,7 @@ export function 合并(
         const rawScale = 新卡?.[scaleField];
         if (rawScale === undefined) continue;
         const normalized = normalizeRaceScale(scaleField, rawScale);
-        if (normalized === null) console.warn(`[彼方] ${merged['曾用名'] || ''} 「${scaleField}」取值不合法(${rawScale}), 已忽略并保留原值`);
+        if (normalized === null) console.warn(`[彼方] ${npc名} 「${scaleField}」取值不合法(${rawScale}), 已忽略并保留原值`);
         else merged[scaleField] = normalized;
     }
     if (typeof 新卡?.['曾用名'] === 'string' && 新卡['曾用名'].trim()) merged['曾用名'] = 新卡['曾用名'].trim();
@@ -441,9 +437,16 @@ export function 合并(
     if (typeof 新卡?.[主动交汇键] === 'string' && 新卡[主动交汇键].trim()) merged[主动交汇键] = 新卡[主动交汇键].trim();
 
     if (生理关) {
-        if (丢弃.length > 0) console.info(`[彼方] ${merged['曾用名'] || ''} 生理监测已关闭: 本轮丢弃 ${丢弃.length} 个生理字段(数据仍在卡上, 重开开关继续)`);
+        if (丢弃.length > 0) console.info(`[彼方] ${npc名} 生理监测已关闭: 本轮丢弃 ${丢弃.length} 个生理字段(数据仍在卡上, 重开开关继续)`);
     }
-    else 一致化生理({ 卡: merged, 旧卡, 剧情时间: 语境.剧情时间, 本轮更新: 新卡, 本次有新受孕事件 });
+    else {
+        const 有生理内容 = PHYSIO_FIELDS.some(f => merged[f] !== undefined && merged[f] !== null && String(merged[f] ?? '').trim() !== '');
+        if (!有生理内容 && 非空串(新卡?.[生理已检键]) === '不适用') {
+            merged[生理已检键] = '不适用';
+            delete merged[生理空检键];
+        }
+        一致化生理({ 卡: merged, 旧卡, 剧情时间: 语境.剧情时间, 本轮更新: 新卡, 本次有新受孕事件, npc名 });
+    }
 
     // 恋爱子系统（闸在复制事件之前）
     if (是恋爱对象(merged)) {
@@ -452,11 +455,11 @@ export function 合并(
             const 事件数组 = 过滤本轮已结算(merged, '恋爱', 原始事件数组, 语境.本轮楼层);
             if (事件数组.length > 0) merged['恋爱事件'] = _.cloneDeep(事件数组);
         }
-        else if (恋爱事件 !== undefined && 恋爱事件 !== null) console.warn(`[彼方] ${merged['曾用名'] || ''} 「恋爱事件」形态不合法(应为事件数组), 已忽略`);
+        else if (恋爱事件 !== undefined && 恋爱事件 !== null) console.warn(`[彼方] ${npc名} 「恋爱事件」形态不合法(应为事件数组), 已忽略`);
         const AI倾向 = 非空串(新卡?.['情感倾向']), 卡倾向 = 非空串(merged['情感倾向']);
         if (AI倾向 && 是合法情感倾向(AI倾向) && String(merged['恋爱开局'] ?? '').trim() !== '是' && (!卡倾向 || 卡倾向 === '常规'))
             merged['情感倾向'] = AI倾向;
-        Object.assign(merged, 应用恋爱回合(merged, merged['恋爱事件'] ?? [], 语境.剧情时间));
+        Object.assign(merged, 应用恋爱回合(merged, merged['恋爱事件'] ?? [], 语境.剧情时间, npc名));
         const 标签本轮 = typeof 新卡?.['恋爱标签'] === 'string' ? 新卡['恋爱标签'].trim() : '';
         if (!标签本轮 && merged['恋爱标签'] !== undefined) {
             const 归一 = 校验标签(String(merged['恋爱标签'] ?? ''));
@@ -465,29 +468,29 @@ export function 合并(
         delete merged['恋爱事件'];
     }
     else if (新卡?.['恋爱事件'] !== undefined && 新卡['恋爱事件'] !== null)
-        console.warn(`[彼方] ${merged['曾用名'] || ''} 未标记为恋爱对象却返回了「恋爱事件」, 已忽略`);
+        console.warn(`[彼方] ${npc名} 未标记为恋爱对象却返回了「恋爱事件」, 已忽略`);
 
     // 立场子系统（与恋爱互斥；临时载荷无条件删除）
     const 立场诊断 = 语境.立场诊断 ?? 新建立场诊断();
     if (是恋爱对象(merged)) {
         if (新卡?.['立场事件'] !== undefined && 新卡['立场事件'] !== null)
-            console.warn(`[彼方] ${merged['曾用名'] || ''} 是恋爱对象却返回了「立场事件」, 已忽略（互斥：恋爱对象的距离由好感阶段表达）`);
+            console.warn(`[彼方] ${npc名} 是恋爱对象却返回了「立场事件」, 已忽略（互斥：恋爱对象的距离由好感阶段表达）`);
     }
     else {
         const 立场事件 = 新卡?.['立场事件'], 原始事件数组 = 提取事件数组(立场事件);
         if (立场事件 !== undefined && 立场事件 !== null && 原始事件数组.length === 0) {
             if (!Array.isArray(立场事件) || 立场事件.length > 0) 立场诊断.非法丢弃 = (立场诊断.非法丢弃 ?? 0) + 1;
-            console.warn(`[彼方] ${merged['曾用名'] || ''} 「立场事件」形态不合法(应为事件数组), 已忽略`);
+            console.warn(`[彼方] ${npc名} 「立场事件」形态不合法(应为事件数组), 已忽略`);
         }
         const 事件数组 = 过滤本轮已结算(merged, '立场', 原始事件数组, 语境.本轮楼层);
         if (事件数组.length > 0) merged['立场事件'] = _.cloneDeep(事件数组);
-        const { 补丁, 清空 } = 应用立场回合(merged, 事件数组, 语境.剧情时间, 立场诊断, !!语境.本轮同场);
+        const { 补丁, 清空 } = 应用立场回合(merged, 事件数组, 语境.剧情时间, 立场诊断, !!语境.本轮同场, npc名);
         Object.assign(merged, 补丁);
         for (const 键 of 清空) delete merged[键];
         if (事件数组.length > 0) delete merged[立场待重判键];
     }
     if (立场诊断.其它计数 > 0 || 立场诊断.表外类型.length > 0)
-        console.info(`[彼方] NPC「${merged['曾用名'] || ''}」立场事件：其它 ${立场诊断.其它计数} 条${立场诊断.表外类型.length ? `, 表外类型 ${立场诊断.表外类型.join('/')}` : ''}`);
+        console.info(`[彼方] NPC「${npc名}」立场事件：其它 ${立场诊断.其它计数} 条${立场诊断.表外类型.length ? `, 表外类型 ${立场诊断.表外类型.join('/')}` : ''}`);
     delete merged['立场事件'];
 
     merged['最后更新'] = 语境.本轮时刻 ?? Date.now();

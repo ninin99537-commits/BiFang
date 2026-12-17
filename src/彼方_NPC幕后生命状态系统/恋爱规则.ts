@@ -194,7 +194,7 @@ type 轴桶 = { 涨: number; 落: number; 有事件: boolean; 有坏事件: bool
 const 造轴桶 = (): 轴桶 => ({ 涨: 0, 落: 0, 有事件: false, 有坏事件: false, 类型: [] });
 
 /** 恋爱回合结算(纯函数): 分桶折算 → 夹涨桶 → 日上限/冷落/时间回落 → 地板截断 → 重算阶段 → 写入近期关键事件 */
-function 应用恋爱回合(卡: Record<string, any>, 事件列表: any, storyTimeText: string): Record<string, any> {
+function 应用恋爱回合(卡: Record<string, any>, 事件列表: any, storyTimeText: string, npc名 = ''): Record<string, any> {
     const 补丁: Record<string, any> = {};
     const 倾向名 = 是合法情感倾向(卡?.['情感倾向']) ? 去空白(卡['情感倾向']) : '常规';
     if (!去空白(卡?.['情感倾向'])) 补丁['情感倾向'] = '常规';
@@ -275,7 +275,7 @@ function 应用恋爱回合(卡: Record<string, any>, 事件列表: any, storyTi
     }
     if (坏事件计数 > 0) {
         const 还有 = 坏事件计数 > 坏事件描述.length ? `（另有 ${坏事件计数 - 坏事件描述.length} 条）` : '';
-        console.warn(`[彼方] ${卡['曾用名'] || ''} 本轮 ${坏事件计数} 条恋爱事件的数值算不出可信结果，已整条丢弃（不写好感/情欲的值与阶段）：${坏事件描述.join(' / ')}${还有}`);
+        console.warn(`[彼方] ${npc名} 本轮 ${坏事件计数} 条恋爱事件的数值算不出可信结果，已整条丢弃（不写好感/情欲的值与阶段）：${坏事件描述.join(' / ')}${还有}`);
     }
 
     for (const 轴 of 恋爱轴) if (桶[轴].涨 > 0) 桶[轴].涨 = Math.min(桶[轴].涨, 单轮上限[轴]);

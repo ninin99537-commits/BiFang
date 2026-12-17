@@ -81,7 +81,7 @@ function applyUpdate(data: 彼方数据, parsed: Record<string, any> | null, pla
             || (!!原名 && 同场集.has(原名))
             || 拆曾用名(旧卡?.['曾用名']).some(n => 同场集.has(n))
             || 拆曾用名(新卡?.['曾用名']).some(n => 同场集.has(n));
-        const 合并后 = 合并(旧卡, 新卡, { 剧情时间: storyTimeText, 写入: '增量', 空值: '跳过', 钩子: '全部', 生理关闭: !生理监测, 主角名: playerName ?? '', 立场诊断, 本轮同场, 本轮时刻, 本轮楼层 }, 诊断);
+        const 合并后 = 合并(旧卡, 新卡, { 剧情时间: storyTimeText, 写入: '增量', 空值: '跳过', 钩子: '全部', 生理关闭: !生理监测, 主角名: playerName ?? '', 立场诊断, 本轮同场, 本轮时刻, 本轮楼层, npc名: 名字 }, 诊断);
         const 原已照面 = String(旧卡?.[已照面键] ?? '').trim();
         if (本轮同场 || 是恋爱对象(合并后) || ['相熟', '交好', '亲近'].includes(String(合并后[立场档键] ?? ''))) {
             合并后[已照面键] = '是';
@@ -116,8 +116,7 @@ function applyUpdate(data: 彼方数据, parsed: Record<string, any> | null, pla
         else if (合并后?.['未完成事项变动'] !== undefined) delete 合并后['未完成事项变动'];
         return 合并后;
     };
-    const removedNpcs: string[] = [];
-    const removedSet = new Set(removedNpcs), deceasedEntries = 归一已故NPC(parsed['已故NPC']);
+    const deceasedEntries = 归一已故NPC(parsed['已故NPC']);
     const deceasedSet = new Set(deceasedEntries.map(e => e.名));
     // 阶段 1：主角剔除、autoTrack、防诈尸与改名迁移
     const 待合并列表: Array<{ name: string; oldName?: string; oldCard: Record<string, any> | undefined; card: Record<string, any>; isNew: boolean }> = [];
@@ -133,7 +132,9 @@ function applyUpdate(data: 彼方数据, parsed: Record<string, any> | null, pla
         const resolved = resolveRenamedNpc(newData, name, card, playerName);
         if (是已故(resolved.oldCard)) { console.info(`[彼方] NPC「${resolved.name}」已故，忽略模型本轮返回的状态卡覆盖`); continue; }
         const 新卡 = { ...card };
-        if (resolved.oldCard && String(resolved.oldCard['暗线账本'] ?? '').trim() && 新卡['暗线账本'] !== undefined && !String(新卡['暗线账本'] ?? '').trim() && !/收尾|完成|作废|放弃|结束|办结|了结/.test(String(resolved.oldCard['暗线账本']))) {
+        const 旧暗线 = String(resolved.oldCard?.['暗线账本'] ?? '').trim();
+        const 是结构化暗线 = /计划[:：]|阶段[:：]/.test(旧暗线);
+        if (resolved.oldCard && 是结构化暗线 && 新卡['暗线账本'] !== undefined && !String(新卡['暗线账本'] ?? '').trim() && !/收尾|完成|作废|放弃|结束|办结|了结/.test(旧暗线)) {
             delete 新卡['暗线账本'];
             console.warn(`[彼方] NPC「${resolved.name}」试图清空进行中的暗线账本(旧值未含收尾/完成/作废等收束词)，已忽略本次清空、保留旧账本`);
         }
@@ -144,7 +145,7 @@ function applyUpdate(data: 彼方数据, parsed: Record<string, any> | null, pla
     if (生理监测 && subPhysioParsed && typeof subPhysioParsed === 'object' && !Array.isArray(subPhysioParsed)) {
         const 名称索引 = new Map<string, string>(), 本轮新建集合 = new Set<string>();
         const 登记权威名 = (authName: string, cardA?: Record<string, any>, cardB?: Record<string, any>) => {
-            if (!authName || removedSet.has(authName) || deceasedSet.has(authName) || 是已故(cardA) || 是已故(cardB)) return;
+            if (!authName || deceasedSet.has(authName) || 是已故(cardA) || 是已故(cardB)) return;
             名称索引.set(authName, authName);
             for (const alias of [...拆曾用名(cardA?.['曾用名']), ...拆曾用名(cardB?.['曾用名'])]) {
                 if (alias && !名称索引.has(alias)) 名称索引.set(alias, authName);
@@ -153,7 +154,7 @@ function applyUpdate(data: 彼方数据, parsed: Record<string, any> | null, pla
         for (const [n, c] of Object.entries(newData.NPC)) 登记权威名(n, c);
         for (const item of 待合并列表) {
             登记权威名(item.name, item.oldCard, item.card);
-            if (item.isNew && !removedSet.has(item.name) && !deceasedSet.has(item.name)) 本轮新建集合.add(item.name);
+            if (item.isNew && !deceasedSet.has(item.name)) 本轮新建集合.add(item.name);
         }
         Object.assign(副模型对齐补丁, 对齐副模型生理补丁(subPhysioParsed, { 名称索引, 本轮新建集合 }));
     }
@@ -178,13 +179,11 @@ function applyUpdate(data: 彼方数据, parsed: Record<string, any> | null, pla
     }
     if (生理监测) {
         for (const [targetName, subPatch] of Object.entries(副模型对齐补丁)) {
-            if (主模型已合.has(targetName) || removedSet.has(targetName) || deceasedSet.has(targetName)) continue;
+            if (主模型已合.has(targetName) || deceasedSet.has(targetName)) continue;
             const existingCard = newData.NPC[targetName];
             if (existingCard && !是已故(existingCard)) 执行合并(targetName, existingCard, subPatch);
         }
     }
-    for (const name of removedNpcs) delete newData.NPC[name];
-    if (removedNpcs.length > 0) newData.名单 = newData.名单.filter((n: string) => !removedSet.has(n));
     const deceasedNpcs: string[] = [];
     for (const entry of deceasedEntries) {
         const card = newData.NPC[entry.名];
@@ -257,11 +256,11 @@ function applyUpdate(data: 彼方数据, parsed: Record<string, any> | null, pla
             }
         }
     }
-    const notUpdatedNpcs = newData.名单.filter((n: string) => !updatedNames.includes(n) && !removedSet.has(n) && !deceasedNpcs.includes(n) && !是休眠(newData.NPC[n]) && !是已故(newData.NPC[n]));
+    const notUpdatedNpcs = newData.名单.filter((n: string) => !updatedNames.includes(n) && !deceasedNpcs.includes(n) && !是休眠(newData.NPC[n]) && !是已故(newData.NPC[n]));
     if (notUpdatedNpcs.length > 0) console.warn(`[彼方] 以下已追踪NPC本次整卡未返回(状态保持旧值, 剧情已推进时可能漏更新): ${notUpdatedNpcs.join('、')}`);
     newData.统计.更新次数 = (newData.统计.更新次数 ?? 0) + 1;
     newData.统计.最后更新 = 本轮时刻;
-    return { 数据: newData, 摘要: { 更新: updatedNames, 移除: removedNpcs, 已故: deceasedNpcs, 跳过: skippedNewNpcs, 未回票: 未回票记录 } };
+    return { 数据: newData, 摘要: { 更新: updatedNames, 移除: [], 已故: deceasedNpcs, 跳过: skippedNewNpcs, 未回票: 未回票记录 } };
 }
 
 export { applyUpdate, maskBaseUrl };

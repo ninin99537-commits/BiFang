@@ -448,7 +448,12 @@
 .bf-chip-age.is-bday { background: var(--bf-accent-soft); border-color: var(--bf-accent-border); color: var(--bf-accent-text); }
 .bf-chip-sleep { background: transparent; border: 1px dashed var(--bf-control-line); color: var(--bf-muted); }
 .bf-dir-item.is-sleeping, .bf-person.is-sleeping { opacity: 0.62; }
+.bf-person.is-deceased { opacity: 0.56; }
+.bf-person.is-deceased .bf-avatar { filter: grayscale(0.85); }
 .bf-dir-sleep { display: inline-block; margin-left: 5px; padding: 0 5px; border-radius: 4px; border: 1px dashed var(--bf-control-line); font-size: 10px; line-height: 1.4; color: var(--bf-muted); vertical-align: middle; }
+.bf-npc-meet { margin: 0 0 16px; }
+.bf-meet-clear { flex: none; padding: 2px 8px; border: 1px solid var(--bf-control-line); border-radius: var(--bf-radius-sm); font-size: var(--bf-t-xs); color: var(--bf-muted); text-decoration: none; }
+.bf-meet-clear:hover:not(:disabled) { border-color: var(--bf-danger); color: var(--bf-danger); text-decoration: none; }
 .bf-profile-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 7px; flex: none; margin-left: auto; }
 
 /* 焦点纸面「此刻」 */
@@ -469,9 +474,6 @@
 .bf-now-item dt { margin: 0; }
 .bf-now-item.is-long { grid-column: 1 / -1; }
 .bf-now-item dd { margin: 2px 0 0; font-size: var(--bf-t-base); line-height: 1.7; color: var(--bf-secondary); white-space: pre-wrap; overflow-wrap: anywhere; }
-.bf-now-life { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 14px 0 0; padding-top: 12px; border-top: 1px dashed var(--bf-line); color: var(--bf-muted); font-size: var(--bf-t-xs); white-space: pre-wrap; }
-.bf-now-life-item { white-space: nowrap; }
-.bf-now-life-label { font-weight: 500; color: var(--bf-secondary); }
 
 /* 未了之事个人台账 */
 .bf-ledger { margin-bottom: 26px; padding: 6px 0; }

@@ -1048,6 +1048,7 @@ provide(一致性面板键, 建一致性面板({ 数据: data, 去人物页: ope
 provide(仪表盘面板键, 建仪表盘面板({
   数据: data, 更新中: updating, 自动建档: autoTrackEnabled,
   自动休眠楼层: computed(() => settings.value.更新.自动休眠楼层 ?? 60),
+  自动休眠天数: computed(() => settings.value.更新.自动休眠天数 ?? 0),
   头像色号, newNpcName, openAddDialog, removeNpc, openNpc, reload, clearAll, clearing,
   建变更: () => 建变更环境(host),
   immersiveMode, 上一快照NPC, 日志备注: computed(() => debugLog.value?.备注 ?? []),

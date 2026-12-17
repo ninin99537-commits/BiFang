@@ -61,6 +61,14 @@
         <p class="bf-deceased-archive-note">已停止幕后推演，世界书仅保留上述四项以防剧情遗忘</p>
       </section>
 
+      <div v-if="!editingNpc && selectedNpcCard[主动交汇键]" class="bf-meet-bar bf-npc-meet" role="status">
+        <span class="bf-meet-title">主动交汇打算</span>
+        <div class="bf-meet-item is-urgent">
+          <span class="bf-meet-reason">{{ cleanText(selectedNpcCard[主动交汇键]) }}</span>
+          <button type="button" class="bf-text-btn bf-meet-clear" :disabled="updating" @click="清除交汇">清除</button>
+        </div>
+      </div>
+
       <section class="bf-now" aria-label="当前状态">
         <div class="bf-now-main">
           <span class="bf-field-label">当前在做</span>
@@ -76,10 +84,6 @@
             </dd>
           </div>
         </dl>
-        <p v-if="生活状态条目.length" class="bf-now-life">
-          <span v-for="条 in 生活状态条目" :key="条.类" class="bf-now-life-item"><b class="bf-now-life-label">{{ 条.类 }}</b> {{ 条.时间 }}<template v-if="条.距今"> · {{ 条.距今 }}</template></span>
-        </p>
-        <p v-else-if="selectedNpcCard['生活状态']" class="bf-now-life">{{ cleanText(selectedNpcCard['生活状态']) }}</p>
       </section>
 
       <section class="bf-ledger" aria-labelledby="bf-ledger-title">
@@ -140,10 +144,13 @@
         <template v-for="组 in 展示侧记分组" :key="组.key">
           <h4 class="bf-notes-group">{{ 组.标题 }}</h4>
           <dl class="bf-notes-grid">
-            <div v-for="field in 组.字段" :key="field" class="bf-note" :class="{ 'is-wide': 列表字段.includes(field), 'is-secret': !editingNpc && (field === '藏起来的打算' || field === '暗线账本'), 'is-timeline': !editingNpc && field === '近期关键事件', 'is-rel': !editingNpc && field === '人际关系', 'is-know': !editingNpc && field === '知情' }">
+            <div v-for="field in 组.字段" :key="field" class="bf-note" :class="{ 'is-wide': 列表字段.includes(field), 'is-secret': !editingNpc && field === '暗线账本', 'is-timeline': !editingNpc && field === '近期关键事件', 'is-rel': !editingNpc && field === '人际关系', 'is-know': !editingNpc && field === '知情' }">
               <dt v-if="editingNpc || field !== '往事'" :title="字段说明表[field] || field">
-                <PhEyeSlash v-if="!editingNpc && (field === '藏起来的打算' || field === '暗线账本')" :size="12" weight="regular" aria-hidden="true" /><span>{{ field }}</span>
-                <span v-if="!editingNpc && (field === '藏起来的打算' || field === '暗线账本')" class="bf-chip bf-chip-secret">仅幕后可见 · 不注入主 AI</span>
+                <PhEyeSlash v-if="!editingNpc && field === '暗线账本'" :size="12" weight="regular" aria-hidden="true" /><span>{{ field }}</span>
+                <span v-if="!editingNpc && field === '暗线账本'" class="bf-chip bf-chip-secret">仅幕后可见 · 不注入主 AI</span>
+                <button v-if="!editingNpc && 可锁字段.includes(field)" type="button" class="bf-text-btn bf-lock-pill" :class="{ 'is-on': 字段已锁(field) }" :disabled="updating" :aria-pressed="字段已锁(field)" :title="字段已锁(field) ? `${field}已锁定: 幕后模型改不动它(你在编辑里照样能改)。点一下解锁` : `锁定${field}: 之后幕后模型不再改写它`" @click="切换锁(field)">
+                  <PhLock v-if="字段已锁(field)" :size="12" weight="fill" aria-hidden="true" /><PhLockOpen v-else :size="12" weight="regular" aria-hidden="true" />{{ 字段已锁(field) ? '已锁' : '锁' }}
+                </button>
               </dt>
               <dd>
                 <template v-if="editingNpc && 字段控件表[field]">
@@ -165,13 +172,9 @@
                     <input class="bf-input bf-input-sm" :value="生理明细" placeholder="Day 12/28 或 孕 16周+3天" aria-label="生理明细" @input="设生理明细(($event.target as HTMLInputElement).value)" />
                     <span v-if="周期长度" class="bf-readonly" title="周期长度是彼方锁定值，不可手改">/{{ 周期长度 }}</span>
                   </div>
-                  <textarea v-else v-model="editDraft[field]" class="bf-textarea bf-textarea-sm" rows="2" :aria-label="field"></textarea>
+                  <textarea v-else v-model="editDraft[field]" class="bf-textarea bf-textarea-sm" rows="3" :placeholder="字段控件表[field].placeholder" :aria-label="field"></textarea>
                   <p class="bf-field-hint">{{ 字段控件表[field].提示 }}</p>
                 </template>
-                <div v-else-if="editingNpc && field === '生活状态'" class="bf-split-col">
-                  <label v-for="类目 in 生活状态类目" :key="类目" class="bf-split-row"><span class="bf-split-label">{{ 类目 }}</span><input class="bf-input bf-input-sm" :value="生活状态项[类目]" :placeholder="`${类目}的时间与事件`" :aria-label="`生活状态 - ${类目}`" @input="设生活状态项(类目, ($event.target as HTMLInputElement).value)" /></label>
-                  <p class="bf-field-hint">三项拼成「吃饭(…); 洗漱(…); 睡眠(…)」整份写回；空项不写进串。</p>
-                </div>
                 <div v-else-if="editingNpc && field === '近期关键事件'" class="bf-split-col">
                   <label v-for="序号 in 近期事件上限" :key="序号" class="bf-split-row"><span class="bf-split-label">{{ 序号 }}</span><input class="bf-input bf-input-sm" :value="近期事件项[序号 - 1]" :placeholder="`第 ${序号} 条（留空 = 该条不存在）`" :aria-label="`近期关键事件 第 ${序号} 条`" @input="设近期事件项(序号 - 1, ($event.target as HTMLInputElement).value)" /></label>
                   <p class="bf-field-hint">最多 3 条，按「；」拼回；清空某条即删该条。</p>
@@ -186,7 +189,7 @@
                     <li v-for="(条, 序) in 列表项(field)" :key="序"><span class="bf-past-who">{{ 拆往事条目(条).对象 }}</span><span class="bf-past-date">{{ 拆往事条目(条).日期 }}</span><span class="bf-past-text">{{ 拆往事条目(条).正文 }}</span></li>
                   </ul>
                 </details>
-                <div v-else-if="immersiveMode && (field === '藏起来的打算' || field === '暗线账本') && !临时看秘密" class="bf-secret-mask">
+                <div v-else-if="immersiveMode && field === '暗线账本' && !临时看秘密" class="bf-secret-mask">
                   <button type="button" class="bf-text-btn" @click="临时看秘密 = true">（沉浸模式已隐藏秘密内容，点击临时查看）</button>
                 </div>
                 <div v-else-if="immersiveMode && field === '知情' && !临时看知情" class="bf-secret-mask">
@@ -204,7 +207,7 @@
                   </li>
                 </ul>
                 <template v-else>{{ cleanText(selectedNpcCard[field]) }}</template>
-                <button v-if="!editingNpc && immersiveMode && (field === '藏起来的打算' || field === '暗线账本') && 临时看秘密" type="button" class="bf-text-btn bf-mask-rehide" @click="临时看秘密 = false">重新遮罩</button>
+                <button v-if="!editingNpc && immersiveMode && field === '暗线账本' && 临时看秘密" type="button" class="bf-text-btn bf-mask-rehide" @click="临时看秘密 = false">重新遮罩</button>
                 <button v-if="!editingNpc && immersiveMode && field === '知情' && 临时看知情" type="button" class="bf-text-btn bf-mask-rehide" @click="临时看知情 = false">重新遮罩</button>
               </dd>
             </div>
@@ -242,7 +245,6 @@ import { PhCheck, PhEyeSlash, PhHeart, PhLock, PhLockOpen, PhMoon, PhPencilSimpl
 import { useNPC面板 } from './NPC面板';
 import RelationBody from './页面-关系身体.vue';
 import { 台账上限, 承诺紧迫度 } from './事务台账';
-import { 拆分生活状态 } from './生活状态';
 import { 位置简写表 } from './位置简写';
 import { 是休眠, 死亡原因键, 死亡时间键, 主动交汇键, 已照面键 } from './卡字段';
 import { 计算年龄与生日 } from './出生日期';
@@ -251,11 +253,11 @@ import { toastSuccess } from './toast';
 
 const {
   npcEntries, autoTrackEnabled, selectedNpc, selectedNpcCard, data, 头像色号,
-  editingNpc, 是恋爱对象, 有恋爱数据, 切换恋爱对象, 锚点已锁, 切换锚点锁, 已休眠, 切换休眠状态, isDeceased, deceasedDraft, openDeceasedEditor, closeDeceasedEditor, submitDeceased, reviveCurrentNpc, startEditNpc, saveEditNpc, cancelEditNpc, updating,
+  editingNpc, 是恋爱对象, 有恋爱数据, 切换恋爱对象, 锚点已锁, 切换锚点锁, 字段已锁, 切换锁, 可锁字段, 清除交汇, 已休眠, 切换休眠状态, isDeceased, deceasedDraft, openDeceasedEditor, closeDeceasedEditor, submitDeceased, reviveCurrentNpc, startEditNpc, saveEditNpc, cancelEditNpc, updating,
   cleanText, editDraft, 台账条目, 状态类, 结果草稿, 台账状态表, 改事务,
   新增事务草稿, 新增一条事务, detailFields, 字段说明表, 列表字段, 列表项, 知情展示,
   字段控件表, 切换标签, 草稿标签,
-  生活状态项, 设生活状态项, 生活状态类目, 近期事件项, 设近期事件项, 近期事件上限,
+  近期事件项, 设近期事件项, 近期事件上限,
   生理阶段, 生理明细, 周期长度, 设生理阶段, 设生理明细, 生理阶段选项,
   拖动排序, 可拖动,
   immersiveMode, 时间轴条目,
@@ -280,7 +282,6 @@ const 进行中数 = computed(() => 台账条目.value.filter(事务 => 事务.�
 const 已了结数 = computed(() => 台账条目.value.length - 进行中数.value);
 const 可见台账 = computed(() => (已办展开.value ? 台账条目.value : 台账条目.value.filter(事务 => 事务.状态 === '进行中')));
 const 简写位置 = computed(() => 位置简写表(Object.fromEntries(npcEntries.value.map(([名, 卡]) => [名, 卡?.['位置']]))));
-const 生活状态条目 = computed(() => 拆分生活状态(toValue(selectedNpcCard)?.['生活状态'], 剧情时间文本.value));
 const 立场提示 = computed(() => 渲染立场_面板(toValue(selectedNpcCard), 剧情时间文本.value, 是恋爱对象.value));
 const 立场悬停 = computed(() => {
   const 提示 = 立场提示.value;
@@ -351,13 +352,13 @@ const 已故档案行 = computed(() => {
   const 卡 = toValue(selectedNpcCard);
   return [
     { 标签: '名字', 值: selectedNpc.value || '' },
-    { 标签: '介绍', 值: String(卡?.['身份锚点'] ?? '').trim() || String(卡?.['外貌印象'] ?? '').trim() || '未记录' },
+    { 标签: '介绍', 值: String(卡?.['身份锚点'] ?? '').trim() || '未记录' },
     { 标签: '死亡时间', 值: String(卡?.[死亡时间键] ?? '').trim() || '未知' },
     { 标签: '死亡原因', 值: String(卡?.[死亡原因键] ?? '').trim() || '未记录' },
   ];
 });
 
-const 当前侧栏项 = [{ 键: '位置', rows: 1, 长判断: false }, { 键: '当前状态', rows: 2, 长判断: true }] as const;
+const 当前侧栏项 = [{ 键: '位置', rows: 1, 长判断: false }, { 键: '当前状态', rows: 2, 长判断: true }, { 键: '接下来想做', rows: 2, 长判断: true }] as const;
 const 外在置顶字段 = new Set(['衣物/随身物', '伤势/体力']);
 const 外在纸条项 = computed(() => [{ 键: '衣物/随身物', 标签: '衣物 / 随身物' }, { 键: '伤势/体力', 标签: '伤势 / 体力' }].filter(项 => !!toValue(selectedNpcCard)?.[项.键]));
 const 展示侧记分组 = computed(() =>

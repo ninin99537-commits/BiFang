@@ -48,6 +48,7 @@
           <button type="button" class="bf-text-btn bf-meet-who" @click="openNpc(项.名)">{{ 项.名 }}</button>
           <span class="bf-meet-reason" :title="项.理由">{{ 项.理由 }}</span>
           <button type="button" class="bf-text-btn bf-meet-fill" @click="写进输入框(项)">写进输入框</button>
+          <button v-if="项.来源 === '交汇'" type="button" class="bf-text-btn bf-meet-clear" :disabled="updating" title="清除该人物的主动交汇标记" @click="清除交汇(项.名)">清除</button>
         </li>
       </ul>
     </section>
@@ -179,7 +180,7 @@
       </div>
 
       <ul v-else ref="名单列表" class="bf-people">
-        <li v-for="name in npcList" :key="name" class="bf-person" :class="{ 'is-changed': 本轮有变化(name), 'is-sleeping': 是休眠(data.NPC?.[name]) }">
+        <li v-for="name in npcList" :key="name" class="bf-person" :class="{ 'is-changed': 本轮有变化(name), 'is-deceased': 是已故(data.NPC?.[name]), 'is-sleeping': !是已故(data.NPC?.[name]) && 是休眠(data.NPC?.[name]) }">
           <button class="bf-person-open" :aria-describedby="可拖动 ? 'bf-dash-sort-hint' : undefined" @click="openNpc(name)" @keydown="键盘排序($event, npcList.indexOf(name))">
             <span class="bf-avatar" :class="'bf-avatar-tone-' + 头像色号(name)" aria-hidden="true">{{ name.trim().slice(0, 1) || '?' }}</span>
             <span class="bf-person-copy">
@@ -191,8 +192,9 @@
               <span class="bf-person-doing">{{ data.NPC?.[name]?.['当前在做'] || data.NPC?.[name]?.['当前状态'] || '还没有记录此刻的动向。' }}</span>
             </span>
             <span class="bf-person-tags">
+              <span v-if="是已故(data.NPC?.[name])" class="bf-chip bf-chip-deceased" title="已故：已停止幕后推演，世界书仅保留已故档案">已故</span>
               <span
-                v-if="是休眠(data.NPC?.[name])"
+                v-else-if="是休眠(data.NPC?.[name])"
                 class="bf-chip bf-chip-sleep"
                 :class="{ 'bf-chip-sleep-auto': 是自动休眠(data.NPC?.[name]) }"
                 :title="是自动休眠(data.NPC?.[name]) ? '因长期沉寂自动休眠；正文再次提及会自动唤醒' : '已手动设为休眠；不会自动唤醒'"
@@ -238,7 +240,7 @@ import { 位置简写表 } from './位置简写';
 import { use仪表盘面板 } from './仪表盘面板';
 import { 读取台账 } from './事务台账';
 import { 事实档案 } from './一致性面板';
-import { 是恋爱对象, 是休眠, 是自动休眠 } from './卡字段';
+import { 是恋爱对象, 是休眠, 是自动休眠, 是已故 } from './卡字段';
 import { 渲染立场_面板 } from './立场规则';
 import { toastSuccess } from './toast';
 
@@ -246,7 +248,7 @@ const {
   npcList, newNpcName, openAddDialog, autoTrackEnabled, data, removeNpc, openNpc,
   updating, reload, clearAll, clearing, stats, npcEntries, 待续事务数, 过期事务数, 头像色号,
   本轮有变化人数,
-  拖动排序, 可拖动, 体检, 切换休眠,
+  拖动排序, 可拖动, 体检, 切换休眠, 清除交汇,
   immersiveMode, 本轮Diff列表, 防全知拦截备注, 撤销单人变更,
   此刻切片列表, 主动交汇动态, lastSkip, clearSkip,
   apiReady, worldbookTarget, goSettings, manualUpdate,
@@ -332,7 +334,7 @@ const 进行中数 = (name: string) => 读取台账(data.value.NPC?.[name]?.['�
 const 过期数 = (name: string) => 事实档案({ NPC: { [name]: data.value.NPC?.[name] }, 剧情时间: data.value.剧情时间 }).过期数;
 const 是孕期 = (name: string) => {
   const 卡 = data.value.NPC?.[name];
-  const 孕 = 卡?.['是否怀孕'] === '是' || String(卡?.['是否怀孕'] ?? '') === 'true' || String(卡?.['生理周期'] ?? '').includes('孕期');
+  const 孕 = String(卡?.['生理周期'] ?? '').includes('孕期');
   if (!孕) return false;
   if (!immersiveMode.value) return true;
   const 知晓 = String(卡?.['怀孕知晓'] ?? '').trim();

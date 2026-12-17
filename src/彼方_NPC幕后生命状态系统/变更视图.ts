@@ -55,16 +55,17 @@ export interface 主动交汇动态项 {
     理由: string;
     紧迫: boolean;
     隐秘?: boolean;
+    来源?: '交汇' | '约定';
 }
 
 const 对比字段表 = [
     '位置', '当前在做', '当前状态', '接下来想做', '心事', '当前目标',
-    '藏起来的打算', '知情', '人际关系', '衣物/随身物', '伤势/体力',
+    '知情', '人际关系', '衣物/随身物', '伤势/体力',
     '近期关键事件', '未完成事项', '对主角立场', '好感阶段', '情欲阶段',
     '名分', '休眠', '已故', '暗线账本', '异常痕迹', '资源/筹码',
 ] as const;
 
-const 隐私字段集 = new Set<string>(['藏起来的打算', '暗线账本', '知情']);
+const 隐私字段集 = new Set<string>(['暗线账本', '知情']);
 
 function 孕期已确认(卡: Record<string, any> | null | undefined): boolean {
     const 知晓 = String(卡?.['怀孕知晓'] ?? '').trim();
@@ -73,9 +74,7 @@ function 孕期已确认(卡: Record<string, any> | null | undefined): boolean {
 
 function 含孕期状态(卡: Record<string, any> | null | undefined): boolean {
     if (!卡) return false;
-    return 卡['是否怀孕'] === '是'
-        || String(卡['是否怀孕'] ?? '') === 'true'
-        || String(卡['生理周期'] ?? '').includes('孕期');
+    return String(卡['生理周期'] ?? '').includes('孕期');
 }
 
 function 台账指纹(raw: unknown): string {
@@ -104,7 +103,7 @@ function 读对比字段文本(卡: Record<string, any> | null | undefined, 字�
 
 function 判字段隐私(字段: string, 新卡: Record<string, any>): boolean {
     if (隐私字段集.has(字段)) return true;
-    if ((字段 === '是否怀孕' || 字段 === '生理周期') && 含孕期状态(新卡) && !孕期已确认(新卡)) return true;
+    if (字段 === '生理周期' && 含孕期状态(新卡) && !孕期已确认(新卡)) return true;
     return false;
 }
 
@@ -180,14 +179,14 @@ export function 计算本轮变更摘要(
             }
         }
 
-        // 未确认孕期变动（生理周期/是否怀孕）作为隐私项记录
+        // 未确认孕期变动（生理周期）作为隐私项记录
         const 旧孕 = 含孕期状态(旧卡);
         const 新孕 = 含孕期状态(新卡);
         if (旧孕 !== 新孕 && 新孕) {
             变更项.push({
-                字段: '是否怀孕',
-                旧值: 旧孕 ? '是' : '否',
-                新值: String(新卡['生理周期'] ?? '').trim() || '是',
+                字段: '生理周期',
+                旧值: String(旧卡['生理周期'] ?? '').trim() || '（空）',
+                新值: String(新卡['生理周期'] ?? '').trim() || '孕期',
                 隐私: !孕期已确认(新卡),
             });
         }
@@ -329,7 +328,7 @@ export function 提取主动交汇动态(data: 彼方数据 | null | undefined):
         if (!卡 || typeof 卡 !== 'object' || 是休眠(卡) || 是已故(卡)) continue;
         const 交汇 = String(卡[主动交汇键] ?? '').trim();
         if (交汇) {
-            结果.push({ 名, 理由: 交汇, 紧迫: true });
+            结果.push({ 名, 理由: 交汇, 紧迫: true, 来源: '交汇' });
         }
         for (const 事务 of 读取台账(卡[台账字段])) {
             if (事务.状态 !== '进行中') continue;
@@ -344,6 +343,7 @@ export function 提取主动交汇动态(data: 彼方数据 | null | undefined):
                 名,
                 理由: `${前缀}：${事务.内容}`,
                 紧迫: 度.剩余天数 <= 0,
+                来源: '约定',
             });
         }
     }

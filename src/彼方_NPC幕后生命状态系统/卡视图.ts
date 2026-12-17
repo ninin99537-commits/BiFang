@@ -1,5 +1,5 @@
 // 彼方 · 卡视图：将入库卡投影为发给模型的视图（纯函数），以及显式副作用层「播种回写」。
-import { 不发模型的键, 字段分组表, 是恋爱对象, 待归档键, 待归档攒批门槛 } from './卡字段';
+import { 不发模型的键, 废弃键, 字段分组表, 是恋爱对象, 待归档键, 待归档攒批门槛 } from './卡字段';
 import { 立场档键, 立场档名们, 立场待重判键, 渲染立场 } from './立场规则';
 import { extractPregnancyWeek, PREGNANCY_KNOWN_CONFIRMED, PREGNANCY_KNOWN_SUSPECT } from './生理规则';
 import { 读取台账 } from './事务台账';
@@ -48,6 +48,8 @@ export function 卡视图(卡: 卡, 选项: 卡视图选项 = {}): 卡 {
         出['未完成事项'] = 读取台账(出['未完成事项']);
     for (const 键 of 不发模型的键())
         delete 出[键];
+    for (const 键 of 废弃键)
+        delete 出[键];
     if (!是恋爱对象(出)) {
         for (const 键 of 字段分组表['恋爱'] ?? [])
             delete 出[键];
@@ -69,8 +71,7 @@ export function 卡视图(卡: 卡, 选项: 卡视图选项 = {}): 卡 {
     }
 
     if (选项.隐藏生理) {
-        const 怀孕值 = String(卡?.['是否怀孕'] ?? '');
-        const 孕期中 = 怀孕值 === 'true' || 怀孕值 === '是' || String(卡?.['生理周期'] ?? '').includes('孕期');
+        const 孕期中 = String(卡?.['生理周期'] ?? '').includes('孕期');
         const 知晓 = String(卡?.['怀孕知晓'] ?? '').trim();
         const 留摘要 = !孕期中 || 知晓 === PREGNANCY_KNOWN_CONFIRMED;
         for (const 键 of [...(字段分组表['生理'] ?? []), ...生理副接口隐藏键]) {

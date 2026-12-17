@@ -1,9 +1,9 @@
 import { computed, inject, reactive, ref, watch } from 'vue';
 import type { ComputedRef, InjectionKey, Ref } from 'vue';
-import { 字段分组表, 字段说明表, 已锁字段, CARD_FIELDS, 合并方式表, 上限条数表, 是恋爱对象 as 是恋爱对象判定, 是休眠 as 是休眠判定, 是已故, 死亡原因键, 死亡时间键 } from './卡字段';
+import { 字段分组表, 字段说明表, 可锁字段, 已锁字段, CARD_FIELDS, 合并方式表, 上限条数表, 是恋爱对象 as 是恋爱对象判定, 是休眠 as 是休眠判定, 是已故, 死亡原因键, 死亡时间键 } from './卡字段';
 import { 拆列表条目 } from './卡合并';
 import { 知情展示 } from './知情';
-import { 更新状态卡, 改事务状态, 新增事务, 处理变更结果, 切换字段锁, 切换休眠, 标记已故, 取消已故, 设置面板顺序 } from './数据变更';
+import { 更新状态卡, 改事务状态, 新增事务, 处理变更结果, 切换字段锁, 切换休眠, 标记已故, 取消已故, 清除主动交汇, 设置面板顺序 } from './数据变更';
 import type { 变更环境 } from './数据变更';
 import type { 彼方数据 } from './快照';
 import { toastSuccess, toastWarning } from './toast';
@@ -30,7 +30,7 @@ export type 字段控件 =
   | { type: 'date'; 提示: string }
   | { type: 'input'; placeholder: string; 提示: string }
   | { type: 'cycle'; 提示: string }
-  | { type: 'textarea'; 提示: string };
+  | { type: 'textarea'; placeholder: string; 提示: string };
 
 const selectCtrl = (选项: readonly string[], 空值文案: string, 提示: string): 字段控件 => ({ type: 'select', 选项, 空值文案, 提示 });
 const numCtrl = (min: number, max: number, step: number, 提示: string): 字段控件 => ({ type: 'number', min, max, step, 提示 });
@@ -40,10 +40,12 @@ const 恋爱值提示 = '0–100，可留一位小数；留空 = 未结算（不
 
 function 建字段控件表(): Record<string, 字段控件> {
   return {
+    曾用名: inputCtrl('多个旧名/代号用顿号分隔，留空清除', '用于世界书绿灯触发、同场识别与改名合并'),
+    暗线账本: { type: 'textarea', placeholder: '简单秘密直接写；多步暗线按「计划：…；阶段：筹备/推进/收尾；下一步：…（触发：…；期限：YYYY-MM-DD）；已做：…；筹码：…；同伙：…；暴露风险：低/中/高」', 提示: '仅幕后可见，不注入主 AI；清空即结束或作废' },
     恋爱对象: selectCtrl(['是'], '（空 / 未标记）', '空 = 未标记; 「是」= 参与恋爱折算'),
     恋爱开局: selectCtrl(['是'], '（空 / 允许重报开局）', '「待AI判断」只是界面临时态，不落盘'),
-    是否怀孕: selectCtrl(['否', '是'], '（未记录）', '布尔语义，留空表示未记录'),
-    怀孕知晓: selectCtrl(PREGNANCY_KNOWN_VALUES, '（未记录）', '未知 / 疑似 / 确认 —— 防全知：本人的认知可以落后于事实'),
+    生理已检: selectCtrl(['是', '不适用'], '（未判定 / 自动检测）', '标记「不适用」可跳过男性或无周期角色的生理监测与空检；留空恢复自动检测'),
+    怀孕知晓: selectCtrl(PREGNANCY_KNOWN_VALUES, '（未记录）', '未知 / 疑似 / 已确认 —— 防全知：本人的认知可以落后于事实'),
     情感倾向: selectCtrl(Object.keys(情感倾向表), '（未设置）', '闭合词表，系数见 恋爱规则.ts'),
     名分: { type: 'select', 选项: 名分词表, 空值文案: '（空 = 未说定；「无」是另一个值）', 提示: '「无」是合法取值(算有恋爱历史)；清空 = 未说定，不会自动补「无」' },
     好感阶段: selectCtrl(好感阶段表.map(s => s.名), '（未结算）', '由好感值推导（±2 滞回），一般不用手改'),
@@ -94,6 +96,10 @@ export type NPC面板 = {
   知情展示: typeof 知情展示;
   锚点已锁: ComputedRef<boolean>;
   切换锚点锁: () => void;
+  字段已锁: (字段: string) => boolean;
+  切换锁: (字段: string) => void;
+  可锁字段: readonly string[];
+  清除交汇: () => void;
   已休眠: ComputedRef<boolean>;
   切换休眠状态: () => void;
   isDeceased: typeof 是已故;
@@ -105,9 +111,6 @@ export type NPC面板 = {
   字段控件表: Record<string, 字段控件>;
   切换标签: (词: string) => void;
   草稿标签: ComputedRef<string[]>;
-  生活状态项: ComputedRef<Record<string, string>>;
-  设生活状态项: (类目: string, 值: string) => void;
-  生活状态类目: readonly string[];
   近期事件项: ComputedRef<string[]>;
   设近期事件项: (序号: number, 值: string) => void;
   近期事件上限: number;
@@ -190,7 +193,6 @@ export function 建NPC面板(源: {
         字段: (字段分组表[组.key] || []).filter(
           f => f !== 台账字段
             && (f !== '身份锚点' || editingNpc.value)
-            && (f !== '生活状态' || editingNpc.value)
             && (editingNpc.value || !['生理', '恋爱'].includes(组.key))
             && (选中卡.value?.[f] || editingNpc.value),
         ),
@@ -200,14 +202,19 @@ export function 建NPC面板(源: {
 
   const 列表字段: readonly string[] = CARD_FIELDS.filter(名 => 合并方式表[名] === '追加' || (上限条数表[名] ?? 0) > 0);
   const 列表项 = (字段: string): string[] => 拆列表条目(选中卡.value?.[字段]);
-  const 锚点已锁 = computed(() => 已锁字段(选中卡.value).includes('身份锚点'));
+  const 字段已锁 = (字段: string) => 已锁字段(选中卡.value).includes(字段);
+  const 锚点已锁 = computed(() => 字段已锁('身份锚点'));
   const 已休眠 = computed(() => 是休眠判定(选中卡.value));
   const 是恋爱对象 = computed(() => 是恋爱对象判定(选中卡.value));
   const 有恋爱数据 = computed(() => !!选中卡.value && 恋爱数据键.some(键 => String(选中卡.value?.[键] ?? '').trim() !== ''));
   const cleanText = (text: string): string => (text || '').replace(/\n{3,}/g, '\n\n').trim();
 
-  function 切换锚点锁() {
-    if (选中的人.value) 处理变更结果(切换字段锁(数据.value, 选中的人.value, '身份锚点', 源.建变更()), 提示器);
+  function 切换锁(字段: string) {
+    if (选中的人.value) 处理变更结果(切换字段锁(数据.value, 选中的人.value, 字段, 源.建变更()), 提示器);
+  }
+  function 切换锚点锁() { 切换锁('身份锚点'); }
+  function 清除交汇() {
+    if (选中的人.value) 处理变更结果(清除主动交汇(数据.value, 选中的人.value, 源.建变更()), 提示器);
   }
   function 切换休眠状态() {
     if (选中的人.value) 处理变更结果(切换休眠(数据.value, 选中的人.value, 源.建变更()), 提示器);
@@ -243,20 +250,7 @@ export function 建NPC面板(源: {
     editDraft.value['恋爱标签'] = (已选 ? 当前.filter(x => x !== 词) : [...当前, 词]).join(',');
   }
 
-  const 生活状态类目 = ['吃饭', '洗漱', '睡眠'] as const;
   const 近期事件上限 = 3;
-  const 生活状态项 = computed<Record<string, string>>(() => {
-    const 结果: Record<string, string> = Object.fromEntries(生活状态类目.map(类 => [类, '']));
-    for (const 段 of String(editDraft.value['生活状态'] ?? '').split(/[;；]/)) {
-      const m = 段.match(/^\s*([^()（）]+?)\s*[(（](.*)[)）]\s*$/);
-      if (m && m[1].trim() in 结果) 结果[m[1].trim()] = m[2].trim();
-    }
-    return 结果;
-  });
-  function 设生活状态项(类目: string, 值: string) {
-    const 新值 = { ...生活状态项.value, [类目]: 值 };
-    editDraft.value['生活状态'] = 生活状态类目.filter(类 => String(新值[类] ?? '').trim()).map(类 => `${类}(${String(新值[类]).trim()})`).join('; ');
-  }
 
   const 近期事件项 = computed<string[]>(() => {
     const 段 = 拆列表条目(editDraft.value['近期关键事件']).slice(0, 近期事件上限);
@@ -286,10 +280,10 @@ export function 建NPC面板(源: {
     autoTrackEnabled: 源.自动建档, updating: 源.更新中, 头像色号: 源.头像色号, cleanText,
     editingNpc, editDraft, startEditNpc, saveEditNpc, cancelEditNpc, detailFields, 字段说明表,
     台账条目, 结果草稿, 台账状态表, 状态类, 改事务, 新增事务草稿, 新增一条事务,
-    是恋爱对象, 有恋爱数据, 切换恋爱对象: 源.切换恋爱对象, 锚点已锁, 切换锚点锁, 已休眠, 切换休眠状态,
+    是恋爱对象, 有恋爱数据, 切换恋爱对象: 源.切换恋爱对象, 锚点已锁, 切换锚点锁, 字段已锁, 切换锁, 可锁字段, 清除交汇, 已休眠, 切换休眠状态,
     isDeceased: 是已故, deceasedDraft, openDeceasedEditor, closeDeceasedEditor, submitDeceased, reviveCurrentNpc,
     列表字段, 列表项, 知情展示, 字段控件表: 建字段控件表(), 切换标签, 草稿标签,
-    生活状态项, 设生活状态项, 生活状态类目, 近期事件项, 设近期事件项, 近期事件上限,
+    近期事件项, 设近期事件项, 近期事件上限,
     生理阶段, 生理明细, 周期长度, 设生理阶段, 设生理明细, 生理阶段选项,
     immersiveMode, 时间轴条目,
   };

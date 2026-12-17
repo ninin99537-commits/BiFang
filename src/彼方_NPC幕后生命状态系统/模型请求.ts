@@ -1,5 +1,5 @@
 import { parse as parseJson5 } from 'json5';
-import { 建档必填字段, 每次必返字段, 允许AI清空字段, 值形态表, 顶层保留键, CARD_FIELDS } from './卡字段';
+import { 建档必填字段, 每次必返字段, 允许AI清空字段, 值形态表, 顶层保留键, CARD_FIELDS, 生理已检键 } from './卡字段';
 import { PHYSIO_FIELDS } from './生理规则';
 import { parseStoryTime } from './剧情时间';
 import { 去信封 } from '../共用/去信封';
@@ -8,7 +8,7 @@ import { 请求并校验 as 共用请求并校验 } from '../共用/模型往返
 const THINKING_FIELD_KEYS = ['静默思考流程', '思考流程', '思考过程', '思维链', '推理过程'];
 const REQUIRED_CARD_FIELDS = 建档必填字段;
 const CORE_CARD_FIELDS = 每次必返字段;
-const PAYLOAD_KEYS = ['剧情时间', '移除NPC', '已故NPC', 'NPC', '暗线行动'];
+const PAYLOAD_KEYS = ['剧情时间', '已故NPC', 'NPC', '暗线行动'];
 const PARSERS = [(t: string) => JSON.parse(t) as unknown, (t: string) => parseJson5(t) as unknown];
 
 /**
@@ -174,7 +174,7 @@ function validateParsedFormat(parsed: unknown, existingCards: Record<string, any
         });
         if (bad.length > 0) {
             console.warn(`[彼方] 剧情时间无法解析(${bad.join('、')}): 本轮按"没有可用剧情时间"处理 —— `
-                + '生理周期推进沿用旧基准, 生活状态/紧迫度这类按时间推算的部分会跳过; 其余状态照常更新。'
+                + '生理周期推进沿用旧基准, 紧迫度这类按时间推算的部分会跳过; 其余状态照常更新。'
                 + '想恢复这些功能, 请把剧情时间写成 "YYYY-MM-DD HH:mm"(年份 3~6 位, 如 0137、12640)');
         }
     }
@@ -192,18 +192,20 @@ function validateParsedFormat(parsed: unknown, existingCards: Record<string, any
         if (missingNormal.length > 0)
             console.warn(`[彼方] NPC「${npcName}」缺失字段: ${missingNormal.join('、')}(保留旧值)`);
         const 暗线 = String(card?.['暗线账本'] ?? '').trim();
-        if (暗线 && !['计划', '阶段', '下一步'].every(k => 暗线.includes(k)))
+        const 像结构化暗线 = /计划[:：]|阶段[:：]|下一步[:：]|暴露风险[:：]/.test(暗线);
+        if (暗线 && 像结构化暗线 && !['计划', '阶段', '下一步'].every(k => 暗线.includes(k)))
             console.warn(`[彼方] NPC「${npcName}」暗线账本缺少固定槽位(计划/阶段/下一步…): ${暗线}`);
         const cardHasPhysio = PHYSIO_FIELDS.some(f => 非空(card?.[f]));
         const missingPhysio = PHYSIO_FIELDS.filter(f => !非空(card?.[f]));
         if (cardHasPhysio && missingPhysio.length > 0)
             console.warn(`[彼方] NPC「${npcName}」缺失生理字段: ${missingPhysio.join('、')}(保留旧值)`);
-        // 故意不判性别（无性别字段）：宁可对男性多告警一次，不可漏掉生理总开关未启用的提示
-        if (isNew && 生理开 && !cardHasPhysio) {
+        const 已标不适用 = String(card?.[生理已检键] ?? '').trim() === '不适用' || String(existingCards?.[npcName]?.[生理已检键] ?? '').trim() === '不适用';
+        // 无生理字段且未显式标「不适用」时提示：防止可怀孕角色漏开生理总开关
+        if (isNew && 生理开 && !cardHasPhysio && !已标不适用) {
             console.warn(`[彼方] NPC「${npcName}」新建但没有任何生理字段 —— 生理链不会启动（周期长度/孕周/阶段校核全部没有依据）。`
-                + `若这是可怀孕角色, 至少要写「生理周期」(${PHYSIO_FIELDS.join(' / ')} 这四个是总开关)`);
+                + `若这是可怀孕角色, 至少要写「生理周期」(${PHYSIO_FIELDS.join(' / ')} 这几个是总开关)；男性或无生理周期角色可返回 "生理已检": "不适用" 跳过`);
         }
-        const isPregnantOut = String(card?.['是否怀孕'] ?? '') === 'true' || String(card?.['是否怀孕']) === '是' || String(card?.['生理周期'] ?? '').includes('孕期');
+        const isPregnantOut = String(card?.['生理周期'] ?? '').includes('孕期');
         if (isPregnantOut && !非空(card?.['怀孕知晓']))
             console.warn(`[彼方] NPC「${npcName}」孕期但缺「怀孕知晓」字段(将按孕周兜底补全)`);
     }

@@ -98,7 +98,7 @@ async function updateNpcStates(host: Host, force = false) {
             parsed = 请求结果.parsed;
             const applyStart = Date.now();
             const { 数据: newData, 摘要 } = applyUpdate(data, parsed, playerName, settings.更新.自动建档 !== false, settings.更新.生理监测, subPhysioParsed, inSceneHint, 生理走副接口, logAnchorFloor);
-            logChanged = 摘要.更新.length + 摘要.移除.length;
+            logChanged = 摘要.更新.length;
             timing.解析应用 = Date.now() - applyStart;
             if (isDecisionApiActive(settings) && settings.决策?.防全知质检) {
                 const antiStart = Date.now();
@@ -151,8 +151,8 @@ async function updateNpcStates(host: Host, force = false) {
             const 质检耗时段 = `${timing.防全知质检 > 0 ? ` + 防全知质检 ${secs(timing.防全知质检)}s` : ''}`;
             const 副耗时段 = 生理走副接口 ? (跳过生理副 ? ' + 生理副接口(门控跳过)' : ` + 生理副接口 ${secs(副耗时)}s(与主接口并行)`) : '';
             console.info(`[彼方] 本次更新总耗时 ${secs(Date.now() - timing.start)}s = 前置 ${secs(timing.前置)}s + 世界书 ${secs(timing.世界书)}s${决策耗时段} + 主接口请求 ${secs(timing.请求)}s(${timing.请求次数}次)${副耗时段} + 解析应用 ${secs(timing.解析应用)}s${质检耗时段} + 收尾 ${secs(timing.收尾)}s`);
-            console.info(`[彼方] 幕后NPC状态更新完成: ${摘要.更新.join('、') || '(本次无重要NPC变化)'}${摘要.移除.length > 0 ? `; 已移除: ${摘要.移除.join('、')}` : ''}`);
-            if (提交结果.ok) toastSuccess(摘要.更新.length > 0 ? `彼方: 已更新 ${摘要.更新.length} 个NPC的幕后状态${摘要.移除.length > 0 ? `，移除 ${摘要.移除.length} 个NPC` : ''}` : 摘要.移除.length > 0 ? `彼方: 已移除 ${摘要.移除.length} 个NPC` : '彼方: 本次没有重要NPC的幕后状态变化', '彼方');
+            console.info(`[彼方] 幕后NPC状态更新完成: ${摘要.更新.join('、') || '(本次无重要NPC变化)'}`);
+            if (提交结果.ok) toastSuccess(摘要.更新.length > 0 ? `彼方: 已更新 ${摘要.更新.length} 个NPC的幕后状态` : '彼方: 本次没有重要NPC的幕后状态变化', '彼方');
         } catch (error) {
             if (已切聊天()) { console.info('[彼方] 聊天已切换，旧聊天的在途更新结果已丢弃，未写入当前聊天'); return; }
             if (abortSignal.aborted || generation !== run || (error instanceof Error && error.name === '失效更新')) {

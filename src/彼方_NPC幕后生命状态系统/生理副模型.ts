@@ -1,14 +1,14 @@
 // 彼方 · 生理系统独立副接口（并行极窄抽取 + 故障隔离 + 白名单交集对齐）
 import { chatCompletion } from './api';
 import type { Host } from './host';
-import { 是休眠, 是已故 } from './卡字段';
+import { 是休眠, 是已故, 生理已检键 } from './卡字段';
 import { 正文过滤 } from './聊天取料';
 import { parsePhysioSubResponse, 认出NPC } from './模型请求';
 import { PHYSIO_FIELDS, RACE_SCALE_FIELDS } from './生理规则';
 
 const 副模型名字分隔符 = /[·・\-— \u3000]/;
-export const 允许副模型字段 = new Set<string>([...PHYSIO_FIELDS, '当前防护', ...RACE_SCALE_FIELDS, '受孕事件', '怀孕知晓']);
-const 摘要文本键 = ['曾用名', '生理周期', '是否怀孕', '怀孕知晓', '孕程周数', '哺乳期月数', '当前防护'] as const;
+export const 允许副模型字段 = new Set<string>([...PHYSIO_FIELDS, '当前防护', ...RACE_SCALE_FIELDS, '受孕事件', '怀孕知晓', 生理已检键]);
+const 摘要文本键 = ['曾用名', '生理周期', '怀孕知晓', '孕程周数', '哺乳期月数', '当前防护'] as const;
 
 export type 副模型楼层 = { message_id: number; message: string; role?: string };
 
@@ -24,7 +24,7 @@ export function 切取副模型正文楼层(recent: 副模型楼层[], processed
 
 export type 副模型NPC生理摘要 = {
     名字: string; 曾用名?: string; 身份锚点?: string; 未初始化: boolean;
-    生理周期?: string; 周期长度?: number; 是否怀孕?: string; 怀孕知晓?: string;
+    生理周期?: string; 周期长度?: number; 怀孕知晓?: string;
     孕程周数?: string; 哺乳期月数?: string; 当前防护?: string;
 };
 
@@ -33,6 +33,7 @@ export function 构建副模型NPC生理清单(npcMap: Record<string, any> | nul
     const list: 副模型NPC生理摘要[] = [];
     for (const [名字, 卡] of Object.entries(npcMap ?? {})) {
         if (!卡 || typeof 卡 !== 'object' || 是已故(卡) || 是休眠(卡)) continue;
+        if (String(卡[生理已检键] ?? '').trim() === '不适用') continue;
         const 有生理 = PHYSIO_FIELDS.some(f => 卡[f] !== undefined && 卡[f] !== null && String(卡[f] ?? '').trim() !== '');
         const 项: 副模型NPC生理摘要 = { 名字, 未初始化: !有生理 };
         for (const k of 摘要文本键) {
@@ -65,9 +66,10 @@ const PHYSIO_SUB_SYSTEM_PROMPT = `你是「彼方」生理事实抽取器。你�
    - \`近期性行为\`：简短记录（仅本轮新发生或变化时填写）
    - \`怀孕知晓\`：仅正文明确出现怀疑或确认怀孕时填写 \`"疑似"\` 或 \`"已确认"\`
    - \`生理周期\`：仅以下情况填写：
-     1) 显式生理转折：分娩/产后转 \`"哺乳期"\`，流产/断奶恢复普通周期写 \`"月经期 Day 1/28"\`；
+     1) 显式生理转折：分娩/产后转 \`"哺乳期"\`，流产/断奶恢复普通周期写 \`"月经期 Day 1/28"\`（已有未孕角色严禁直接写 \`"孕期 ..."\`）；
      2) 清单中 \`未初始化: true\` 或本轮正文新出场的重要女性/可怀孕角色（仅重要角色，勿为一次性路人输出），给出初始阶段（如 \`"卵泡期 Day 8/28"\` 或人设已明示的 \`"孕期 孕X周+Y天"\`）。
-   - \`是否怀孕\` / \`周期影响\`：仅在初始化新角色或显式转折时填写（已有未孕角色严禁直接写 \`是否怀孕: "true"\`）。
+   - \`周期影响\`：仅在初始化新角色或显式转折时填写。
+   - \`生理已检\`：清单中 \`未初始化: true\` 或新出场角色确认为男性/无生理周期时可填 \`"不适用"\`（跳过后续空检）。
    - \`当前防护\`：仅持续性避孕措施发生变更时填写（如口服短效避孕药/节育器）；一次性避孕套/外射不要写这里。
    - \`孕程周数\` / \`哺乳期月数\`：仅明确非人类种族时填正整数。
 4. 只输出 JSON 对象，不要解释。`;

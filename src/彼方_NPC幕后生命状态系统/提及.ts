@@ -90,6 +90,35 @@ export function 自动唤醒休眠NPC(NPC: Record<string, any>, 正文: string):
 
 export type 自动休眠选项 = { 剧情时间?: string; 阈值天数?: number; 跳过名?: ReadonlySet<string> };
 
+/** 判定单张卡是否满足自动沉寂休眠条件（供自动休眠与仪表盘体检共用） */
+export function 满足自动休眠条件(
+    卡: Record<string, any> | null | undefined,
+    锚点楼层: number,
+    阈值楼层: number,
+    选项?: 自动休眠选项,
+): { 满足: boolean; 距今楼层: number; 有效楼层阈值: number } | null {
+    if (!卡 || typeof 卡 !== 'object' || !Number.isFinite(锚点楼层) || !Number.isFinite(阈值楼层) || 阈值楼层 <= 0)
+        return null;
+    if (是已故(卡) || 是休眠(卡) || 是恋爱对象(卡)) return null;
+    const 最后提及 = Number(卡[提及键]);
+    if (!Number.isFinite(最后提及) || 最后提及 < 0) return null;
+    const 距今楼层 = 锚点楼层 - 最后提及;
+    const 倍数 = 高亲密立场档.has(String(卡[立场档键] ?? '').trim()) ? 2 : 1;
+    const 有效楼层阈值 = 阈值楼层 * 倍数;
+    if (距今楼层 < 有效楼层阈值) return { 满足: false, 距今楼层, 有效楼层阈值 };
+    const 阈值天数 = Number.isFinite(选项?.阈值天数) && (选项?.阈值天数 ?? 0) > 0 ? Number(选项?.阈值天数) : 0;
+    if (阈值天数 > 0) {
+        const 今天 = 读日期文本(区间末(选项?.剧情时间 ?? ''));
+        const 上次提及日 = 读日期文本(String(卡[提及日期键] ?? ''));
+        if (!今天 || !上次提及日) return { 满足: false, 距今楼层, 有效楼层阈值 };
+        const 间隔天 = 日差(今天, 上次提及日);
+        if (间隔天 === null || 间隔天 < 阈值天数 * 倍数) return { 满足: false, 距今楼层, 有效楼层阈值 };
+    }
+    if (读取台账(卡['未完成事项']).some(项 => 项.状态 === '进行中') || String(卡['暗线账本'] ?? '').trim())
+        return { 满足: false, 距今楼层, 有效楼层阈值 };
+    return { 满足: true, 距今楼层, 有效楼层阈值 };
+}
+
 /** 自动沉寂休眠：豁免恋爱对象/进行中事项/有暗线账本/已休眠/跳过名，高亲密立场阈值翻倍，可选双阈值天数 */
 export function 自动沉寂休眠NPC(
     NPC: Record<string, any>,
@@ -99,25 +128,13 @@ export function 自动沉寂休眠NPC(
 ): { NPC: Record<string, any>; 休眠: string[] } {
     if (!NPC || typeof NPC !== 'object' || !Number.isFinite(锚点楼层) || !Number.isFinite(阈值楼层) || 阈值楼层 <= 0)
         return { NPC, 休眠: [] };
-    const 阈值天数 = Number.isFinite(选项?.阈值天数) && (选项?.阈值天数 ?? 0) > 0 ? Number(选项?.阈值天数) : 0;
-    const 今天 = 阈值天数 > 0 ? 读日期文本(区间末(选项?.剧情时间 ?? '')) : '';
     const 跳过名 = 选项?.跳过名;
     const 出: Record<string, any> = { ...NPC };
     const 休眠: string[] = [];
     for (const [名, 卡] of Object.entries(NPC)) {
-        if (!卡 || typeof 卡 !== 'object' || 是已故(卡) || 是休眠(卡) || 是恋爱对象(卡) || 跳过名?.has(名)) continue;
-        const 最后提及 = Number(卡[提及键]);
-        if (!Number.isFinite(最后提及) || 最后提及 < 0) continue;
-        const 倍数 = 高亲密立场档.has(String(卡[立场档键] ?? '').trim()) ? 2 : 1;
-        if (锚点楼层 - 最后提及 < 阈值楼层 * 倍数) continue;
-        if (阈值天数 > 0) {
-            if (!今天) continue;
-            const 上次提及日 = 读日期文本(String(卡[提及日期键] ?? ''));
-            if (!上次提及日) continue;
-            const 间隔天 = 日差(今天, 上次提及日);
-            if (间隔天 === null || 间隔天 < 阈值天数 * 倍数) continue;
-        }
-        if (读取台账(卡['未完成事项']).some(项 => 项.状态 === '进行中') || String(卡['暗线账本'] ?? '').trim()) continue;
+        if (跳过名?.has(名)) continue;
+        const 判定 = 满足自动休眠条件(卡, 锚点楼层, 阈值楼层, 选项);
+        if (!判定?.满足) continue;
         const 新卡 = { ...卡, [休眠键]: '自动' };
         清理休眠台账(新卡);
         出[名] = 新卡;

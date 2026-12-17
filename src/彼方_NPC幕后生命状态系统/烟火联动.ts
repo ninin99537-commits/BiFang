@@ -132,9 +132,10 @@ export function 读取烟火保密切片(host: 只读烟火宿主, 活跃卡们:
             写楼层: () => {}, 删楼层: () => {}, 末层: () => host.chat.lastMessageId(),
         };
         const 读 = 取最新有效(只读存储, {
-            跳过: 楼层 => (typeof 截至楼层 === 'number' && Number.isFinite(截至楼层) && 楼层 > 截至楼层) || (清空截止 != null && 楼层 <= 清空截止),
+            跳过: 楼层 => typeof 截至楼层 === 'number' && Number.isFinite(截至楼层) && 楼层 > 截至楼层,
             有效: (载荷, 楼层) => {
                 if ((载荷.世代 ?? 0) !== 世代) return false;
+                if (世代 === 0 && 清空截止 != null && 楼层 <= 清空截止) return false;
                 const 真实swipe = host.chat.swipeId?.(楼层);
                 const swipe = typeof 真实swipe === 'number' && Number.isFinite(真实swipe) ? 真实swipe : Number((host.chat.messages(楼层)?.[0] as any)?.swipe_id ?? 0);
                 const 接受 = 烟火已接受快照(载荷, 提交表, `${楼层}:${Number.isFinite(swipe) ? swipe : 0}`);
