@@ -2,6 +2,14 @@
 
 > 本文件按时间记录**当时**的事实；其中的文件名、命令、路径可能与当前树不一致（改名或已删除）。当前用法以 `README.md` 为准。
 
+## 2026-12-17 — 改为 SillyTavern 原生扩展
+
+- `host.ts` 去掉酒馆助手 API 依赖，改为 `SillyTavern.getContext()` + 酒馆后端接口：变量仍写 `extension_settings.variables.global` / `chat_metadata.variables` / `message.variables`，旧设置与聊天数据无需迁移。
+- 世界书改用原生 `loadWorldInfo` / `saveWorldInfo`，条目在原生格式与彼方使用的高层格式之间转换；聊天世界书绑定改读写 `chat_metadata.world_info`。
+- 模型列表 / 「酒馆转发」生成改走 `/api/backends/chat-completions/status` 与 `/generate`；直连模式保持原样。EJS 提示词模板与 AutoCardUpdater 改为读取原生页面的全局接口。
+- 打开按钮改为酒馆扩展菜单项；`写进输入框` 改走原生 `executeSlashCommandsWithOptions`。
+- 新增 `manifest.json`、扩展构建入口（打包全部前端依赖、随产物输出 manifest）与 `pnpm install:bifang` 安装脚本；样式只在嵌套 iframe 中复制彼方自己的样式。
+
 ## 2026-12-16 — 剧情卡兼顾：暗线三字段 + 推演保真 + 请求健壮性
 
 - 新增三个可选字段（不设开关，普通卡留空即可）：`暗线账本`（隐藏、不注入主 AI；固定槽位记录计划/阶段/下一步/已做/筹码/同伙/暴露风险）、`异常痕迹`（只写可观察迹象，随绿灯明细注入主 AI）、`资源/筹码`（随明细注入主 AI）。字段表 / 注入列 / 防全知审查字段 / 变更视图隐私遮罩 / 面板沉浸遮罩同步；有非空 `暗线账本` 的角色不自动沉寂休眠。

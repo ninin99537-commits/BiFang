@@ -1,6 +1,6 @@
 # 彼方 · NPC 幕后生命状态系统
 
-一个酒馆助手（Tavern Helper）脚本。它让**不在场的 NPC 也在过日子**：背景角色有自己的作息、
+一个 SillyTavern 原生扩展（第三方扩展，不再依赖酒馆助手脚本系统）。它让**不在场的 NPC 也在过日子**：背景角色有自己的作息、
 心事、计划、身体状态与关系，并在幕后持续推进——而不是只在你提到他们时才存在。
 
 主 AI 只拿到**演得出来的那一半**，秘密、盘算、孕程这类幕后真相留在卡上不注入——
@@ -8,55 +8,16 @@
 
 ---
 
-## 装进酒馆（推荐：引子，可自动更新）
+## 装进 SillyTavern（原生扩展）
 
-**不要**把整个 bundle 粘进脚本库。贴下面这一段**引子**
-（酒馆助手 → 新建脚本 → 整段粘进去 → 启用）：
+在 **酒馆 → 扩展（Extensions）→ 安装扩展（Install Extension）** 里填本仓库地址：
 
-```js
-// ============================================================
-// 彼方 · 加载引子
-// 先问 GitHub 要最新 commit sha，用 @<sha> 引 —— sha 是永久缓存、绝不串版本。
-// 接口不通才退 @master（它缓存 7 天，只能垫底）。每个源都试，并重试两轮。
-// ⚠ 绝对不要给 import 加 ?t= 时间戳：ES 模块按 URL 缓存，加了会让同一页面
-//    重复执行、挂出第二个悬浮球。
-// ============================================================
-(async () => {
-  const 仓库 = 'ninin99537-commits/BiFang';
-  const 文件 = 'dist/彼方_NPC幕后生命状态系统/index.js';
+`https://github.com/ninin99537-commits/BiFang`
 
-  let 引用 = '';
-  try {
-    const 响应 = await fetch(`https://api.github.com/repos/${仓库}/commits/master`, { cache: 'no-store' });
-    const 提交 = await 响应.json();
-    if (提交 && 提交.sha) 引用 = 提交.sha;
-  } catch {
-    /* 接口不通（未登录按 IP 限流 60 次/小时）→ 走 @master 兜底 */
-  }
+发布仓根目录的 `manifest.json` 已指向 `dist/彼方_NPC幕后生命状态系统/index.js`，安装器克隆仓库后可直接加载。
 
-  const 地址表 = 引用
-    ? [`https://testingcf.jsdelivr.net/gh/${仓库}@${引用}/${文件}`,
-       `https://cdn.jsdelivr.net/gh/${仓库}@${引用}/${文件}`]
-    : [`https://cdn.jsdelivr.net/gh/${仓库}@master/${文件}`,
-       `https://testingcf.jsdelivr.net/gh/${仓库}@master/${文件}`];
+> 这是原生扩展，不再需要酒馆助手。旧版「彼方」酒馆助手脚本请停用，避免出现两个悬浮球。设置与聊天快照存放在酒馆原生变量（`extension_settings.variables.global` / `chat_metadata.variables` / `message.variables`），旧数据继续可用。
 
-  let 用了 = '';
-  for (let 轮 = 1; 轮 <= 2 && !用了; 轮++) {
-    for (const 地址 of 地址表) {
-      try { await import(地址); 用了 = 地址; break; } catch { /* 换下一个源 */ }
-    }
-    if (!用了) await new Promise(等 => setTimeout(等, 1500));   // jsDelivr 首次要回源
-  }
-  if (!用了) throw new Error('取不到构建');
-  console.log(`[彼方] 已加载: ${引用 ? 引用.slice(0, 7) : 'master(接口没通)'} ← ${用了}`);
-})().catch(错误 => console.error('[彼方] 引子加载失败:', 错误));
-```
-
-**这样每次发版，你刷新页面就会拿到新版本，不用改 URL。**
-
-> 本地开发时可以改成「本地优先、线上兜底」：先试
-> `http://localhost:5500/dist/彼方_NPC幕后生命状态系统/index.js`（由开发仓库的本地静态服务提供），
-> 取不到再走上面的线上路径。
 
 ## 从源码构建
 

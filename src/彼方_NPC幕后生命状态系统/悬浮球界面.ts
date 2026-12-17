@@ -12,7 +12,11 @@ const CLEANUP_IDS = ['bf-toast-stack', 'bf-toast-anchor', '彼方_更新弹窗',
 function copyStylesTo(nestedDoc: Document) {
   const existing = new Set([...nestedDoc.head.querySelectorAll('style')].map(s => s.textContent));
   document.head.querySelectorAll('style').forEach((s) => {
-    if (s.textContent && !existing.has(s.textContent)) nestedDoc.head.appendChild(s.cloneNode(true));
+    const 文本 = s.textContent ?? '';
+    if (!文本 || existing.has(文本)) return;
+    // 原生扩展与酒馆共用同一个 document.head：只搬彼方自己的样式，别把别的扩展/酒馆主题样式搬进面板 iframe。
+    const 是彼方样式 = s.id.startsWith('bf-') || 文本.includes('.bf-') || 文本.includes('bfToast');
+    if (是彼方样式) nestedDoc.head.appendChild(s.cloneNode(true));
   });
   const 主题块 = nestedDoc.getElementById('bf-theme-vars');
   if (主题块 && nestedDoc.head.lastElementChild !== 主题块) nestedDoc.head.appendChild(主题块);
@@ -58,13 +62,14 @@ function mountFloatingOrb(host: Host) {
       app.unmount();
       $app.remove();
       document.getElementById('bf-orb-force-style')?.remove();
-      try {
-        const pdoc = window.parent !== window ? window.parent.document : null;
-        if (pdoc) {
-          CLEANUP_IDS.forEach(id => pdoc.getElementById(id)?.remove());
-          pdoc.querySelector('style[data-bf-pop]')?.remove();
-        }
-      } catch { /* 忽略父文档清理异常 */ }
+      const 文档们 = new Set<Document>([document]);
+      try { if (window.parent !== window) 文档们.add(window.parent.document); } catch { /* 忽略跨域父文档 */ }
+      for (const doc of 文档们) {
+        try {
+          CLEANUP_IDS.forEach(id => doc.getElementById(id)?.remove());
+          doc.querySelector('style[data-bf-pop]')?.remove();
+        } catch { /* 忽略清理异常 */ }
+      }
     });
   });
   return { 打开面板: () => 打开面板() };
