@@ -5,7 +5,7 @@ import { 名字出现, 上下文, 最近回复, 正文过滤, 时间提示, 补�
 import { 剧情跨度 } from './剧情时间';
 import { getPersonaTextForNpc, 创建本轮求值环境, 建世界书索引, 读取世界书段 } from './worldbook';
 import { 压缩记忆回溯 } from './记忆回溯';
-import { 是恋爱对象, 待归档键, 是已故, 是自动休眠, 休眠键, 生理已检键 } from './卡字段';
+import { 是恋爱对象, 待归档键, 是已故, 是自动休眠, 休眠键, 生理已检键, 核心变化时刻键 } from './卡字段';
 import { 立场值键, 立场待重判键 } from './立场规则';
 import { updateClearLayer, 读取快照序列 } from './快照';
 import { 从存储重读 } from './当前状态';
@@ -20,6 +20,32 @@ import { 格式化烟火保密切片, 读取烟火保密切片, type 烟火保�
 import { 提及名字们, 自动唤醒休眠NPC, 自动沉寂休眠NPC } from './提及';
 
 type 取料参数 = { host: any; settings: any; force: any; timing: any; debugStore: any; signal?: AbortSignal; onAnchor?: (anchor: number) => void };
+
+/** 核心三字段累计未变化超过该小时数 → 注入停滞提醒（取消短跨度“允许沿用旧值”豁免） */
+export const 停滞提醒阈值小时 = 1;
+export function 计算停滞提醒(
+    data: any,
+    tracked: readonly string[],
+    基准时刻: string,
+    本轮唤醒名单: readonly string[] = [],
+    inSceneHint: readonly string[] = [],
+): Array<{ 名: string; 小时: number; 时长: string }> {
+    const 唤醒集 = new Set(本轮唤醒名单 ?? []);
+    const 同场集 = new Set(inSceneHint ?? []);
+    const 出: Array<{ 名: string; 小时: number; 时长: string }> = [];
+    for (const 名 of tracked) {
+        if (唤醒集.has(名) || 同场集.has(名)) continue;
+        const 卡 = data?.NPC?.[名];
+        const 起点 = String(卡?.[核心变化时刻键] ?? '').trim();
+        if (!起点) continue;
+        const 累计 = 剧情跨度(起点, 基准时刻);
+        if (!累计 || !(累计.小时 >= 停滞提醒阈值小时)) continue;
+        const 小时 = Math.round(累计.小时 * 10) / 10;
+        const 时长 = 小时 < 1 ? `${Math.max(1, Math.round(小时 * 60))} 分钟` : 小时 < 48 ? `${小时} 小时` : `${(小时 / 24).toFixed(1)} 天`;
+        出.push({ 名, 小时, 时长 });
+    }
+    return 出;
+}
 
 export async function 收集本轮输入(参数: 取料参数) {
     const { host, settings, force, timing, debugStore } = 参数;
@@ -212,6 +238,8 @@ export async function 收集本轮输入(参数: 取料参数) {
         }
     }
 
+    const 停滞提醒 = 计算停滞提醒(data, tracked, 跨度基准时刻, 本轮唤醒名单, inSceneHint);
+    const 停滞集 = new Set(停滞提醒.map(x => x.名));
     const currentCards: Record<string, any> = {};
     const 视图时间 = 跨度基准时刻 || data.剧情时间;
     for (const name of tracked) {
@@ -224,8 +252,8 @@ export async function 收集本轮输入(参数: 取料参数) {
         const 短跨度轻流转 = 本轮未出场 && spanResult?.档 === '短' && 无待核对 && 无待归档;
         currentCards[name] = 卡视图(oldCard, {
             剧情时间: 视图时间,
-            精简往事: 本轮未出场 && spanResult?.档 === '短',
-            短跨度轻流转,
+            精简往事: 本轮未出场 && spanResult?.档 === '短' && !停滞集.has(name),
+            短跨度轻流转: 短跨度轻流转 && !停滞集.has(name),
             ...(生理走副接口 ? { 隐藏生理: true } : {}),
         });
     }
@@ -287,7 +315,7 @@ export async function 收集本轮输入(参数: 取料参数) {
         自定义段: settings.提示词?.自定义段 ?? [],
         预填充: !!settings.更新.预填充,
         worldbook, 烟火保密动态, currentStoryTime: data.剧情时间, storyTimeHint,
-        storyTimeHint仅时分: 仅时分提示, storySpan, 极短跨度, 同地幕后分组, 久未更新, 本轮唤醒名单, recentTrace, playerName, playerDescription,
+        storyTimeHint仅时分: 仅时分提示, storySpan, 极短跨度, 同地幕后分组, 久未更新, 本轮唤醒名单, 停滞提醒, recentTrace, playerName, playerDescription,
         暗线行动簿: Array.isArray(data.暗线行动簿) ? data.暗线行动簿 : [],
         远程传信候选: 计算远程传信候选(data.NPC ?? {}, inSceneHint),
         决策路由,
