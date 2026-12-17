@@ -21,21 +21,22 @@ function withStoryDate(text: string | null | undefined, storyTimeText: string): 
     );
 }
 
-/** 解析剧情时间为本地时间戳（支持 3~6 位年份与中文年月日，分钟可省略） */
+/** 解析剧情时间为 UTC 时间戳（支持 3~6 位年份、中文年月日与可选秒数） */
 function parseStoryTime(text: unknown): number | null {
     const t = String(text ?? '').trim().replace(/年|月/g, '-').replace(/日/g, ' ').replace(/[./]/g, '-').replace(/\s+/g, ' ').trim();
-    const match = t.match(/^(\d{3,6})-(\d{1,2})-(\d{1,2})(?:[ T](\d{1,2}):(\d{1,2}))?$/);
+    const match = t.match(/^(\d{3,6})-(\d{1,2})-(\d{1,2})(?:[ T](\d{1,2}):(\d{1,2})(?::(\d{1,2}))?)?$/);
     if (!match) return null;
-    const [, year, month, day, hour, minute] = match;
+    const [, year, month, day, hour, minute, second] = match;
     const d = new Date(0);
-    d.setFullYear(+year, +month - 1, +day);
-    d.setHours(+(hour ?? 0), +(minute ?? 0), 0, 0);
+    d.setUTCFullYear(+year, +month - 1, +day);
+    d.setUTCHours(+(hour ?? 0), +(minute ?? 0), +(second ?? 0), 0);
     if (
-        d.getFullYear() !== +year
-        || d.getMonth() !== +month - 1
-        || d.getDate() !== +day
-        || d.getHours() !== +(hour ?? 0)
-        || d.getMinutes() !== +(minute ?? 0)
+        d.getUTCFullYear() !== +year
+        || d.getUTCMonth() !== +month - 1
+        || d.getUTCDate() !== +day
+        || d.getUTCHours() !== +(hour ?? 0)
+        || d.getUTCMinutes() !== +(minute ?? 0)
+        || d.getUTCSeconds() !== +(second ?? 0)
     ) return null;
     const ts = d.getTime();
     return Number.isNaN(ts) ? null : ts;
@@ -43,7 +44,7 @@ function parseStoryTime(text: unknown): number | null {
 
 function fmtStoryTime(ts: number) {
     const d = new Date(ts);
-    return `${String(d.getFullYear()).padStart(4, '0')}-${补二(d.getMonth() + 1)}-${补二(d.getDate())} ${补二(d.getHours())}:${补二(d.getMinutes())}`;
+    return `${String(d.getUTCFullYear()).padStart(4, '0')}-${补二(d.getUTCMonth() + 1)}-${补二(d.getUTCDate())} ${补二(d.getUTCHours())}:${补二(d.getUTCMinutes())}`;
 }
 
 function parseStoryTimeRange(raw: unknown): 剧情时间区间 {
@@ -65,7 +66,8 @@ function parseStoryTimeRange(raw: unknown): 剧情时间区间 {
         const start = String(区间['开始'] ?? '').trim();
         const end = String(区间['结束'] ?? '').trim();
         const text = start && end && start !== end ? `${start} 至 ${end}` : end || start;
-        return { text, startTs: parseStoryTime(start), endTs: parseStoryTime(end) };
+        const startTs = parseStoryTime(start);
+        return { text, startTs, endTs: end ? parseStoryTime(end) : startTs };
     }
     return { text: '', startTs: null, endTs: null };
 }

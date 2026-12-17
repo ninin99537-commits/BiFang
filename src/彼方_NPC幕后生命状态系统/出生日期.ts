@@ -1,4 +1,5 @@
 // 彼方 · 出生日期解析与实时周岁/生日提醒计算
+import { 剥离农历片段 } from './农历日期';
 export interface 出生日期解析 { 年: number | null; 月: number; 日: number }
 export interface 年龄生日信息 {
     周岁: number | null; 距生日天数: number | null; 提醒: string; 注入文本: string; 面板文本: string;
@@ -39,15 +40,16 @@ export function 解析出生日期(raw: unknown): 出生日期解析 | null {
 }
 
 function 提取剧情日期(剧情时间: unknown): { 年: number; 月: number; 日: number } | null {
-    const raw = String(剧情时间 ?? '').trim();
+    const raw = 剥离农历片段(String(剧情时间 ?? '').trim()).trim();
     if (!raw) return null;
-    const matches: Array<{ 年: number; 月: number; 日: number }> = [];
+    const matches: Array<{ index: number; 年: number; 月: number; 日: number }> = [];
     for (const re of [中文年月日, 符号年月日]) {
         for (const m of raw.matchAll(re)) {
             const 年 = +m[1], 月 = +m[2], 日 = +m[3];
-            if (合法月日(年, 月, 日)) matches.push({ 年, 月, 日 });
+            if (合法月日(年, 月, 日)) matches.push({ index: m.index ?? 0, 年, 月, 日 });
         }
     }
+    matches.sort((a, b) => a.index - b.index);
     return matches.length > 0 ? matches[matches.length - 1] : null;
 }
 

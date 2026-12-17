@@ -65,6 +65,10 @@
           <span v-if="行.紧迫" class="bf-led-due" :class="{ 'bf-led-late': 行.逾期 }">{{ 行.紧迫 }}</span>
         </button>
       </section>
+      <div v-if="视图分组.length === 0" class="bf-empty">
+        <p class="bf-empty-text">当前筛选下没有条目</p>
+        <p class="bf-empty-hint">再次点击上方高亮筛选芯片可显示全部事务。</p>
+      </div>
     </template>
   </section>
 </template>

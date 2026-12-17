@@ -89,7 +89,8 @@ function isLegacyBifangEntry(entry: 世界书条目形状 | null | undefined): b
 
 function sanitizeBifangEntryName(currentName: unknown): string {
     const name = String(currentName || '').trim();
-    return ACU_BLOCKED_KEYWORDS.some(keyword => name.includes(keyword)) ? BIFANG_WORLDBOOK_ENTRY_NAME : name;
+    const lower = name.toLowerCase();
+    return ACU_BLOCKED_KEYWORDS.some(keyword => lower.includes(keyword.toLowerCase())) ? BIFANG_WORLDBOOK_ENTRY_NAME : name;
 }
 
 export { ACU_BLOCKED_KEYWORDS, BIFANG_ENTRY_CONTENT_PREFIX, BIFANG_HEAD_ENTRY_NAME, BIFANG_NAME_PREFIX, BIFANG_ROLE_KEY, BIFANG_TAIL_ENTRY_NAME, BIFANG_WORLDBOOK_ENTRY_NAME, isBifangEntry, isLegacyBifangEntry, sanitizeBifangEntryName, 取条目角色, 明细开始标记, 明细结束标记, 是彼方条目_宽松, 是命名约定排除, 是明细头, 是明细头或尾, 是明细尾, 是概要条 };

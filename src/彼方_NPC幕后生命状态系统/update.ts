@@ -7,12 +7,14 @@ import { 提交下一份 } from './当前状态';
 import { useDebugStore } from './日志仓';
 import { useUpdatingStore } from './任务中断';
 import { toastError, toastInfo, toastSuccess, toastWarning, 设提示条模式 } from './toast';
+import { klona } from 'klona';
+import { 拆列表条目 } from './卡合并';
 import { 请求并校验, 认出NPC } from './模型请求';
 import { applyUpdate, maskBaseUrl } from './应用更新';
 import { 收集本轮输入 } from './更新输入';
 import { 请求生理副模型 } from './生理副模型';
 import { 正文过滤, 名字出现 } from './聊天取料';
-import { 记录提及, 自动沉寂休眠NPC, 提及名字们 } from './提及';
+import { 记录提及, 自动沉寂休眠NPC, 提及名字们, 别名们 } from './提及';
 import { 写入日志 } from './日志落盘';
 import type { Host } from './host';
 import { 是已故, 是休眠, 是恋爱对象, 已故键, 死亡原因键, 死亡时间键, 休眠键, 已照面键, 事件结算键 } from './卡字段';
@@ -22,6 +24,8 @@ import {
 } from './立场规则';
 
 let isUpdating = false, generation = 0, activeUpdatePromise: Promise<void> | null = null, activeAnchor: number | null = null;
+const cancelHooks = new Set<() => void>();
+function 注册取消钩子(fn: () => void): () => void { cancelHooks.add(fn); return () => cancelHooks.delete(fn); }
 const secs = (ms: number) => (ms / 1000).toFixed(1);
 const toErr = (e: unknown) => (e instanceof Error ? e : Error(String(e)));
 
@@ -90,9 +94,11 @@ function 应用高冲击复核(params: {
     oldNpcMap: Record<string, any>;
     newNpcMap: Record<string, any>;
     摘要已故?: string[];
+    inSceneHint?: readonly string[];
 }): string[] {
     const 命中 = params.结果?.高冲击命中 ?? [];
     if (命中.length === 0) return [];
+    const 同场集 = new Set(params.inSceneHint ?? []);
     const 备注: string[] = [];
     for (const h of 命中) {
         备注.push(`[高冲击复核] 「${h.npc}」${h.类型}：正文未找到实质依据（概率${Math.round(h.概率 * 100)}%，置信度${Math.round(h.置信度 * 100)}%）`);
@@ -102,23 +108,29 @@ function 应用高冲击复核(params: {
         const 旧 = params.oldNpcMap?.[h.npc] ?? 曾用.map(n => params.oldNpcMap?.[n]).find(x => x && typeof x === 'object');
         if (!旧 || !新 || typeof 旧 !== 'object' || typeof 新 !== 'object') continue;
         if (h.键.startsWith('立场:')) {
+            const 本轮在场 = 别名们(h.npc, 新).some(n => 同场集.has(n)) || 别名们(h.npc, 旧).some(n => 同场集.has(n));
             for (const k of 立场回退字段) {
-                if (旧[k] === undefined) delete 新[k]; else 新[k] = 旧[k];
+                if (k === 已照面键 && 本轮在场) continue;
+                if (旧[k] === undefined) delete 新[k]; else 新[k] = klona(旧[k]);
             }
             备注.push(`[高冲击回退] 「${h.npc}」立场耦合字段已回退`);
         } else if (h.键.startsWith('恋爱:')) {
             for (const k of 恋爱回退字段) {
-                if (旧[k] === undefined) delete 新[k]; else 新[k] = 旧[k];
+                if (旧[k] === undefined) delete 新[k]; else 新[k] = klona(旧[k]);
             }
             // 近期关键事件只剔除恋爱回合写入的动向行（同段里的其它合法事件保留）
             const 新串 = String(新['近期关键事件'] ?? '').trim();
             if (新串) {
                 const 旧串 = String(旧['近期关键事件'] ?? '').trim();
-                if (恋爱行首.test(新串)) {
-                    // 恋爱回合写出的动向行会整段覆盖「近期关键事件」；依据里可能自带「；」，不能按分号拆
-                    if (旧串) 新['近期关键事件'] = 旧串; else delete 新['近期关键事件'];
+                if (恋爱行首.test(新串) && !旧串) {
+                    // 仅当旧卡原本没有近期关键事件且整段就是恋爱回合动向行时直接清空；
+                    // 若依据里自带「；」但旧串非空（追加模式），交由下方分段保留非恋爱动向行
+                    delete 新['近期关键事件'];
+                } else if (恋爱行首.test(新串) && 旧串 && !新串.includes(旧串)) {
+                    // 兼容旧结构：单条恋爱动向行整段覆盖
+                    新['近期关键事件'] = 旧串;
                 } else {
-                    const 余 = 新串.split(/[；;\n]+/).map(s => s.trim()).filter(Boolean).filter(s => !恋爱动向行.test(s)).join('；');
+                    const 余 = 拆列表条目(新串).filter(s => !恋爱动向行.test(s)).join('；');
                     if (!余) {
                         if (旧串) 新['近期关键事件'] = 旧串; else delete 新['近期关键事件'];
                     } else if (余 !== 新串) {
@@ -129,7 +141,7 @@ function 应用高冲击复核(params: {
             备注.push(`[高冲击回退] 「${h.npc}」恋爱耦合字段已回退`);
         } else if (h.键.startsWith('已故:')) {
             for (const k of [已故键, 死亡原因键, 死亡时间键, 休眠键]) {
-                if (旧[k] === undefined) delete 新[k]; else 新[k] = 旧[k];
+                if (旧[k] === undefined) delete 新[k]; else 新[k] = klona(旧[k]);
             }
             if (params.摘要已故) {
                 const 位 = params.摘要已故.indexOf(h.npc);
@@ -142,7 +154,11 @@ function 应用高冲击复核(params: {
 }
 
 function 等待在途更新(): Promise<void> { return activeUpdatePromise ?? Promise.resolve(); }
-function 取消幕后更新(): void { generation++; useUpdatingStore().cancel('幕后'); }
+function 取消幕后更新(): void {
+    generation++;
+    for (const hook of cancelHooks) { try { hook(); } catch { /* 忽略取消钩子异常 */ } }
+    useUpdatingStore().cancel('幕后');
+}
 function 当前更新锚点(): number | null { return activeAnchor; }
 function 切分支应忽略(
     messageId: number | undefined,
@@ -171,7 +187,7 @@ async function updateNpcStates(host: Host, force = false) {
             err.name = '失效更新';
             throw err;
         };
-        let parsed = null, parseError: Error | null = null, logAnchorFloor: number | undefined, logChanged: number | undefined;
+        let parsed = null, parseError: Error | null = null, logAnchorFloor: number | undefined, logChanged: number | undefined, hasActiveLog = false;
         try {
             const settings = getSettings(host);
             设提示条模式(settings.更新.提示条模式);
@@ -181,6 +197,7 @@ async function updateNpcStates(host: Host, force = false) {
             }
             const 输入 = await 收集本轮输入({ host, settings, force, timing, debugStore, signal: abortSignal, onAnchor: a => { activeAnchor = a; } });
             if (!输入) return;
+            hasActiveLog = true;
             检查有效();
             const { data, messages, playerName, recent, storySpan, inSceneHint, 本轮唤醒名单 } = 输入;
             const 本轮决策摘要 = [...(输入.决策摘要 ?? [])];
@@ -204,14 +221,23 @@ async function updateNpcStates(host: Host, force = false) {
             let 请求结果, subPhysioParsed: Record<string, any> | null = null, 副耗时 = 0;
             if (生理走副接口 && !跳过生理副) {
                 const 副开始 = Date.now();
-                const subTask = 请求生理副模型({ host, settings, data, recent, force, storySpan, signal: abortSignal })
+                const subAbort = new AbortController();
+                const forwardAbort = () => subAbort.abort();
+                if (abortSignal.aborted) subAbort.abort();
+                else abortSignal.addEventListener('abort', forwardAbort, { once: true });
+                const watchedMain = mainTask.catch(err => { subAbort.abort(); throw err; });
+                const subTask = 请求生理副模型({ host, settings, data, recent, force, storySpan, signal: subAbort.signal })
                     .finally(() => { 副耗时 = Date.now() - 副开始; });
-                const [mainSettled, subSettled] = await Promise.allSettled([mainTask, subTask]);
-                检查有效();
-                if (mainSettled.status === 'rejected') { parseError = toErr(mainSettled.reason); throw mainSettled.reason; }
-                请求结果 = mainSettled.value;
-                if (subSettled.status === 'fulfilled') subPhysioParsed = subSettled.value;
-                else console.warn('[彼方·生理副接口] 并行任务异常（已忽略，主模型照常落盘）:', subSettled.reason);
+                try {
+                    const [mainSettled, subSettled] = await Promise.allSettled([watchedMain, subTask]);
+                    检查有效();
+                    if (mainSettled.status === 'rejected') { parseError = toErr(mainSettled.reason); throw mainSettled.reason; }
+                    请求结果 = mainSettled.value;
+                    if (subSettled.status === 'fulfilled') subPhysioParsed = subSettled.value;
+                    else console.warn('[彼方·生理副接口] 并行任务异常（已忽略，主模型照常落盘）:', subSettled.reason);
+                } finally {
+                    abortSignal.removeEventListener('abort', forwardAbort);
+                }
             } else {
                 try { 请求结果 = await mainTask; } catch (error) { parseError = toErr(error); throw error; }
                 检查有效();
@@ -242,7 +268,7 @@ async function updateNpcStates(host: Host, force = false) {
                 本轮决策摘要.push(格式化防全知质检摘要(质检结果, 处置));
                 const 高冲击笔记 = 应用高冲击复核({
                     结果: 质检结果, 处置,
-                    oldNpcMap: data.NPC ?? {}, newNpcMap: newData.NPC ?? {}, 摘要已故: 摘要.已故,
+                    oldNpcMap: data.NPC ?? {}, newNpcMap: newData.NPC ?? {}, 摘要已故: 摘要.已故, inSceneHint,
                 });
                 if (高冲击笔记.length > 0) {
                     本轮备注.push(...高冲击笔记);
@@ -279,10 +305,17 @@ async function updateNpcStates(host: Host, force = false) {
                 host.toast.warn(`彼方: ${说明}`, '彼方');
             } else if (!已切聊天() && settings.更新.世界书写入 !== '关闭') {
                 const 最新正文 = recent.length > 0 ? filter(recent[recent.length - 1].message ?? '') : '';
-                const 同场名单 = 输入.决策路由?.在场判定
-                    ? inSceneHint
-                    : (最新正文 ? Object.entries(newData.NPC ?? {}).filter(([名, 卡]) => 提及名字们(名, 卡).some(n => 名字出现(最新正文, n))).map(([名]) => 名) : []);
-                syncNpcStatesWorldbook(host, newData, settings.更新.世界书写入, { 未回票: 摘要.未回票, 生理监测: settings.更新.生理监测, 同场名单 }).catch(error => 报告世界书失败(host, error));
+                const 最新提及 = 最新正文
+                    ? Object.entries(newData.NPC ?? {}).filter(([名, 卡]) => 提及名字们(名, 卡).some(n => 名字出现(最新正文, n))).map(([名]) => 名)
+                    : [];
+                const 判定 = 输入.决策路由?.在场判定;
+                const 同场名单 = 判定
+                    ? 最新提及.filter(名 => {
+                        const 判 = 别名们(名, newData.NPC?.[名]).map(n => 判定[n]).find(Boolean);
+                        return 判 !== '仅提及' && 判 !== '远端联络';
+                    })
+                    : 最新提及;
+                await syncNpcStatesWorldbook(host, newData, settings.更新.世界书写入, { 未回票: 摘要.未回票, 生理监测: settings.更新.生理监测, 同场名单 }).catch(error => 报告世界书失败(host, error));
             }
             timing.收尾 = Date.now() - finalizeStart;
             const 决策耗时段 = `${timing.前置决策 > 0 ? ` + 前置决策 ${secs(timing.前置决策)}s` : ''}`;
@@ -295,7 +328,7 @@ async function updateNpcStates(host: Host, force = false) {
             if (已切聊天()) { console.info('[彼方] 聊天已切换，旧聊天的在途更新结果已丢弃，未写入当前聊天'); return; }
             if (abortSignal.aborted || generation !== run || (error instanceof Error && error.name === '失效更新')) {
                 console.warn(`[彼方] 更新被中断: 已进行 ${secs(Date.now() - timing.start)}s(主接口请求 ${timing.请求次数} 次, 累计 ${secs(timing.请求)}s)`);
-                debugStore.record({ time: Date.now(), error: '', 备注: ['用户中断了本次更新或楼层已变动(不是失败)'] });
+                if (hasActiveLog) debugStore.record({ time: Date.now(), error: '', 备注: ['用户中断了本次更新或楼层已变动(不是失败)'] });
                 toastInfo('彼方: 更新已中断', '彼方');
                 return;
             }
@@ -307,11 +340,12 @@ async function updateNpcStates(host: Host, force = false) {
                 `接口: ${maskBaseUrl(s.接口.地址) || '(未填)'} / 模型: ${s.接口.模型 || '(未选)'} / 最大token: ${s.接口.最大token}`,
                 `错误: ${message}`, ...(stack ? ['堆栈:', stack] : []),
             ].join('\n');
+            hasActiveLog = true;
             debugStore.record({ time: Date.now(), error: detail });
             toastError(message, '彼方更新失败');
         } finally {
             done = true; isUpdating = false; activeUpdatePromise = null; activeAnchor = null; updatingStore.stop('幕后');
-            const 当前日志 = !已切聊天() ? debugStore.log : null;
+            const 当前日志 = hasActiveLog && !已切聊天() ? debugStore.log : null;
             if (当前日志) {
                 const 写成功 = 写入日志(host, {
                     时间: 当前日志.time, 请求: 当前日志.request, 响应: 当前日志.response, 错误: 当前日志.error,
@@ -330,4 +364,4 @@ async function updateNpcStates(host: Host, force = false) {
     return task;
 }
 
-export { updateNpcStates, 取消幕后更新, 等待在途更新, 当前更新锚点, 切分支应忽略 };
+export { updateNpcStates, 取消幕后更新, 注册取消钩子, 等待在途更新, 当前更新锚点, 切分支应忽略 };

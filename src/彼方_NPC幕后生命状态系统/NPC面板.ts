@@ -111,7 +111,7 @@ export type NPC面板 = {
   字段控件表: Record<string, 字段控件>;
   切换标签: (词: string) => void;
   草稿标签: ComputedRef<string[]>;
-  近期事件项: ComputedRef<string[]>;
+  近期事件项: Ref<string[]>;
   设近期事件项: (序号: number, 值: string) => void;
   近期事件上限: number;
   生理阶段: ComputedRef<string>;
@@ -158,10 +158,12 @@ export function 建NPC面板(源: {
     if (!选中卡.value) return;
     const { [台账字段]: _台账, ...字符串字段 } = 选中卡.value as Record<string, any>;
     editDraft.value = 字符串字段;
+    const 段 = 拆列表条目(字符串字段['近期关键事件']).slice(0, 近期事件上限);
+    近期事件项.value = [...段, ...new Array(Math.max(0, 近期事件上限 - 段.length)).fill('')];
     editingNpc.value = true;
   }
 
-  function cancelEditNpc() { editingNpc.value = false; }
+  function cancelEditNpc() { editingNpc.value = false; editDraft.value = {}; }
 
   function saveEditNpc() {
     if (!选中的人.value || !数据.value.NPC?.[选中的人.value]) return;
@@ -238,7 +240,12 @@ export function 建NPC面板(源: {
     const 结果 = 取消已故(数据.value, 选中的人.value, 源.建变更());
     if (处理变更结果(结果, 提示器) === '成功') deceasedDraft.open = false;
   }
-  watch(选中的人, () => { deceasedDraft.open = false; });
+  watch(选中的人, () => {
+    deceasedDraft.open = false;
+    editingNpc.value = false;
+    editDraft.value = {};
+    近期事件项.value = new Array(近期事件上限).fill('');
+  });
 
   const 草稿标签 = computed<string[]>(() =>
     String(editDraft.value['恋爱标签'] ?? '').split(/[,，、;；]/).map(s => s.trim()).filter(s => s && 标签词表.includes(s)),
@@ -252,13 +259,11 @@ export function 建NPC面板(源: {
 
   const 近期事件上限 = 3;
 
-  const 近期事件项 = computed<string[]>(() => {
-    const 段 = 拆列表条目(editDraft.value['近期关键事件']).slice(0, 近期事件上限);
-    return [...段, ...new Array(Math.max(0, 近期事件上限 - 段.length)).fill('')];
-  });
+  const 近期事件项 = ref<string[]>(new Array(近期事件上限).fill(''));
   function 设近期事件项(序号: number, 值: string) {
     const 新 = [...近期事件项.value];
     新[序号] = 值;
+    近期事件项.value = 新;
     editDraft.value['近期关键事件'] = 新.map(x => x.trim()).filter(Boolean).join('；');
   }
 
@@ -266,8 +271,14 @@ export function 建NPC面板(源: {
   const 生理阶段 = computed(() => String(editDraft.value['生理周期'] ?? '').match(CYCLE_STAGE_PREFIX_RE)?.[1] ?? '');
   const 生理明细 = computed(() => String(editDraft.value['生理周期'] ?? '').replace(CYCLE_STAGE_PREFIX_RE, '').trim());
   const 周期长度 = computed(() => String(选中卡.value?.['周期长度'] ?? ''));
-  const 设生理阶段 = (阶段: string) => { editDraft.value['生理周期'] = 生理明细.value ? `${阶段} ${生理明细.value}` : 阶段; };
-  const 设生理明细 = (明细: string) => { editDraft.value['生理周期'] = 生理阶段.value ? `${生理阶段.value} ${明细}`.trim() : 明细; };
+  const 设生理阶段 = (阶段: string) => {
+    if (阶段 === '哺乳期' || 阶段 === '未至初潮') { editDraft.value['生理周期'] = 阶段; return; }
+    editDraft.value['生理周期'] = 生理明细.value ? `${阶段} ${生理明细.value}` : 阶段;
+  };
+  const 设生理明细 = (明细: string) => {
+    if (生理阶段.value === '未至初潮') return;
+    editDraft.value['生理周期'] = 生理阶段.value ? `${生理阶段.value} ${明细}`.trim() : 明细;
+  };
   const immersiveMode = computed(() => !!源.immersiveMode?.value);
   const 时间轴条目 = computed<人物时间轴项[]>(() =>
     选中的人.value ? 构建人物时间轴(选中的人.value, 数据.value, 源.快照序列?.value ?? []) : [],

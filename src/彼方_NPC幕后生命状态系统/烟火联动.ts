@@ -48,14 +48,19 @@ export function 提取烟火保密切片(载荷: Record<string, any> | null | un
         const 标题 = 净文本(ev['标题']);
         if (阶段 === '已结束' || !标题) continue;
 
-        const 描述 = 净文本(ev['描述']), 地点 = 净文本(ev['地点']), 组织 = 净文本(ev['组织'] ?? ev['势力']);
+        const 参与组织们 = [...new Set(
+            拆词(ev['参与组织'])
+                .map(s => s.replace(/[：:].*$/, '').trim())
+                .filter(Boolean),
+        )];
+        const 描述 = 净文本(ev['描述']), 地点 = 净文本(ev['地点']), 组织 = 净文本(ev['组织'] ?? ev['势力']) || 参与组织们.join('、');
         const 代表人物 = 净文本(ev['代表人物']), 背景 = 净文本(ev['背景'] ?? ev['前情']);
         const 演变 = Array.isArray(ev['演变']) ? ev['演变'] : [], 末项 = 演变[演变.length - 1];
         const 末步 = 末项 && typeof 末项 === 'object' ? 净文本(末项['变化']) : '';
         const 事件全文 = [标题, 代表人物, 描述, 背景, 末步].filter(Boolean).join(' ');
 
-        const 原组织词们 = 拆词(组织);
-        const 组织别名们 = 组织表 && 组织
+        const 原组织词们 = [...new Set([...拆词(ev['组织'] ?? ev['势力']), ...参与组织们])];
+        const 组织别名们 = 组织表 && 原组织词们.length > 0
             ? [...new Set([组织, ...原组织词们])].flatMap(名 => 组织表[名]?.别名 != null ? 拆词(组织表[名].别名) : [])
             : [];
         const 组织词们 = [...new Set([...原组织词们, ...组织别名们])].filter(w => w.length >= 2);

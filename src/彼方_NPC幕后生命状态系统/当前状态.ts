@@ -94,6 +94,6 @@ export function 清空全部(host: 快照宿主): 清空结果 {
         }
         return 结果;
     }
-    store.data = emptyData();
+    store.data = { ...emptyData(), 清空层: 结果.清空层 };
     return 结果;
 }

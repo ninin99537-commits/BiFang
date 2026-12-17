@@ -116,8 +116,10 @@ function applyConceptionCheck(merged: Record<string, any>, oldCard: Record<strin
                 }
                 else if (evTs !== null && range.startTs !== null && range.endTs !== null) {
                     if (evTs < range.startTs) {
-                        console.info(`[彼方] 并行副接口新发生事件时间(${rawEventTime})略早于主模型窗口起点, 已钳位到 ${fmtStoryTime(range.startTs)}`);
-                        evTs = range.startTs;
+                        const 下界基准 = 解析旧日期文本(merged['生理周期日期']);
+                        const 钳位目标 = 下界基准 !== null && 下界基准 >= range.startTs && 下界基准 <= range.endTs ? 下界基准 : range.startTs;
+                        console.info(`[彼方] 并行副接口新发生事件时间(${rawEventTime})略早于主模型窗口起点, 已钳位到 ${fmtStoryTime(钳位目标)}`);
+                        evTs = 钳位目标;
                     }
                     else if (evTs > range.endTs) {
                         console.info(`[彼方] 并行副接口新发生事件时间(${rawEventTime})略晚于主模型窗口终点, 已钳位到 ${fmtStoryTime(range.endTs)}`);
@@ -143,6 +145,7 @@ function applyConceptionCheck(merged: Record<string, any>, oldCard: Record<strin
             }
             if (isPregCard(merged)) break;
             const phy = merged['生理周期'] || '';
+            if (String(phy).includes('哺乳期') || 是幼年期周期(merged)) continue;
             const day = extractCycleDay(phy);
             const cycleLen = merged['周期长度'];
             if (!day || !cycleLen) {
@@ -162,7 +165,7 @@ function applyConceptionCheck(merged: Record<string, any>, oldCard: Record<strin
                 }
                 const 结束ts = range.endTs;
                 if (结束ts === null) return day;
-                const 天差 = Math.round((结束ts - evTs) / 86400000);
+                const 天差 = 日差自时间戳(结束ts, evTs) ?? 0;
                 if (天差 <= 0) {
                     if (天差 < 0)
                         console.info(`[彼方] 受孕事件时间晚于剧情结束时刻(事件=${item['时间']}, 结束=${fmtStoryTime(结束ts)}), 按结束时刻的 Day ${day} 判定`);
@@ -191,13 +194,17 @@ function applyConceptionCheck(merged: Record<string, any>, oldCard: Record<strin
                 merged[CONCEPTION_RECORD_FIELD] = `${dateKey}|${dayRate.toFixed(4)}|${累计次数}`;
             console.info(`[彼方] 受孕判定: ${npc名 || '卡'} 周期=${cycleLen} Day=${事件当天Day}${事件当天Day !== day ? `(事件当天; 结束时刻是 Day ${day})` : ''}(排卵日${cycleLen - 14}) 方式=${way} 防护=${item['防护'] || '无'} 次数=${本次次数}(当日累计${累计次数}) 单次=${(rate * 100).toFixed(1)}% 当日=${(dayRate * 100).toFixed(1)}%${judged ? `(已判${(judged * 100).toFixed(1)}%, 补掷${(extra * 100).toFixed(1)}%)` : ''} 掷骰=${(rollRaw * 100).toFixed(1)} → ${pregnant ? '怀孕!' : '未怀'}`);
             if (pregnant) {
-                if (!String(phy).includes('孕期')) merged['生理周期'] = `孕期 孕0周+0天`;
-                merged['怀孕知晓'] = '未知';
-                if (typeof merged['周期影响'] === 'string' && CYCLE_STAGE_INFLUENCE_RE.test(merged['周期影响']))
-                    merged['周期影响'] = '刚受孕, 暂无明显身体变化';
                 const pregTs = evTs !== null ? evTs : range.endTs;
+                const pregDays = pregTs !== null && range.endTs !== null && range.endTs > pregTs
+                    ? Math.max(0, 日差自时间戳(range.endTs, pregTs) ?? 0)
+                    : 0;
+                if (!String(phy).includes('孕期')) merged['生理周期'] = fmtPregDays(pregDays);
+                const initKnown = pregnancyKnowledgeByWeek(Math.floor(pregDays / 7), extractGestationWeeks(merged));
+                merged['怀孕知晓'] = initKnown;
+                if (typeof merged['周期影响'] === 'string' && CYCLE_STAGE_INFLUENCE_RE.test(merged['周期影响']))
+                    merged['周期影响'] = pregDays >= 28 ? '孕早期, 身体开始出现妊娠反应' : '刚受孕, 暂无明显身体变化';
                 if (pregTs !== null) merged['受孕日期'] = fmtStoryTime(pregTs);
-                console.info(`[彼方] ${npc名} 判定为怀孕, 生理周期转孕期(本人尚不知晓), 受孕日期=${merged['受孕日期'] || '(未知)'}`);
+                console.info(`[彼方] ${npc名} 判定为怀孕, 生理周期转孕期(${initKnown === PREGNANCY_KNOWN_UNKNOWN ? '本人尚不知晓' : `怀孕知晓=${initKnown}`}), 受孕日期=${merged['受孕日期'] || '(未知)'}`);
                 本轮判孕 = true;
                 break;
             }
@@ -239,8 +246,9 @@ const CYCLE_STAGE_INFLUENCE = {
     排卵期: '排卵期性欲高涨、情绪积极、更主动',
     黄体期: '黄体期情绪趋于平稳, 略感倦怠(经前阶段)',
 };
-const 幼年期周期正则 = /(?:幼年|未初潮|儿童期|未发育)/;
-const 是幼年期周期 = (卡: Record<string, any> | null | undefined): boolean => 幼年期周期正则.test(String(卡?.['生理周期'] ?? '').trim());
+const 幼年期周期正则 = /(?:幼年|未至?初潮|儿童期|未发育)/;
+const 是幼年期周期 = (卡: Record<string, any> | null | undefined): boolean =>
+    幼年期周期正则.test(String(卡?.['生理周期'] ?? '').trim()) || 幼年期周期正则.test(String(卡?.['周期影响'] ?? '').trim());
 const 性欲暗示词正则 = /(?:性欲|情欲|发情|欲求|性冲动|性致|渴望亲密)/;
 const CYCLE_STAGE_INFLUENCE_RE = /(月经期|卵泡期|排卵期|黄体期|经前期)/;
 function 渲染注入周期影响(卡: Record<string, any> | null | undefined, 是恋爱: boolean): string {
@@ -263,7 +271,7 @@ function correctPhysioByStoryTime(merged: Record<string, any>, oldCard: Record<s
     const oldPhy = String(oldCard?.['生理周期'] ?? '').trim();
     if (endTs === null || oldTs === null || !oldPhy) return;
     const days = Math.max(0, 日差自时间戳(endTs, oldTs) ?? 0);
-    const oldPreg = oldPhy.match(/孕期\s*孕(\d+)\s*周\s*\+\s*(\d+)\s*天/);
+    const oldPreg = oldPhy.match(/孕期\s*孕(\d+)\s*周(?:\s*\+\s*(\d+)\s*天)?/);
     if (oldPreg && !String(merged['生理周期'] ?? '').includes('孕期')) return;
     const pregDate = merged['受孕日期'] || oldCard?.['受孕日期'];
     if (pregDate) {
@@ -273,7 +281,7 @@ function correctPhysioByStoryTime(merged: Record<string, any>, oldCard: Record<s
             return;
         }
     }
-    if (oldPreg) { merged['生理周期'] = fmtPregDays((+oldPreg[1]) * 7 + (+oldPreg[2]) + days); return; }
+    if (oldPreg) { merged['生理周期'] = fmtPregDays((+oldPreg[1]) * 7 + (+(oldPreg[2] ?? 0)) + days); return; }
     const oldDay = extractCycleDay(oldPhy);
     const cycleLen = merged['周期长度'];
     if (oldDay === null || !cycleLen || typeof merged['生理周期'] !== 'string' || !merged['生理周期']) return;
@@ -287,6 +295,7 @@ const PREGNANCY_KNOWN_CONFIRMED = '已确认';
 const PREGNANCY_KNOWN_VALUES = [PREGNANCY_KNOWN_UNKNOWN, PREGNANCY_KNOWN_SUSPECT, PREGNANCY_KNOWN_CONFIRMED];
 const RACE_SCALE_FIELDS = ['孕程周数', '哺乳期月数'];
 const GESTATION_WEEKS_HUMAN = 40;
+const LACTATION_MONTHS_HUMAN = 6;
 const GESTATION_WEEKS_RANGE = [1, 200];
 const LACTATION_MONTHS_RANGE = [1, 120];
 
@@ -304,8 +313,8 @@ function normalizeRaceScale(field: string, raw: unknown): string | null {
 const extractGestationWeeks = (c: Record<string, unknown> | null | undefined) => parseBoundedInt(c?.['孕程周数'], GESTATION_WEEKS_RANGE[0], GESTATION_WEEKS_RANGE[1]);
 const extractLactationMonths = (c: Record<string, unknown> | null | undefined) => parseBoundedInt(c?.['哺乳期月数'], LACTATION_MONTHS_RANGE[0], LACTATION_MONTHS_RANGE[1]);
 function lactationExpired(startTs: number | null, endTs: number | null, card: Record<string, unknown> | null | undefined): boolean | null {
-    const months = extractLactationMonths(card);
-    return months === null || startTs === null || endTs === null ? null : endTs - startTs > months * 30 * 86400000;
+    const months = extractLactationMonths(card) ?? LACTATION_MONTHS_HUMAN;
+    return startTs === null || endTs === null ? null : endTs - startTs > months * 30 * 86400000;
 }
 function pregnancyKnowledgeByWeek(week: number | null, gestationWeeks: number | null | undefined): string {
     if (week === null) return PREGNANCY_KNOWN_UNKNOWN;
@@ -331,7 +340,7 @@ function 确保周期长度(卡: Record<string, any>, 随机: () => number = Mat
     return true;
 }
 
-const 终止妊娠信号正则 = /流产|终止妊娠|小产|滑胎|堕胎|打胎|确认未孕|并未怀孕|没怀孕|分娩|生产|生下|产后/;
+const 终止妊娠信号正则 = /流产|终止妊娠|小产|滑胎|堕胎|打胎|确认未孕|并未怀孕|没怀孕|确诊未孕|孩子已出生|产下|诞下|生了|顺产|剖腹产|分娩|生产|生下|产后/;
 
 /** 生理一致性总入口 */
 function 一致化生理(参数: {
@@ -386,7 +395,7 @@ function 一致化生理(参数: {
             if (expired === true) {
                 toPeriodDay1();
                 if (typeof 卡['周期影响'] === 'string' && 卡['周期影响'].includes('哺乳')) 卡['周期影响'] = CYCLE_STAGE_INFLUENCE['月经期'];
-                console.warn(`[彼方] ${npc名} 哺乳期已超过${extractLactationMonths(卡)}个月(自${lactStartRaw}), 已恢复普通周期(月经期 Day 1)`);
+                console.warn(`[彼方] ${npc名} 哺乳期已超过${extractLactationMonths(卡) ?? LACTATION_MONTHS_HUMAN}个月(自${lactStartRaw}), 已恢复普通周期(月经期 Day 1)`);
             }
             else if (expired === null)
                 console.info(`[彼方] ${npc名} 哺乳期时长无从判断(未填「哺乳期月数」或时间不可解析), 不改写, 交回 AI 按种族设定处理(自${lactStartRaw})`);
@@ -423,10 +432,17 @@ function 一致化生理(参数: {
     if (本轮更新['怀孕知晓'] !== undefined) {
         const known = String(本轮更新['怀孕知晓'] ?? '').trim();
         if (PREGNANCY_KNOWN_VALUES.includes(known)) {
-            const oldKnown = String(卡['怀孕知晓'] ?? '').trim();
-            const order: Record<string, number> = { [PREGNANCY_KNOWN_UNKNOWN]: 0, [PREGNANCY_KNOWN_SUSPECT]: 1, [PREGNANCY_KNOWN_CONFIRMED]: 2 };
-            if ((order[known] ?? -1) >= (order[oldKnown] ?? -1)) 卡['怀孕知晓'] = known;
-            else console.warn(`[彼方] ${npc名} 怀孕知晓倒退被拦截(${oldKnown}→${known}), 保持旧值`);
+            const curWeek = extractPregnancyWeek(卡['生理周期']);
+            const gestation = extractGestationWeeks(卡) ?? GESTATION_WEEKS_HUMAN;
+            const 太早不知 = 本轮掷骰怀孕 && curWeek !== null && curWeek < 4 * gestation / GESTATION_WEEKS_HUMAN && known !== PREGNANCY_KNOWN_UNKNOWN;
+            if (太早不知) {
+                console.warn(`[彼方] ${npc名} 本轮刚受孕(孕${curWeek}周), 尚未到可察觉窗口, 忽略模型提前写入「${known}」, 保持未知`);
+            } else {
+                const oldKnown = String(卡['怀孕知晓'] ?? '').trim();
+                const order: Record<string, number> = { [PREGNANCY_KNOWN_UNKNOWN]: 0, [PREGNANCY_KNOWN_SUSPECT]: 1, [PREGNANCY_KNOWN_CONFIRMED]: 2 };
+                if ((order[known] ?? -1) >= (order[oldKnown] ?? -1)) 卡['怀孕知晓'] = known;
+                else console.warn(`[彼方] ${npc名} 怀孕知晓倒退被拦截(${oldKnown}→${known}), 保持旧值`);
+            }
         }
     }
     ensurePregnancyKnowledge(卡);
@@ -435,10 +451,16 @@ function 一致化生理(参数: {
     if (卡['周期长度'] && typeof 卡['生理周期'] === 'string' && 卡['生理周期']) {
         const lockedLen = 卡['周期长度'];
         卡['生理周期'] = String(卡['生理周期']).replace(/Day\s*\d+\/\d+/gi, m => m.replace(/\/\d+$/, `/${lockedLen}`));
-        const finalPhy = 卡['生理周期'];
+        let finalPhy = 卡['生理周期'];
         const dayOnly = finalPhy.match(/Day\s*(\d+)/i);
         if (dayOnly) {
-            const stage = cycleStageName(+dayOnly[1], lockedLen);
+            const rawDay = +dayOnly[1];
+            const dayNum = Math.max(1, Math.min(lockedLen, rawDay));
+            if (dayNum !== rawDay) {
+                finalPhy = finalPhy.replace(/Day\s*\d+(\/\d+)?/i, (_: string, denom?: string) => `Day ${dayNum}${denom ? `/${lockedLen}` : ''}`);
+                卡['生理周期'] = finalPhy;
+            }
+            const stage = cycleStageName(dayNum, lockedLen);
             const oldStage = finalPhy.match(CYCLE_STAGE_PREFIX_RE)?.[1] ?? '';
             卡['生理周期'] = oldStage ? finalPhy.replace(CYCLE_STAGE_PREFIX_RE, `${stage} `) : `${stage} ${finalPhy}`;
             if (oldStage && oldStage !== stage && typeof 卡['周期影响'] === 'string' && 卡['周期影响'].trim() && (卡['周期影响'].includes(oldStage) || !String(本轮更新?.['周期影响'] ?? '').trim())) {

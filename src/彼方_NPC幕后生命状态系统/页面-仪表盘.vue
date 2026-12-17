@@ -206,7 +206,14 @@
               <span v-if="是孕期(name)" class="bf-chip bf-chip-body">孕期</span>
             </span>
           </button>
-          <button class="bf-person-del" title="从追踪名单移除" :aria-label="`从追踪名单移除 ${name}`" @click.stop="removeNpc(name)">
+          <button
+            class="bf-person-del"
+            :class="{ 'is-confirming': pendingDelete === name }"
+            :disabled="updating"
+            :title="pendingDelete === name ? '再点一次确认从追踪名单移除' : '从追踪名单移除'"
+            :aria-label="pendingDelete === name ? `再点一次确认移除 ${name}` : `从追踪名单移除 ${name}`"
+            @click.stop="请求移除(name)"
+          >
             <PhX :size="13" weight="bold" aria-hidden="true" />
           </button>
         </li>
@@ -242,7 +249,7 @@ import { 读取台账 } from './事务台账';
 import { 事实档案 } from './一致性面板';
 import { 是恋爱对象, 是休眠, 是自动休眠, 是已故 } from './卡字段';
 import { 渲染立场_面板 } from './立场规则';
-import { toastSuccess } from './toast';
+import { 写入酒馆输入框 } from './输入框写入';
 
 const {
   npcList, newNpcName, openAddDialog, autoTrackEnabled, data, removeNpc, openNpc,
@@ -276,14 +283,7 @@ const 可见Diff列表 = computed(() =>
     .filter(人 => 人.变更项.length > 0),
 );
 async function 写进输入框(项: { 名: string; 理由: string }) {
-  const 文本 = `【引子】${项.名}：${项.理由}`.replace(/\p{Cc}+/gu, ' ').trim();
-  const 安全 = 文本.replace(/\\/g, '\\\\').replace(/\|/g, '\\|').replace(/\{(?=\{)/g, '{ ').replace(/\}(?=\})/g, '} ');
-  const g = globalThis as Record<string, any>;
-  const slash: ((c: string) => Promise<unknown>) | undefined = g.triggerSlash ?? g.TavernHelper?.triggerSlash ?? g.parent?.TavernHelper?.triggerSlash;
-  try {
-    if (typeof slash === 'function') { await slash(`/setinput ${安全}`); toastSuccess('已写入输入框'); return; }
-  } catch { /* 回退剪贴板 */ }
-  try { if (navigator.clipboard?.writeText) { await navigator.clipboard.writeText(文本); toastSuccess('已复制到剪贴板'); } } catch { /* 静默 */ }
+  await 写入酒馆输入框(`【引子】${项.名}：${项.理由}`);
 }
 const 格式化时刻 = (ts: number): string => {
   if (!ts) return '';
@@ -311,7 +311,25 @@ function 装拖动() {
 }
 
 watch([可拖动, 名单列表], 装拖动, { flush: 'post' });
-onBeforeUnmount(() => { sortable?.stop(); sortable = null; });
+const pendingDelete = ref<string | null>(null);
+let pendingDeleteTimer: ReturnType<typeof setTimeout> | null = null;
+function 请求移除(name: string) {
+  if (updating.value) return;
+  if (pendingDelete.value !== name) {
+    pendingDelete.value = name;
+    if (pendingDeleteTimer) clearTimeout(pendingDeleteTimer);
+    pendingDeleteTimer = setTimeout(() => { pendingDelete.value = null; pendingDeleteTimer = null; }, 3000);
+    return;
+  }
+  if (pendingDeleteTimer) { clearTimeout(pendingDeleteTimer); pendingDeleteTimer = null; }
+  pendingDelete.value = null;
+  removeNpc(name);
+}
+onBeforeUnmount(() => {
+  sortable?.stop();
+  sortable = null;
+  if (pendingDeleteTimer) { clearTimeout(pendingDeleteTimer); pendingDeleteTimer = null; }
+});
 
 function 键盘排序(事件: KeyboardEvent, 序号: number) {
   if (!可拖动.value || !事件.altKey || (事件.key !== 'ArrowUp' && 事件.key !== 'ArrowDown')) return;
@@ -323,10 +341,10 @@ function 键盘排序(事件: KeyboardEvent, 序号: number) {
 }
 
 const 简写位置 = computed(() => 位置简写表(Object.fromEntries(npcList.value.map(名 => [名, data.value.NPC?.[名]?.['位置']]))));
-const diff名集 = computed(() => new Set(本轮Diff列表.value.map(x => x.名)));
+const diff名集 = computed(() => new Set(可见Diff列表.value.map(x => x.名)));
 const 本轮有变化 = (name: string) => {
   if (diff名集.value.has(name)) return true;
-  if (本轮Diff列表.value.length > 0) return false;
+  if (本轮Diff列表.value.length > 0 || 可见Diff列表.value.length > 0) return false;
   const 时刻 = Number(stats.value.最后更新 ?? 0);
   return 时刻 > 0 && Number(data.value.NPC?.[name]?.['最后更新'] ?? 0) === 时刻;
 };

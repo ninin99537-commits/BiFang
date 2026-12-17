@@ -65,7 +65,7 @@
         <header class="bf-set-head"><span class="bf-set-index" aria-hidden="true">02</span><h3 id="bf-set-update">幕后更新</h3><span class="bf-set-aside">每 {{ settings.更新.更新频率 }} 条回复</span></header>
         <label v-for="项 in 更新顶开关" :key="项.键" class="bf-switch-row"><span class="bf-switch-copy"><b>{{ 项.标题 }}</b><span>{{ 项.说明 }}</span></span><input :checked="读值(项.组, 项.键)" type="checkbox" class="bf-switch" @change="写值(项.组, 项.键, ($event.target as HTMLInputElement).checked)" /></label>
 
-        <div class="bf-setting-sub" :class="{ 'is-off': !settings.更新.自动更新 }">
+        <div class="bf-setting-sub" :class="{ 'is-off': !settings.更新.自动更新 }" :inert="!settings.更新.自动更新">
           <label class="bf-switch-row"><span class="bf-switch-copy"><b>慢一步（不分析最新一层）</b><span>开启后，彼方只分析到倒数第二层——状态永远比正文晚一步，但刚生成、可能被重roll的回复不会影响状态。</span></span><input v-model="settings.更新.慢一步" type="checkbox" class="bf-switch" /></label>
           <p class="bf-hint">只影响自动更新；点「立即更新」时仍然分析到最新一层。</p>
           <div class="bf-set-pairs">
@@ -84,7 +84,7 @@
 
         <div v-if="settings.更新.生理监测" class="bf-setting-sub">
           <label class="bf-switch-row"><span class="bf-switch-copy"><b>生理使用独立副接口（并行极窄抽取，支持便宜/本地模型）</b><span>开启并填好副接口地址与模型后，主模型将剥离生理指令段，生理事实由副接口并行抽取并与主结果合流</span></span><input v-model="settings.更新.生理走副接口" type="checkbox" class="bf-switch" /></label>
-          <div class="bf-setting-sub" :class="{ 'is-off': !settings.更新.生理走副接口 }">
+          <div class="bf-setting-sub" :class="{ 'is-off': !settings.更新.生理走副接口 }" :inert="!settings.更新.生理走副接口">
             <div v-if="presetNames.length > 0" class="bf-set-row bf-set-row-inline">
               <label class="bf-form-label" for="bf-sub-preset-select">快速填充预设</label>
               <select id="bf-sub-preset-select" v-model="selectedSubPreset" class="bf-select"><option value="">（从已保存预设填充）</option><option v-for="name in presetNames" :key="name" :value="name">{{ name }}</option></select>
@@ -118,6 +118,10 @@
               </div>
               <div class="bf-set-row"><label class="bf-form-label" for="bf-sub-timeout">超时秒数</label><input id="bf-sub-timeout" v-model.number="settings.副接口.超时秒数" class="bf-input bf-set-num" type="number" min="10" max="180" /></div>
             </div>
+            <div class="bf-set-pairs">
+              <div v-for="项 in 副接口数字项" :key="项.id" class="bf-set-row"><label class="bf-form-label" :for="项.id">{{ 项.标签 }}</label><input :id="项.id" v-model.number="settings[项.组][项.键]" class="bf-input bf-set-num" type="number" :min="项.min" :max="项.max" :step="项.step" /></div>
+            </div>
+            <label class="bf-switch-row"><span class="bf-switch-copy"><b>副接口流式输出</b><span>逐段接收副接口返回的内容</span></span><input v-model="settings.副接口.流式" type="checkbox" class="bf-switch" /></label>
             <p class="bf-hint">超时默认 40s（范围 10~180s）；超时或失败不会阻断主模型更新，主卡仍会按剧情时间本地推进周期。</p>
             <div class="bf-set-actions">
               <button type="button" class="bf-btn bf-btn-sm" :disabled="fetchingSubModels" @click="loadSubModels">{{ fetchingSubModels ? '获取中…' : '获取模型' }}</button>
@@ -127,7 +131,7 @@
         </div>
 
         <label class="bf-switch-row"><span class="bf-switch-copy"><b>决策模型（Gemini Decisions · 可选）</b><span>纯可选增强层：多 Key 轮询（跨插件共享冷却）、前置路由（时间跨度/生理门控/在场三分类/休眠语义唤醒/保密复核）与后置防全知+高冲击复核</span></span><input v-model="settings.决策.启用" type="checkbox" class="bf-switch" /></label>
-        <div class="bf-setting-sub" :class="{ 'is-off': !settings.决策.启用 }">
+        <div class="bf-setting-sub" :class="{ 'is-off': !settings.决策.启用 }" :inert="!settings.决策.启用">
           <div class="bf-set-row"><label class="bf-form-label" for="bf-decision-url">决策地址</label><input id="bf-decision-url" v-model="settings.决策.地址" class="bf-input bf-mono" placeholder="https://generativelanguage.googleapis.com/v1beta/decisions" /></div>
           <div class="bf-set-row bf-set-row-inline">
             <span class="bf-form-label">密钥池</span>
@@ -189,7 +193,7 @@
             <button v-for="目标 in 世界书写入目标表" :key="目标" class="bf-seg-btn" :class="{ active: settings.更新.世界书写入 === 目标 }" :aria-pressed="settings.更新.世界书写入 === 目标" @click="settings.更新.世界书写入 = 目标">{{ 目标 }}</button>
           </div>
         </div>
-        <p class="bf-hint">角色卡主世界书随当前发言者变（群聊里每个成员一本）；聊天世界书一场聊天一本。换目标不会删掉另一本里的旧条目。</p>
+        <p class="bf-hint">角色卡主世界书随当前发言者变（群聊里每个成员一本）；聊天世界书一场聊天一本。切换写入目标或关闭写入时，彼方会自动清理另一本或当前目标里的旧条目。</p>
         <h4 class="bf-subgroup-title">读取 · 给彼方接口注入世界书</h4>
         <label class="bf-switch-row"><span class="bf-switch-copy"><b>注入世界书内容</b><span>按酒馆 AI 的方式激活世界书条目</span></span><input v-model="settings.更新.注入世界书" type="checkbox" class="bf-switch" /></label>
         <p class="bf-hint">不读全局世界书，只读当前角色卡与聊天绑定的世界书。</p>
@@ -278,6 +282,10 @@ const 接口数字项: 数字项[] = [
   { id: 'bf-api-temp', 标签: '温度', 组: '接口', 键: '温度', min: 0, max: 2, step: 0.1 },
   { id: 'bf-api-token', 标签: '最大输出 Token', 组: '接口', 键: '最大token', min: 1, max: 131072 },
 ];
+const 副接口数字项: 数字项[] = [
+  { id: 'bf-sub-temp', 标签: '温度', 组: '副接口', 键: '温度', min: 0, max: 2, step: 0.1 },
+  { id: 'bf-sub-token', 标签: '最大输出 Token', 组: '副接口', 键: '最大token', min: 1, max: 131072 },
+];
 const 接口开关项: 开关项[] = [
   { 组: '接口', 键: '流式', 标题: '流式输出', 说明: '逐段接收模型返回的内容' },
   { 组: '接口', 键: '直连', 标题: '直连接口', 说明: '由彼方在浏览器里直接请求，需要接口允许跨域', 提示: '关：酒馆服务器转发，无跨域问题。开：浏览器直连，预设、世界书与其他扩展都碰不到请求体。' },
@@ -345,6 +353,11 @@ function 跳到章节(id: string) {
 function 同步当前章节() {
   const 文档 = 界面文档(), 容器 = 文档?.querySelector('.bf-page-settings .bf-settings') as HTMLElement | null;
   if (!文档 || !容器) return;
+  if (容器.scrollTop + 容器.clientHeight >= 容器.scrollHeight - 16) {
+    当前章节.value = 章节表.value[章节表.value.length - 1].key;
+    诊断('同步当前章节', { 命中: 当前章节.value, scrollTop: Math.round(容器.scrollTop), 触底: true });
+    return;
+  }
   const 基准 = 容器.getBoundingClientRect().top + 80;
   let 命中 = 章节表.value[0].key;
   for (const 节 of 章节表.value) { const 元素 = 文档.getElementById(节.key); if (元素 && 元素.getBoundingClientRect().top <= 基准) 命中 = 节.key; }

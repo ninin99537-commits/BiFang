@@ -22,7 +22,7 @@ export function 身体迹象(卡: Record<string, any>): string {
     const 孕 = 周期.match(/孕期\s*孕\s*(\d+)\s*周/);
     if (孕) {
         const n = Number(String(卡?.['孕程周数'] ?? '').trim());
-        return 孕期迹象(+孕[1], Number.isFinite(n) && n > 0 ? Math.floor(n) : null);
+        return 孕期迹象(+孕[1], Number.isFinite(n) && Math.floor(n) >= 1 ? Math.floor(n) : null);
     }
     if (周期.includes('哺乳期')) return '';
     const 日 = 周期.match(/Day\s*(\d+)\s*\/\s*(\d+)/i);

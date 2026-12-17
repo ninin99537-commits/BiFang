@@ -59,11 +59,12 @@ export function 记录提及(
         for (const { 楼层, 文 } of 文本们) {
             if (名们.some(n => 名字出现(文, n))) 最近 = 最近 === null ? 楼层 : Math.max(最近, 楼层);
         }
-        const 旧 = Number(卡?.[提及键]);
-        const 旧合法 = 卡?.[提及键] !== undefined && 卡?.[提及键] !== null && Number.isFinite(旧) && 旧 >= 0;
+        const 原值 = 卡?.[提及键];
+        const 旧 = typeof 原值 === 'string' && !原值.trim() ? Number.NaN : Number(原值);
+        const 旧合法 = 原值 !== undefined && 原值 !== null && Number.isFinite(旧) && 旧 >= 0;
         const 新值 = 最近 !== null ? (提及.push(名), 最近) : (旧合法 ? Math.min(旧, 锚点) : 锚点);
         const 旧日 = String(卡?.[提及日期键] ?? '').trim();
-        const 新日 = 今天 && (最近 !== null || (!旧合法 && !旧日)) ? 今天 : 旧日;
+        const 新日 = 今天 && (最近 !== null || !旧日) ? 今天 : 旧日;
         if (!旧合法 || 新值 !== 旧 || (新日 && 新日 !== 旧日)) {
             出[名] = { ...卡, [提及键]: 新值, ...(新日 ? { [提及日期键]: 新日 } : {}) };
         }

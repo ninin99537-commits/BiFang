@@ -29,6 +29,7 @@
             <PhArrowsClockwise v-else :size="13" weight="bold" aria-hidden="true" />
             <span>{{ 更新按钮文案 }}</span>
           </button>
+          <button v-if="updating" type="button" class="bf-btn bf-btn-danger bf-btn-sm" title="立即中断当前后台更新" @click="中断更新">中断</button>
           <button
             class="bf-icon-btn"
             :class="{ 'is-active': immersiveMode }"
@@ -149,7 +150,7 @@ import { 计算本轮变更摘要, 提取主动交汇动态 } from './变更视�
 import { 一致性面板键, 建一致性面板, 事实档案 } from './一致性面板';
 import { NPC面板键, 建NPC面板 } from './NPC面板';
 import { 情感倾向表, 名分词表, 开局好感值表, 开局情欲值表, 决定标记动作, 默认开局草稿, 开局补丁 } from './恋爱规则';
-import { updateNpcStates } from './update';
+import { updateNpcStates, 取消幕后更新 } from './update';
 import { 报告世界书失败, 计算当前同场名单, syncNpcStatesWorldbook } from './worldbook-inject';
 import { setToastAnchor, setToastColors, setToastSuppressed, 设提示条模式, 订阅提示条状态, toastError, toastSuccess, toastWarning } from './toast';
 import { 取弹窗配色, 弹窗兜底配色, 弹窗变量, 悬浮球圆角, 悬浮球直径, 悬浮球高, 主题表, type 弹窗配色 } from './theme';
@@ -160,7 +161,7 @@ import NpcPage from './页面-NPC.vue';
 import DashboardPage from './页面-仪表盘.vue';
 import SettingsPage from './页面-设置.vue';
 import { 仪表盘面板键, 建仪表盘面板 } from './仪表盘面板';
-import { 日志面板键, 建日志面板 } from './日志面板';
+import { 日志面板键, 建日志面板, type 代码标签名 } from './日志面板';
 import { 设置面板键, 建设置面板 } from './设置面板';
 import { use面板主题, 读球位置, 存球位置, 球位有效, 视口可用 } from './悬浮球偏好';
 import { 构建标识 } from './构建';
@@ -215,7 +216,8 @@ const parentWin = computed<Window | null>(() => frameWin.value?.parent ?? null);
 
 /** 球 iframe 的真实视口矩形（应对收纳类插件直接改 iframe style） */
 const 球矩形 = ref<{ x: number; y: number; w: number; h: number; cx: number; cy: number } | null>(null);
-let 量球定时器: number | null = null, 量球观察器: MutationObserver | null = null, 挂了resize的窗口: Window | null = null;
+let 量球定时器: number | null = null, 量球观察器: MutationObserver | null = null;
+let 挂了resize的窗口: Window | null = null, 挂了监听的子窗口: Window | null = null, 挂了监听的父窗口: Window | null = null;
 function 量球(): boolean {
   const r = frame.value?.isConnected ? frame.value.getBoundingClientRect() : null;
   if (!r || (!r.width && !r.height)) { 球矩形.value = null; return false; }
@@ -243,6 +245,9 @@ function 同步贴球锚点(强制 = false): void {
 
 const panelOpen = ref(false);
 watch(panelOpen, 开 => setToastSuppressed(开));
+watch(panelOpen, 开 => {
+  if (!开) { addDialogOpen.value = false; 开局弹窗开.value = false; }
+});
 const tab = ref<'dashboard' | 'npc' | 'consistency' | 'logs' | 'settings'>('dashboard');
 const showKey = ref(false), fetchingModels = ref(false), testing = ref(false);
 const showSubKey = ref(false), fetchingSubModels = ref(false), testingSub = ref(false), selectedSubPreset = ref('');
@@ -328,7 +333,12 @@ function 清除球警报() {
   最近提示.value = null;
   if (运行状态.value === 'err') 运行状态.value = 'idle';
 }
-const 看日志并清提示 = () => { tab.value = 'logs'; 清除球警报(); };
+const 日志代码标签 = ref<代码标签名>('request');
+const 看日志并清提示 = () => {
+  if (debugLog.value?.error) 日志代码标签.value = 'error';
+  tab.value = 'logs';
+  清除球警报();
+};
 const 取消订阅提示 = 订阅提示条状态(事件 => {
   if (!事件) return 清除球警报();
   if (事件.type === 'info' || (事件.type === 'warning' && 最近提示.value?.type === 'error')) return;
@@ -379,8 +389,10 @@ const 运行文字 = computed(() => {
   return ready.value ? `接口已就绪 · ${settings.value.接口.模型}` : '未配置模型 · 点设置填写';
 });
 const 本轮有变化人数 = computed(() => {
-  if (上一快照NPC.value !== null)
-    return 计算本轮变更摘要(data.value, 上一快照NPC.value, debugLog.value?.备注 ?? []).人物.length;
+  if (上一快照NPC.value !== null) {
+    const 人物 = 计算本轮变更摘要(data.value, 上一快照NPC.value, debugLog.value?.备注 ?? []).人物;
+    return (immersiveMode.value ? 人物.filter(人 => 人.变更项.some(项 => !项.隐私)) : 人物).length;
+  }
   const 时刻 = Number(stats.value.最后更新 ?? 0);
   return 时刻 ? Object.values(data.value.NPC ?? {}).filter(卡 => Number((卡 as any)?.['最后更新'] ?? 0) === 时刻).length : 0;
 });
@@ -398,6 +410,9 @@ function openAddDialog() {
 function confirmAddNpc() {
   const name = String(addDraft.value['名字'] || '').trim();
   if (!name) return toastWarning('请填写NPC名字');
+  if ((data.value.名单 ?? []).includes(name) || data.value.NPC?.[name]) {
+    return toastWarning(`「${name}」已在追踪名单中`);
+  }
   if (处理变更结果(加NPC(data.value, name, addDraft.value, 建变更环境(host)), { 成功: toastSuccess, 警告: toastWarning }) !== '成功') return;
   selectedNpc.value = name;
   newNpcName.value = '';
@@ -550,9 +565,11 @@ onMounted(() => {
   if (量球定时器 === null) 量球定时器 = window.setInterval(() => 同步贴球锚点(), 2000);
   applyToastTheme();
   挂了resize的窗口 = parentWin.value;
+  挂了监听的子窗口 = frameWin.value;
+  挂了监听的父窗口 = parentWin.value;
   挂了resize的窗口?.addEventListener('resize', onViewportResize);
-  frameWin.value?.addEventListener('keydown', onEscape);
-  parentWin.value?.addEventListener('keydown', onEscape);
+  挂了监听的子窗口?.addEventListener('keydown', onEscape);
+  挂了监听的父窗口?.addEventListener('keydown', onEscape);
   const win = frameWin.value as any;
   if (win) win.__bfOpenPanel = 打开面板入口;
   if (win && settings.value.调试?.暴露状态 === true) win.__bfStateStore = stateStore;
@@ -572,18 +589,23 @@ onUnmounted(() => {
   if (orbSaveTimer !== null) window.clearTimeout(orbSaveTimer);
   关闭看门狗();
   移除遮罩();
+  updatingPopEl?.remove();
+  updatingPopEl = null;
   挂了resize的窗口?.removeEventListener('resize', onViewportResize);
   挂了resize的窗口 = null;
-  frameWin.value?.removeEventListener('keydown', onEscape);
-  parentWin.value?.removeEventListener('keydown', onEscape);
-  const win = frameWin.value as any;
+  挂了监听的子窗口?.removeEventListener('keydown', onEscape);
+  挂了监听的父窗口?.removeEventListener('keydown', onEscape);
+  const win = 挂了监听的子窗口 as any;
+  挂了监听的子窗口 = null;
+  挂了监听的父窗口 = null;
   if (win) { delete win.__bfOpenPanel; delete win.__bfStateStore; }
 });
 
 function onViewportResize() {
-  const anchorChanged = anchorX.value !== null || anchorY.value !== null;
+  const oldX = anchorX.value, oldY = anchorY.value;
   if (anchorX.value !== null) anchorX.value = clamp(anchorX.value, minAnchorX(), maxAnchorX());
   if (anchorY.value !== null) anchorY.value = clamp(anchorY.value, minAnchorY(), maxAnchorY());
+  const anchorChanged = anchorX.value !== oldX || anchorY.value !== oldY;
   记视口尺寸();
   applyFrame();
   if (panelOpen.value) 置遮罩(true);
@@ -637,6 +659,7 @@ function positionUpdatingPop() {
 }
 function ensureUpdatingPop(doc: Document): HTMLElement {
   let el = doc.getElementById(UPDATING_POP_ID);
+  const 需填充 = !el || !el.querySelector('.bf-pop-msg');
   if (!el) {
     el = doc.createElement('div');
     el.id = UPDATING_POP_ID;
@@ -648,9 +671,12 @@ function ensureUpdatingPop(doc: Document): HTMLElement {
     }
     doc.body.appendChild(el);
   }
-  el.style.cssText = UPDATING_POP_CSS;
-  el.innerHTML = UPDATING_POP_HTML;
-  applyPopTheme(el);
+  if (需填充) {
+    el.style.cssText = UPDATING_POP_CSS;
+    el.innerHTML = UPDATING_POP_HTML;
+    el.querySelector('.bf-pop-cancel')?.addEventListener('click', () => 取消幕后更新());
+    applyPopTheme(el);
+  }
   return el;
 }
 
@@ -658,14 +684,16 @@ watch([updatingActive, updatingMessage, panelOpen, () => settings.value.更新.�
   const parentDoc = parentWin.value?.document;
   if (!parentDoc) return;
   if (应显示更新弹条(!!active, !!open, 提示模式)) {
+    const 已在显 = Boolean(updatingPopEl?.isConnected && updatingPopEl.style.display === 'flex');
     updatingPopEl = ensureUpdatingPop(parentDoc);
     const msgEl = updatingPopEl.querySelector('.bf-pop-msg');
     if (msgEl) msgEl.textContent = message || '彼方更新中…';
-    updatingPopEl.querySelector('.bf-pop-cancel')?.addEventListener('click', () => updatingStore.cancel());
-    updatingPopEl.style.display = 'flex';
-    updatingPopEl.style.animation = 'none';
-    void updatingPopEl.offsetWidth;
-    updatingPopEl.style.animation = '';
+    if (!已在显) {
+      updatingPopEl.style.display = 'flex';
+      updatingPopEl.style.animation = 'none';
+      void updatingPopEl.offsetWidth;
+      updatingPopEl.style.animation = '';
+    }
     positionUpdatingPop();
   } else if (updatingPopEl) {
     updatingPopEl.remove();
@@ -715,7 +743,12 @@ function onUp() {
   window.setTimeout(() => { moved = false; }, 200);
 }
 const onOrbClick = () => { if (moved) { moved = false; return; } if (panelOpen.value) closePanel(); else 展开面板('悬浮球'); };
-const closePanel = () => { panelOpen.value = false; void nextTick(() => orbEl.value?.focus()); };
+const closePanel = () => {
+  addDialogOpen.value = false;
+  开局弹窗开.value = false;
+  panelOpen.value = false;
+  void nextTick(() => orbEl.value?.focus());
+};
 
 // 焦点管理与 Esc 关闭
 const 焦点容器 = computed<HTMLElement | null>(() => (panelOpen.value ? rootEl.value?.querySelector<HTMLElement>('.bf-modal') ?? panelEl.value : null));
@@ -749,6 +782,8 @@ watch([addDialogOpen, 开局弹窗开], ([开1, 开2], [旧1, 旧2]) => {
 });
 function onEscape(event: KeyboardEvent) {
   if (event.key !== 'Escape') return;
+  if (模型候选开.value) { 模型候选开.value = false; return; }
+  if (副模型候选开.value) { 副模型候选开.value = false; return; }
   if (addDialogOpen.value) addDialogOpen.value = false;
   else if (开局弹窗开.value) 开局弹窗开.value = false;
   else if (panelOpen.value) closePanel();
@@ -881,23 +916,25 @@ watch(panelOpen, open => { 置遮罩(open); if (open) 开始看门狗(); else �
 
 const fmtTime = (timestamp?: number): string => (timestamp ? new Date(timestamp).toLocaleString() : '');
 
-async function copyText(text: string) {
+async function copyText(text: string, 静默成功 = false): Promise<boolean> {
   const clipboard = parentWin.value?.navigator.clipboard ?? navigator.clipboard;
   if (clipboard?.writeText) {
-    try { await clipboard.writeText(text); toastSuccess('已复制到剪贴板'); return; } catch { /* 剪贴板 API 不可用时回退 execCommand */ }
+    try { await clipboard.writeText(text); if (!静默成功) toastSuccess('已复制到剪贴板'); return true; } catch { /* 剪贴板 API 不可用时回退 execCommand */ }
   }
   try {
-    const ta = document.createElement('textarea');
+    const doc = rootEl.value?.ownerDocument ?? document;
+    const ta = doc.createElement('textarea');
     ta.value = text;
     ta.style.cssText = 'position:fixed;opacity:0;';
-    document.body.appendChild(ta);
+    doc.body.appendChild(ta);
     ta.focus();
     ta.select();
-    const ok = document.execCommand('copy');
+    const ok = doc.execCommand('copy');
     ta.remove();
-    if (ok) { toastSuccess('已复制到剪贴板'); return; }
+    if (ok) { if (!静默成功) toastSuccess('已复制到剪贴板'); return true; }
   } catch { /* 回退复制失败由下方提示 */ }
   toastError('复制失败，请手动选中复制');
+  return false;
 }
 
 function buildErrorReport(): string {
@@ -1011,6 +1048,7 @@ async function manualUpdate() {
   if (!settings.value.启用幕后) return toastWarning('幕后系统已关闭(设置→启用幕后), 如需更新请先开启');
   await updateNpcStates(host, true);
 }
+const 中断更新 = () => { 取消幕后更新(); };
 const reload = () => stateStore.reload(host);
 
 const clearing = ref(false);
@@ -1030,8 +1068,8 @@ function clearAll() {
 
 const 导入文本 = ref('');
 async function 导出备份() {
-  await copyText(导出数据(data.value));
-  toastSuccess('已复制当前数据(粘贴到任何地方存起来)');
+  const ok = await copyText(导出数据(data.value), true);
+  if (ok) toastSuccess('已复制当前数据(粘贴到任何地方存起来)');
 }
 function 导入备份() {
   const 结果 = 导入数据(导入文本.value, data.value, 建变更环境(host));
@@ -1059,9 +1097,10 @@ provide(仪表盘面板键, 建仪表盘面板({
 provide(日志面板键, 建日志面板({
   debugLog, debugStore, mainPrompt, mainPromptTime, mainPromptCount, mainPromptStats,
   consoleLines, consoleStore, fmtTime, copyText, copyErrorReport,
+  代码标签: 日志代码标签, 清空落盘日志: () => debugStore.clear(host),
 }));
 provide(设置面板键, 建设置面板({
-  清空生理数据: () => 处理变更结果(清空生理数据(data.value, 建变更环境(host))),
+  清空生理数据: () => 处理变更结果(清空生理数据(data.value, 建变更环境(host)), { 成功: toastSuccess, 警告: toastWarning }),
   settings, showKey, 模型候选开, 选模型, fetchingModels, testing, loadModels, testConnection,
   showSubKey, 副模型候选开, 选副模型, fetchingSubModels, testingSub, loadSubModels, testSubConnection,
   selectedSubPreset, applySubApiPreset, showDecisionKey, testingDecision, testDecisionConnection,

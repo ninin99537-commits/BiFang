@@ -87,6 +87,11 @@ function listAssistantFloors(host: 快照宿主) {
 
 /** v2 及更早的旧聊天变量结构迁移为楼层快照（规划在 快照迁移.ts，本函数只负责 IO）。 */
 function migrateLegacyData(host: 快照宿主, raw: Record<string, any>): 快照元数据 {
+    const lastId = 安全执行(() => host.chat.lastMessageId(), -1);
+    if (lastId < 0) {
+        console.warn('[彼方] 聊天尚未就绪，暂不执行旧版数据迁移（保留原数据）');
+        return emptyMeta();
+    }
     const meta = emptyMeta();
     安全执行(() => {
         host.vars.update(variables => {
@@ -119,8 +124,8 @@ function migrateLegacyData(host: 快照宿主, raw: Record<string, any>): 快照
         for (const 楼层 of 超出上限的楼层(meta.快照楼层, SNAPSHOT_LIMIT))
             删楼层变量(host, 楼层);
         meta.快照楼层 = meta.快照楼层.slice(-SNAPSHOT_LIMIT);
-        saveMeta(host, meta);
-        安全执行(() => { host.vars.del('彼方_旧版备份', { type: 'chat' }); }, undefined);
+        if (saveMeta(host, meta))
+            安全执行(() => { host.vars.del('彼方_旧版备份', { type: 'chat' }); }, undefined);
         console.info(`[彼方] 已把旧版聊天变量数据迁移为楼层快照: 楼层=[${meta.快照楼层.join(', ')}]${规划.丢弃 > 0 ? `, 丢弃 ${规划.丢弃} 条换算不出楼层的旧快照` : ''}`);
         return meta;
     }
@@ -171,7 +176,7 @@ function loadData(host: 快照宿主): 彼方数据 {
             console.warn('[彼方] 平台状态可疑（有楼层在范围内读不到），本次不认领也不写盘，下次再判。');
             return { ...emptyData(), 清空层: meta.清空层 };
         }
-        const 认领结果 = 认领重排快照(host, meta, 读结果, 存储);
+        const 认领结果 = meta.快照楼层.length > 0 ? 认领重排快照(host, meta, 读结果, 存储) : null;
         if (认领结果) return 认领结果;
         if (读结果.已删楼层.length > 0) {
             meta.快照楼层 = meta.快照楼层.filter(f => !读结果.已删楼层.includes(f));
@@ -222,15 +227,24 @@ function 认领重排快照(
         = [...读结果.编号对不上].sort((a, b) => b.楼层 - a.楼层)[0] ?? null;
     if (!候选) {
         const 最后 = 安全执行(() => host.chat.lastMessageId(), -1);
-        for (let id = 最后; id >= 0 && id > 最后 - 500; id--) {
+        const 下界 = meta.清空层 > 0 ? Math.max(-1, meta.清空层) : -1;
+        for (let id = 最后; id > 下界 && id > 最后 - 500; id--) {
             const 快照 = 存储.读楼层(id);
-            if (快照 && typeof 快照 === 'object') { 候选 = { 楼层: id, 载荷: 快照 }; break; }
+            if (快照 && typeof 快照 === 'object' && typeof 快照.楼层 === 'number' && Array.isArray(快照.名单) && 快照.NPC && typeof 快照.NPC === 'object') {
+                候选 = { 楼层: id, 载荷: 快照 };
+                break;
+            }
         }
     }
     if (!候选) return null;
     const { 楼层: floorId, 载荷: snapshot } = 候选;
     const 修正: Record<string, any> = { ...snapshot, 楼层: floorId, 处理到楼层: floorId };
-    安全执行(() => { host.vars.insertOrAssign({ [STORAGE_KEY]: 修正 }, { type: 'message', message_id: floorId }); }, undefined);
+    try {
+        host.vars.insertOrAssign({ [STORAGE_KEY]: 修正 }, { type: 'message', message_id: floorId });
+    } catch (error) {
+        console.warn(`[彼方] 认领快照写回楼层 #${floorId} 失败，放弃更新索引:`, error);
+        return null;
+    }
     meta.快照楼层 = [floorId];
     saveMeta(host, meta);
     const 位移 = 读结果.编号对不上.map(x => x.楼层 - Number(x.载荷.楼层 ?? 0)).filter(n => Number.isFinite(n));

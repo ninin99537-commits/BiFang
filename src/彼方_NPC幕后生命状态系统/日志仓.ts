@@ -44,14 +44,20 @@ const useDebugStore = defineStore('bifang-debug', () => {
             历史: partial.历史 ?? 基础.历史 ?? [],
         };
     }
-    const 开始新记录 = (partial: Partial<更新日志> = {}) => 写入(空日志(), partial);
+    const 开始新记录 = (partial: Partial<更新日志> = {}) => 写入({ ...空日志(), 历史: log.value?.历史 ?? [] }, partial);
     const record = (partial: Partial<更新日志>) => 写入({ ...空日志(), ...(log.value ?? {}) }, partial);
-    const clear = () => { log.value = null; clearSkip(); };
+    const clear = (host?: 日志宿主) => { log.value = null; clearSkip(); if (host) 清空日志(host); };
     function 恢复(host: 日志宿主) {
         const 落盘 = 读取日志(host);
         if (!落盘) return false;
         if (host.chat && typeof 落盘.楼层 === 'number' && Number.isFinite(落盘.楼层)) {
-            try { if (落盘.楼层 > host.chat.lastMessageId()) { 清空日志(host); return false; } } catch { /* 忽略楼层未就绪 */ }
+            try {
+                const 最后楼层 = host.chat.lastMessageId();
+                if (typeof 最后楼层 === 'number' && Number.isFinite(最后楼层) && 最后楼层 >= 0 && 落盘.楼层 > 最后楼层) {
+                    清空日志(host);
+                    return false;
+                }
+            } catch { /* 忽略楼层未就绪 */ }
         }
         record({
             time: 落盘.时间,

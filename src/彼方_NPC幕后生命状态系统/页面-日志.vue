@@ -13,7 +13,7 @@
       <div class="bf-log-alert-actions">
         <button class="bf-btn bf-btn-sm" @click="复制排障头">复制排障头</button>
         <button class="bf-btn bf-btn-sm" :disabled="!debugLog?.response" @click="复制返回开头">复制返回开头</button>
-        <button class="bf-text-btn" @click="debugStore.clear()">清空调试记录</button>
+        <button class="bf-text-btn" @click="清空全部日志">清空调试记录</button>
       </div>
     </div>
     <p v-if="debugLog && debugLog.规模行" class="bf-scale-line" :class="{ 'bf-scale-warn': 规模超线 }" v-bind="规模超线 ? 规模警示属性 : {}">
@@ -23,7 +23,7 @@
     </p>
     <template v-if="debugLog">
       <dl class="bf-log-meta">
-        <div><dt>时间与耗时</dt><dd>{{ fmtTime(debugLog.time) }}</dd></div>
+        <div><dt>记录时间</dt><dd>{{ fmtTime(debugLog.time) }}</dd></div>
         <div><dt>发送 / 返回</dt><dd>{{ debugLog.request.length }} / {{ debugLog.response.length }} 字</dd></div>
         <div><dt>更新人物 / 移除</dt><dd>{{ debugLog.updatedNpcs.join('、') || '—' }}<template v-if="debugLog.removedNpcs.length"> / {{ debugLog.removedNpcs.join('、') }}</template></dd></div>
         <div><dt>回复开头</dt><dd class="bf-log-meta-preview">{{ debugLog.replyPreview || '—' }}</dd></div>
@@ -60,9 +60,22 @@
       </div>
       <div class="bf-actions bf-log-actions">
         <button class="bf-btn bf-btn-primary bf-btn-sm" :disabled="!可复制" @click="copyErrorReport">复制报错内容发给助手</button>
-        <button class="bf-btn bf-btn-sm" @click="debugStore.clear()">清空更新记录</button>
+        <button class="bf-btn bf-btn-sm" @click="清空全部日志">清空更新记录</button>
       </div>
     </template>
+    <div v-else-if="mainPrompt" class="bf-code-box">
+      <div class="bf-code-head">
+        <div class="bf-seg" role="group" aria-label="代码内容">
+          <button v-for="标签 in 代码标签表" :key="标签.key" class="bf-seg-btn" :class="{ active: 代码标签 === 标签.key }" :aria-pressed="代码标签 === 标签.key" @click="代码标签 = 标签.key">{{ 标签.标签 }}</button>
+        </div>
+        <button class="bf-btn bf-btn-sm" :disabled="!当前代码" @click="复制当前代码">{{ 已复制 ? '已复制 ✓' : '复制当前内容' }}</button>
+      </div>
+      <p v-if="代码标签 === 'worldbook'" class="bf-code-note">
+        上次写入 {{ fmtTime(mainPromptTime) }} · 累计 {{ mainPromptCount }} 次<template v-if="mainPromptStats"> · 概要 {{ mainPromptStats.概要字数 }} 字 · 明细 {{ mainPromptStats.明细条数 }} 条共 {{ mainPromptStats.明细字数 }} 字 · 全量总计 {{ mainPromptStats.总字数 }} 字</template>
+      </p>
+      <pre v-if="当前代码" class="bf-code bf-code-view">{{ 当前代码 }}</pre>
+      <p v-else class="bf-code-empty">尚未运行更新，暂无{{ 当前代码标签名 }}；可切到「世界书快照」查看当前注入。</p>
+    </div>
     <div v-else class="bf-empty">
       <span class="bf-empty-glyph" aria-hidden="true"></span>
       <p class="bf-empty-text">还没有更新日志</p>
@@ -87,10 +100,13 @@
 </template>
 
 <script setup lang="ts">
+import { computed } from 'vue';
 import { use日志面板, 规模警示属性 } from './日志面板';
 const {
-  debugLog, fmtTime, copyErrorReport, debugStore, mainPrompt, mainPromptTime, mainPromptCount, mainPromptStats,
+  debugLog, fmtTime, copyErrorReport, mainPrompt, mainPromptTime, mainPromptCount, mainPromptStats,
   consoleLines, consoleStore, 规模超线, token口径, 可复制, 代码标签, 代码标签表, 当前代码, 已复制, 复制当前代码,
-  控制台等级, 控制台等级表, 控制台显示, 复制排障头, 复制返回开头, 本轮失败,
+  控制台等级, 控制台等级表, 控制台显示, 复制排障头, 复制返回开头, 清空全部日志, 本轮失败,
 } = use日志面板();
+const 当前代码标签名 = computed(() => 代码标签表.find(项 => 项.key === 代码标签.value)?.标签 || '内容');
+if (!debugLog.value && mainPrompt.value && 代码标签.value === 'request') 代码标签.value = 'worldbook';
 </script>

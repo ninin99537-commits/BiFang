@@ -6,7 +6,6 @@ import type { 规模数据 } from './规模';
 
 export type 日志面板 = {
   debugLog: Ref<更新日志 | null>;
-  debugStore: ReturnType<typeof useDebugStore>;
   mainPrompt: Ref<string>;
   mainPromptTime: Ref<number>;
   mainPromptCount: Ref<number>;
@@ -30,6 +29,7 @@ export type 日志面板 = {
   控制台显示: ComputedRef<Array<Record<string, any>>>;
   复制排障头: () => Promise<void>;
   复制返回开头: () => Promise<void>;
+  清空全部日志: () => void;
   本轮失败: ComputedRef<boolean>;
 };
 
@@ -47,16 +47,18 @@ const 控制台等级表: ReadonlyArray<{ key: 控制台等级; 标签: string }
 ];
 
 export function 建日志面板(源: {
-  debugLog: 日志面板['debugLog']; debugStore: 日志面板['debugStore'];
+  debugLog: 日志面板['debugLog']; debugStore: ReturnType<typeof useDebugStore>;
   mainPrompt: 日志面板['mainPrompt']; mainPromptTime: 日志面板['mainPromptTime'];
   mainPromptCount: 日志面板['mainPromptCount']; mainPromptStats: 日志面板['mainPromptStats'];
   consoleLines: 日志面板['consoleLines']; consoleStore: 日志面板['consoleStore'];
-  fmtTime: 日志面板['fmtTime']; copyText: (text: string) => Promise<void>;
+  fmtTime: 日志面板['fmtTime']; copyText: (text: string, 静默成功?: boolean) => Promise<boolean>;
   copyErrorReport: 日志面板['copyErrorReport'];
+  清空落盘日志?: () => void;
+  代码标签?: Ref<代码标签名>;
 }): 日志面板 {
   const 规模超线 = computed(() => 超建议线(源.debugLog.value?.规模 as 规模数据 | null | undefined));
   const 可复制 = computed(() => !!源.debugLog.value);
-  const 代码标签 = ref<代码标签名>('request');
+  const 代码标签 = 源.代码标签 ?? ref<代码标签名>('request');
   const 当前代码 = computed(() => {
     const 日志 = 源.debugLog.value;
     if (代码标签.value === 'request') return 日志?.request ?? '';
@@ -69,7 +71,8 @@ export function 建日志面板(源: {
   let 已复制定时器: ReturnType<typeof setTimeout> | null = null;
   async function 复制当前代码() {
     if (!当前代码.value) return;
-    await 源.copyText(当前代码.value);
+    const ok = await 源.copyText(当前代码.value);
+    if (!ok) return;
     if (已复制定时器 !== null) clearTimeout(已复制定时器);
     已复制.value = true;
     已复制定时器 = setTimeout(() => { 已复制.value = false; 已复制定时器 = null; }, 1400);
@@ -80,6 +83,10 @@ export function 建日志面板(源: {
     return 控制台等级.value === 'all' ? 倒序 : 倒序.filter(行 => String(行.type) === 控制台等级.value);
   });
   const 本轮失败 = computed(() => !!源.debugLog.value?.error);
+  const 清空全部日志 = () => {
+    if (源.清空落盘日志) 源.清空落盘日志();
+    else 源.debugStore.clear();
+  };
   async function 复制排障头() {
     const 日志 = 源.debugLog.value;
     if (!日志) return;
@@ -96,13 +103,13 @@ export function 建日志面板(源: {
   }
 
   return {
-    debugLog: 源.debugLog, debugStore: 源.debugStore, mainPrompt: 源.mainPrompt,
+    debugLog: 源.debugLog, mainPrompt: 源.mainPrompt,
     mainPromptTime: 源.mainPromptTime, mainPromptCount: 源.mainPromptCount, mainPromptStats: 源.mainPromptStats,
     consoleLines: 源.consoleLines, consoleStore: 源.consoleStore, fmtTime: 源.fmtTime,
     copyErrorReport: 源.copyErrorReport, 规模超线, 可复制,
     token口径: '中日韩字符 1 字≈1 token, 其余 4 字符≈1 token(粗估)',
     代码标签, 代码标签表, 当前代码, 已复制, 复制当前代码,
-    控制台等级, 控制台等级表, 控制台显示, 复制排障头, 复制返回开头, 本轮失败,
+    控制台等级, 控制台等级表, 控制台显示, 复制排障头, 复制返回开头, 清空全部日志, 本轮失败,
   };
 }
 

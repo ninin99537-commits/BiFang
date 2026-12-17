@@ -29,11 +29,21 @@ const clampInt = (def: number, min: number, max?: number) =>
         }),
     );
 
+const clampFloat = (def: number, min: number, max: number) =>
+    z.preprocess(
+        v => {
+            if (v === undefined || v === null || v === '') return def;
+            const n = Number(v);
+            return Number.isFinite(n) ? n : def;
+        },
+        z.number().default(def).transform(v => _.clamp(v, min, max)),
+    );
+
 const ApiConfigObject = z.object({
     地址: z.string().default(''), 密钥: z.string().default(''), 模型: z.string().default(''),
     模型列表: z.array(z.string()).default([]),
     直连: z.boolean().default(false), 流式: z.boolean().default(false),
-    温度: z.coerce.number().default(0.7).transform(v => _.clamp(v, 0, 2)),
+    温度: clampFloat(0.7, 0, 2),
     最大token: clampInt(60000, 1, 131072),
 });
 const ApiConfigSchema = ApiConfigObject.prefault({});
@@ -82,7 +92,7 @@ const Settings = z.object({
         生理门控: z.boolean().default(true),
         防全知质检: z.boolean().default(true),
         防全知处置: z.enum(防全知处置表).default('自动回退'),
-        拦截阈值: z.coerce.number().default(0.78).transform(v => _.clamp(Number.isFinite(v) ? v : 0.78, 0.5, 0.98)),
+        拦截阈值: clampFloat(0.78, 0.5, 0.98),
     }).prefault({}),
     界面: z.object({ 沉浸模式: z.boolean().default(false) }).prefault({}),
     调试: z.object({ 暴露状态: z.boolean().default(false) }).prefault({}),
@@ -142,6 +152,12 @@ function 写回全局(host: 设置宿主, settings: any) {
     try {
         const 会话 = 取设置会话(host);
         if (会话.写(settings)) return;
+        const 写错 = 会话.最近写错误?.();
+        if (写错) {
+            console.warn('[彼方] 保存全局设置失败:', 写错);
+            host.toast?.warn?.(`彼方: 设置没能保存(${写错 instanceof Error ? 写错.message : String(写错)})`, '彼方');
+            return;
+        }
         if (!会话.可写回())
             host.toast?.warn?.('彼方: 设置没能保存(还没成功读到过存储里的设置, 为避免覆盖已有配置已放弃写入)', '彼方');
     } catch (error) {
@@ -150,11 +166,22 @@ function 写回全局(host: 设置宿主, settings: any) {
     }
 }
 
-function 首次落盘(host: 设置宿主, settings: any) {
-    try { 取设置会话(host).首落盘(settings); }
-    catch (error) {
+function 首次落盘(host: 设置宿主, settings: any): boolean {
+    try {
+        const 会话 = 取设置会话(host);
+        const 成功 = 会话.首落盘(settings);
+        if (!成功) {
+            const 写错 = 会话.最近写错误?.();
+            if (写错) {
+                console.warn('[彼方] 迁移设置落盘失败:', 写错);
+                host.toast?.warn?.(`彼方: 旧设置迁移没能落盘(${写错 instanceof Error ? 写错.message : String(写错)})`, '彼方');
+            }
+        }
+        return 成功;
+    } catch (error) {
         console.warn('[彼方] 迁移设置落盘失败:', error);
         host.toast?.warn?.(`彼方: 旧设置迁移没能落盘(${error instanceof Error ? error.message : String(error)})`, '彼方');
+        return false;
     }
 }
 
@@ -197,10 +224,10 @@ function loadSettings(host: 设置宿主): 设置 {
     } catch (error) { console.warn('[彼方] 读取本地设置失败:', error); }
     try {
         const old = host.vars.get({ type: 'script', script_id: host.vars.scriptId() });
-        if (isObj(old)) {
+        if (isObj(old) && Object.keys(old).length > 0) {
             const migrated = Settings.parse(migrateSettings(old));
-            首次落盘(host, migrated);
-            host.vars.update(() => ({}), { type: 'script' });
+            if (首次落盘(host, migrated))
+                host.vars.update(() => ({}), { type: 'script' });
             return migrated;
         }
     } catch (error) { console.warn('[彼方] 迁移旧设置失败:', error); }
@@ -211,7 +238,10 @@ const useSettingsStore = defineStore('bifang-settings', () => {
     const settings = ref(Settings.parse({}));
     let persistenceBound = false;
     let 跳过一次监听 = false;
+    let saveTimer: ReturnType<typeof setTimeout> | null = null;
+    const clearTimer = () => { if (saveTimer !== null) { clearTimeout(saveTimer); saveTimer = null; } };
     const load = (host: 设置宿主) => {
+        clearTimer();
         跳过一次监听 = true;
         settings.value = loadSettings(host);
         void Promise.resolve().then(() => { 跳过一次监听 = false; });
@@ -220,10 +250,8 @@ const useSettingsStore = defineStore('bifang-settings', () => {
         if (persistenceBound) return;
         persistenceBound = true;
         持久化宿主 = host;
-        let saveTimer: ReturnType<typeof setTimeout> | null = null;
-        const clearTimer = () => { if (saveTimer !== null) { clearTimeout(saveTimer); saveTimer = null; } };
         watch(settings, value => {
-            if (跳过一次监听) { 跳过一次监听 = false; return; }
+            if (跳过一次监听) return;
             待落盘变更 = true;
             持久化宿主 = host;
             clearTimer();
@@ -234,12 +262,20 @@ const useSettingsStore = defineStore('bifang-settings', () => {
             }, 300);
         }, { deep: true });
         watch(() => settings.value.更新.世界书写入, () => {
+            if (跳过一次监听) return;
             clearTimer();
             写回全局(host, klona(settings.value));
             待落盘变更 = false;
         });
     }
-    return { settings, load, bindPersistence };
+    const flush = (host?: 设置宿主) => {
+        const target = host ?? 持久化宿主;
+        if (!待落盘变更 || !target) return;
+        clearTimer();
+        写回全局(target, klona(settings.value));
+        待落盘变更 = false;
+    };
+    return { settings, load, bindPersistence, flush };
 });
 
 function invalidateReadCache() {

@@ -6,7 +6,7 @@ import { 悬浮球直径, 悬浮球高 } from './theme';
 
 const SRCDOC = `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><title>彼方</title><style>*,*::before,*::after{box-sizing:border-box;}html,body{margin:0;padding:0;height:100%;overflow:hidden;background:transparent;}body:focus,html:focus{outline:none;}</style></head><body></body></html>`;
 const FORCE_CSS = `iframe[script_id]{border:none!important;outline:none!important;box-shadow:none!important;background:transparent!important;}iframe[script_id]:focus,iframe[script_id]:focus-visible,iframe[script_id]:focus-within{outline:none!important;}`;
-const CLEANUP_IDS = ['bf-toast-stack', 'bf-toast-anchor', '彼方_更新弹窗', 'bf-orb-force-style', 'bf-panel-dim', 'bf-panel-status'];
+const CLEANUP_IDS = ['bf-toast-stack', 'bf-toast-anchor', 'bf-toast-style', '彼方_更新弹窗', 'bf-orb-force-style', 'bf-panel-dim', 'bf-panel-status'];
 
 /** 搬运样式进嵌套 iframe，并保证 #bf-theme-vars 位于 head 末尾 */
 function copyStylesTo(nestedDoc: Document) {

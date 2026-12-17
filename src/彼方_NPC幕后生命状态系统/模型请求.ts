@@ -90,16 +90,43 @@ function stripThinkingFields(text: unknown) {
         let match = keyRe.exec(result);
         while (match) {
             const valueStart = keyRe.lastIndex;
-            let end = -1, endWithComma = false;
-            for (let i = valueStart; i < result.length; i++) {
-                if (result[i] === ',' && /^\s*\n\s*"/.test(result.slice(i + 1))) { end = i; break; }
+            let end = -1, endWithClose = false;
+            let i = valueStart;
+            while (i < result.length && /\s/.test(result[i])) i++;
+            if (result[i] === '"') {
+                // 字符串值：按转义与引号推进，兼容单行逗号分隔与结尾右花括号
+                let j = i + 1, escaped = false;
+                for (; j < result.length; j++) {
+                    const ch = result[j];
+                    if (escaped) { escaped = false; continue; }
+                    if (ch === '\\') { escaped = true; continue; }
+                    if (ch === '"') break;
+                }
+                if (j < result.length && result[j] === '"') {
+                    let k = j + 1;
+                    while (k < result.length && /\s/.test(result[k])) k++;
+                    if (result[k] === ',') { end = k; }
+                    else if (result[k] === '}') { end = k; endWithClose = true; }
+                }
+            }
+            if (end === -1) {
+                for (let p = valueStart; p < result.length; p++) {
+                    if (result[p] === ',' && /^\s*\n\s*"/.test(result.slice(p + 1))) { end = p; break; }
+                }
             }
             if (end === -1) {
                 const closeIdx = result.lastIndexOf('}');
-                if (closeIdx > valueStart) { end = closeIdx; endWithComma = true; }
+                if (closeIdx > valueStart) { end = closeIdx; endWithClose = true; }
             }
             if (end === -1) break;
-            result = result.slice(0, match.index) + result.slice(end + (endWithComma ? 0 : 1)).replace(/^\s*/, '');
+            const cutStart = match.index;
+            if (endWithClose) {
+                // 结尾属性被去掉时顺手移除前面多余的逗号
+                const before = result.slice(0, cutStart).replace(/,\s*$/, '');
+                result = before + result.slice(end);
+            } else {
+                result = result.slice(0, cutStart) + result.slice(end + 1).replace(/^\s*/, '');
+            }
             keyRe.lastIndex = 0;
             match = keyRe.exec(result);
         }
@@ -140,12 +167,27 @@ function isReservedTopLevelKey(name: string) {
 
 export function 认出NPC(parsed: unknown): Array<{ 名: string; 卡: Record<string, any> }> {
     const 结果: Array<{ 名: string; 卡: Record<string, any> }> = [];
+    const 索引 = new Map<string, number>();
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return 结果;
     const 顶层 = parsed as Record<string, any>;
     const 新格式 = typeof 顶层['NPC'] === 'object' && 顶层['NPC'] !== null && !Array.isArray(顶层['NPC']);
+    const 加入 = (名: string, 卡: Record<string, any>) => {
+        const 已有位置 = 索引.get(名);
+        if (已有位置 === undefined) {
+            索引.set(名, 结果.length);
+            结果.push({ 名, 卡 });
+            return;
+        }
+        const 现有 = 结果[已有位置].卡;
+        const 合并 = { ...现有 };
+        for (const [k, v] of Object.entries(卡)) {
+            if (合并[k] === undefined || 合并[k] === null || (typeof 合并[k] === 'string' && !合并[k].trim())) 合并[k] = v;
+        }
+        结果[已有位置] = { 名, 卡: 合并 };
+    };
     for (const [名, 卡] of Object.entries((新格式 ? 顶层['NPC'] : 顶层) as Record<string, any>)) {
         if (!新格式 && (isReservedTopLevelKey(名) || 名 === '在场NPC' || CARD_FIELDS.includes(名))) continue;
-        if (卡 && typeof 卡 === 'object' && !Array.isArray(卡)) 结果.push({ 名, 卡 });
+        if (卡 && typeof 卡 === 'object' && !Array.isArray(卡)) 加入(名, 卡);
     }
     if (Array.isArray(顶层['在场NPC'])) {
         for (const item of 顶层['在场NPC']) {
@@ -153,10 +195,10 @@ export function 认出NPC(parsed: unknown): Array<{ 名: string; 卡: Record<str
             let 名 = String(item['姓名'] ?? item['名字'] ?? '').trim();
             let 卡: Record<string, any> = item;
             if (!名) {
-                const 首个 = Object.entries(item).find(([键, 值]) => 键 !== '姓名' && 键 !== '名字' && 值 && typeof 值 === 'object');
+                const 首个 = Object.entries(item).find(([键, 值]) => 键 !== '姓名' && 键 !== '名字' && 值 && typeof 值 === 'object' && !Array.isArray(值));
                 if (首个) { 名 = String(首个[0]).trim(); 卡 = 首个[1] as Record<string, any>; }
             }
-            if (名) 结果.push({ 名, 卡 });
+            if (名 && 卡 && typeof 卡 === 'object' && !Array.isArray(卡)) 加入(名, 卡);
         }
     }
     return 结果;
@@ -179,7 +221,7 @@ function validateParsedFormat(parsed: unknown, existingCards: Record<string, any
         }
     }
     const 非空 = (v: unknown) => v !== undefined && v !== null && String(v).trim() !== '';
-    const 缺必填 = (卡: Record<string, any> | undefined) => REQUIRED_CARD_FIELDS.some(f => 值形态表[f] === '台账数组' ? !Array.isArray(卡?.[f]) : !String(卡?.[f] ?? '').trim());
+    const 缺必填 = (卡: Record<string, any> | undefined) => REQUIRED_CARD_FIELDS.some(f => 值形态表[f] !== '台账数组' && !String(卡?.[f] ?? '').trim());
     for (const { 名: npcName, 卡: card } of 认出NPC(parsed)) {
         if (skipCheckNames?.has(npcName)) continue;
         const isNew = !(existingCards ?? {})[npcName] || 缺必填((existingCards ?? {})[npcName]);
@@ -226,7 +268,17 @@ async function 请求并校验(params: 请求参数): Promise<{ parsed: any; 请
         解析: parseModelResponse,
         校验: (parsed) => {
             const skipCheckNames = 自动建档 === false
-                ? new Set(认出NPC(parsed).map(x => x.名).filter(名 => 名 && 名 !== 玩家名 && !(名单.includes(名) || 现有卡[名])))
+                ? new Set(
+                    认出NPC(parsed)
+                        .filter(({ 名, 卡 }) => {
+                            if (!名 || 名 === 玩家名) return false;
+                            if (名单.includes(名) || 现有卡[名]) return false;
+                            const 别名命中 = String(卡?.['曾用名'] ?? '').split(/[、,，；;/|]/).map(s => s.trim()).filter(Boolean)
+                                .some(alias => alias !== 名 && alias !== 玩家名 && (名单.includes(alias) || !!现有卡[alias]));
+                            return !别名命中;
+                        })
+                        .map(x => x.名),
+                )
                 : null;
             validateParsedFormat(parsed, 现有卡 ?? {}, skipCheckNames, 生理监测);
             return parsed;

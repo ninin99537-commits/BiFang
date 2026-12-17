@@ -153,6 +153,10 @@ async function syncNpcStatesWorldbook(host: Pick<Host, 'worldbook'> & { persona?
                     await host.worldbook.remove(name, 是彼方全部条目);
             });
         }
+        const mainPromptStore = useMainPromptStore();
+        if (mainPromptStore.prompt !== '' || mainPromptStore.stats?.总字数) {
+            mainPromptStore.record('', { 概要字数: 0, 明细条数: 0, 明细字数: 0, 头尾字数: 0, 总字数: 0 });
+        }
         return;
     }
     const wbName = await 目标世界书(host, 目标);
@@ -163,6 +167,14 @@ async function syncNpcStatesWorldbook(host: Pick<Host, 'worldbook'> & { persona?
                 ? '群聊里没有「当前角色卡」，写不进角色卡主世界书；请把「写入世界书」改成「聊天世界书」'
                 : '当前角色卡没有绑定主世界书；请先在角色卡上绑定一本世界书')
             : '没能取到当前聊天的世界书；请先在聊天上绑定一本世界书');
+    }
+    // 切换写入目标（如聊天世界书 ↔ 角色卡主世界书）时，清理另一本里的旧彼方条目
+    for (const name of 已有世界书(host)) {
+        if (name === wbName) continue;
+        await 串行写世界书(name, async () => {
+            if ((await host.worldbook.entries(name)).some(是彼方全部条目))
+                await host.worldbook.remove(name, 是彼方全部条目);
+        });
     }
     return await 串行写世界书(wbName, async () => {
         const 本轮上下文: 逐轮上下文 = {
@@ -196,6 +208,7 @@ async function syncNpcStatesWorldbook(host: Pick<Host, 'worldbook'> & { persona?
         const 已有角色 = new Set<常驻角色>(本轮条目.map(项 => 项.角色).filter(角色 => 按角色(角色).length > 0));
         const 位置模板: Record<string, any> = 现有[0]?.position ?? {};
 
+        let 改动了条目列表 = false;
         // 按角色各自归一为 1 条
         for (const { 角色 } of 本轮条目) {
             const 同类 = 按角色(角色);
@@ -208,19 +221,24 @@ async function syncNpcStatesWorldbook(host: Pick<Host, 'worldbook'> & { persona?
                 if (!isBifangEntry(e) && !是明细头或尾(e)) return false;
                 return 符合常驻角色(e, 角色) && (留下uid !== undefined ? e.uid !== 留下uid : e !== 留下);
             });
+            改动了条目列表 = true;
         }
 
+        const 是常驻彼方条目 = (entry: any) => (isBifangEntry(entry) || 是明细头或尾(entry)) && 取条目角色(entry) !== '明细';
         const 解析常驻 = (entry: any) => {
             const 角色 = 取条目角色(entry) ?? (是明细头(entry) ? '头' : 是明细尾(entry) ? '尾' : undefined);
             return { 角色, 目标: 本轮条目.find(项 => 项.角色 === (角色 ?? '概要')) };
         };
 
         const 需更新常驻 = 现有.some((entry: any) => {
-            if (entry?.strategy?.type !== 'constant')
+            if (!是常驻彼方条目(entry))
                 return false;
             const { 目标: 目标项 } = 解析常驻(entry);
             return !!目标项 && (
-                entry.name !== sanitizeBifangEntryName(目标项.名)
+                entry.strategy?.type !== 'constant'
+                || entry.enabled === false
+                || entry.disable === true
+                || entry.name !== sanitizeBifangEntryName(目标项.名)
                 || entry.content !== 目标项.内容
                 || Number(entry.position?.order) !== 目标项.序号
                 || !防递归已齐(entry)
@@ -229,7 +247,7 @@ async function syncNpcStatesWorldbook(host: Pick<Host, 'worldbook'> & { persona?
         });
         if (需更新常驻) {
             await host.worldbook.update(wbName, wb => wb.map((entry: any) => {
-                if ((!isBifangEntry(entry) && !是明细头或尾(entry)) || entry.strategy?.type !== 'constant')
+                if ((!isBifangEntry(entry) && !是明细头或尾(entry)) || 取条目角色(entry) === '明细')
                     return entry;
                 const { 角色, 目标: 目标项 } = 解析常驻(entry);
                 if (!目标项)
@@ -240,11 +258,21 @@ async function syncNpcStatesWorldbook(host: Pick<Host, 'worldbook'> & { persona?
                     ...entry,
                     name: sanitizeBifangEntryName(目标项.名),
                     content: 目标项.内容,
+                    enabled: true,
+                    disable: false,
+                    strategy: {
+                        ...(entry.strategy ?? {}),
+                        type: 'constant' as const,
+                        keys: entry.strategy?.keys ?? [],
+                        keys_secondary: entry.strategy?.keys_secondary ?? { ...次级键默认, keys: [] },
+                        scan_depth: entry.strategy?.scan_depth ?? ('same_as_global' as const),
+                    },
                     position: { ...(entry.position ?? {}), order: 目标项.序号 },
                     extra: { ...(entry.extra ?? {}), bifang: true, [BIFANG_ROLE_KEY]: 目标项.角色 },
                     recursion: { ...防递归默认 },
                 };
             }));
+            改动了条目列表 = true;
         }
 
         const 建 = 本轮条目
@@ -257,6 +285,7 @@ async function syncNpcStatesWorldbook(host: Pick<Host, 'worldbook'> & { persona?
                 { bifang: true, [BIFANG_ROLE_KEY]: 项.角色 },
             ));
         if (建.length > 0) {
+            改动了条目列表 = true;
             await host.worldbook.create(wbName, 建);
             // 创建后回读，防御 extra 丢失
             const 回读 = (await host.worldbook.entries(wbName)).filter((e: any) => 建.some(项 => e?.name === 项.name));
@@ -272,13 +301,17 @@ async function syncNpcStatesWorldbook(host: Pick<Host, 'worldbook'> & { persona?
         }
 
         if (!明细表) {
-            if (全部.some(是明细头或尾))
+            if (全部.some(是明细头或尾)) {
                 await host.worldbook.remove(wbName, 是明细头或尾);
-            if (自动休眠条目.length === 0 && 全部.some(是明细条名))
+                改动了条目列表 = true;
+            }
+            if (自动休眠条目.length === 0 && 全部.some(是明细条名)) {
                 await host.worldbook.remove(wbName, 是明细条名);
+                改动了条目列表 = true;
+            }
         }
         if (明细表 || 自动休眠条目.length > 0)
-            await 同步明细条(host, wbName, npcEntries, 本轮上下文, 明细表, 自动休眠条目, 冷档案内容们, 建.length === 0 ? 全部 : undefined);
+            await 同步明细条(host, wbName, npcEntries, 本轮上下文, 明细表, 自动休眠条目, 冷档案内容们, 改动了条目列表 ? undefined : 全部);
     });
 }
 
@@ -357,6 +390,8 @@ async function 同步明细条(
                 const 新 = 待更新.get(String(entry?.name ?? ''));
                 if (!新)
                     return entry;
+                const 新扩展: Record<string, any> = { ...(entry.extra ?? {}), ...新.extra };
+                if (!新.extra.bifangCold) delete 新扩展.bifangCold;
                 return {
                     ...entry,
                     name: 新.name,
@@ -372,7 +407,7 @@ async function 同步明细条(
                     },
                     position: { ...(entry.position ?? 位置模板), order: 新.position.order },
                     recursion: { ...防递归默认 },
-                    extra: { ...(entry.extra ?? {}), ...新.extra },
+                    extra: 新扩展,
                 };
             }));
         }

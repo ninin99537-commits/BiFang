@@ -194,7 +194,7 @@ type 轴桶 = { 涨: number; 落: number; 有事件: boolean; 有坏事件: bool
 const 造轴桶 = (): 轴桶 => ({ 涨: 0, 落: 0, 有事件: false, 有坏事件: false, 类型: [] });
 
 /** 恋爱回合结算(纯函数): 分桶折算 → 夹涨桶 → 日上限/冷落/时间回落 → 地板截断 → 重算阶段 → 写入近期关键事件 */
-function 应用恋爱回合(卡: Record<string, any>, 事件列表: any, storyTimeText: string, npc名 = ''): Record<string, any> {
+function 应用恋爱回合(卡: Record<string, any>, 事件列表: any, storyTimeText: string, npc名 = '', 本轮同场 = false): Record<string, any> {
     const 补丁: Record<string, any> = {};
     const 倾向名 = 是合法情感倾向(卡?.['情感倾向']) ? 去空白(卡['情感倾向']) : '常规';
     if (!去空白(卡?.['情感倾向'])) 补丁['情感倾向'] = '常规';
@@ -280,6 +280,8 @@ function 应用恋爱回合(卡: Record<string, any>, 事件列表: any, storyTi
 
     for (const 轴 of 恋爱轴) if (桶[轴].涨 > 0) 桶[轴].涨 = Math.min(桶[轴].涨, 单轮上限[轴]);
 
+    const 有互动 = 桶.好感.有事件 || 桶.情欲.有事件 || 名分变化 !== null || 倾向改写 !== null || 本轮同场;
+
     // 好感每日上限（bifang-批3-注释与日涨归属 / 日涨归属日）：跨午夜按**结束日**归属
     // （好感事件没有时间戳；日涨偏严、冷落起算偏松，不许"顺手改成开始日"）。
     const 本轮日期键 = 日期键自时间戳(range.endTs);
@@ -289,13 +291,13 @@ function 应用恋爱回合(卡: Record<string, any>, 事件列表: any, storyTi
             桶.好感.涨 = Math.max(0, Math.min(桶.好感.涨, 好感每日上限 - 当日已涨));
             补丁[好感日涨字段] = 写当日值(本轮日期键, 格式数值(当日已涨 + 桶.好感.涨));
         }
-        if (桶.好感.有事件 || !去空白(卡?.[上次互动字段])) 补丁[上次互动字段] = 本轮日期键;
+        if (有互动 || !去空白(卡?.[上次互动字段])) 补丁[上次互动字段] = 本轮日期键;
     }
 
     // 情欲落桶拆成两份: 事件回落不受地板限制, 时间回落被地板截断
     let 情欲时间回落 = 0;
     let 冷落降 = 0;
-    if (本轮日期ts !== null && 基准ts !== null && !桶.好感.有事件) {
+    if (本轮日期ts !== null && 基准ts !== null && !有互动) {
         const 上次raw = 去空白(卡?.[上次互动字段]);
         const 上次ts = 上次raw ? parseStoryTime(上次raw) : null;
         if (上次ts !== null) {
@@ -360,7 +362,7 @@ function 应用恋爱回合(卡: Record<string, any>, 事件列表: any, storyTi
         if (本轮日期ts !== null) {
             const d = new Date(本轮日期ts);
             const pad = (n: number) => String(n).padStart(2, '0');
-            行 += ` · ${String(d.getFullYear()).padStart(4, '0')}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+            行 += ` · ${String(d.getUTCFullYear()).padStart(4, '0')}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`;
         }
         补丁['近期关键事件'] = 行;
     }

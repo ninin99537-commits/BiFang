@@ -3,7 +3,7 @@ import { CARD_FIELDS, 字段分组表, 废弃键, 改名字段, 合并方式表,
 import { 解析知情条目 } from './知情';
 import type { NpcStateCard } from './卡字段';
 import { RACE_SCALE_FIELDS, PHYSIO_FIELDS, normalizeRaceScale, 一致化生理 } from './生理规则';
-import { 切区间, 区间末, 读日期文本, 开头日期, 全部日期文本, 以日期开头 } from './剧情日期';
+import { 切区间, 区间末, 读日期文本, 开头日期, 全部日期文本, 以日期开头, 日序 } from './剧情日期';
 import { 应用恋爱回合, 校验标签, 是合法情感倾向 } from './恋爱规则';
 import { 应用立场回合, 新建立场诊断, 立场待重判键, 立场值键, 立场档键, 立场基准日期键, 立场上次互动日期键, 立场日涨键, 立场依据键, 初始立场值, 立场格式数值, 立场推算档 } from './立场规则';
 import type { 立场诊断 } from './立场规则';
@@ -24,7 +24,6 @@ const EVENT_SEPARATORS = '；;\n';
 const EVENT_WEAK_SEPARATORS = '、,，';
 const OPEN_BRACKETS = '([{（【';
 const CLOSE_BRACKETS = ')]}）】';
-const 关系近况分隔符 = '，';
 const 非空串 = (值: unknown): string => String(值 ?? '').trim();
 const 剧情今天 = (语境: 合并语境): string => 读日期文本(区间末(语境.剧情时间));
 const 归一分隔词 = (text: string): string => String(text ?? '').replace(/顿号/g, '、').replace(/逗号/g, ',').replace(/分号/g, '；');
@@ -98,23 +97,25 @@ function 条目补日期(名: string, 新值: unknown, 语境: 合并语境): un
     return 规范.every((条, i) => 条 === 条们[i]) ? 新值 : 规范.join('；');
 }
 
-/** 回写 `人际关系` 中 `发起方` 那一条第一个全角「，」之后的近况，其余逐字节保留。 */
+/** 回写 `人际关系` 中 `发起方` 那一条第一个逗号（全角或半角）之后的近况，其余逐字节保留。 */
 export function 回写人际近况(人际关系: unknown, 发起方: string, 近况: string): string {
     const 原文 = String(人际关系 ?? ''), 目标 = 非空串(发起方), 新近况 = 非空串(近况);
     if (!原文 || !目标 || !新近况) return 原文;
     const 条们 = 拆关系条目(原文);
-    const 可改 = (条: string) => {
+    const 逗号位 = (条: string) => {
         const 冒号 = 条.search(/[：:]/);
-        return 冒号 >= 0 && 条.slice(0, 冒号).trim() === 目标 ? 条.indexOf(关系近况分隔符, 冒号) : -1;
+        if (冒号 < 0 || 条.slice(0, 冒号).trim() !== 目标) return -1;
+        const 偏移 = 条.slice(冒号 + 1).search(/[，,]/);
+        return 偏移 >= 0 ? 冒号 + 1 + 偏移 : -1;
     };
-    const 目标序号 = 条们.findIndex(条 => 可改(条) >= 0);
+    const 目标序号 = 条们.findIndex(条 => 逗号位(条) >= 0);
     if (目标序号 < 0) return 原文;
     let 游标 = 0;
     for (let i = 0; i < 条们.length; i++) {
         const 条 = 条们[i], 位置 = 原文.indexOf(条, 游标);
         if (位置 < 0) return 原文;
         游标 = 位置 + 条.length;
-        if (i === 目标序号) return `${原文.slice(0, 位置)}${条.slice(0, 可改(条) + 1)}${新近况}${原文.slice(游标)}`;
+        if (i === 目标序号) return `${原文.slice(0, 位置)}${条.slice(0, 逗号位(条) + 1)}${新近况}${原文.slice(游标)}`;
     }
     return 原文;
 }
@@ -201,7 +202,10 @@ const 已并入往事 = (条: string, 往事文: string): boolean => {
     const 头 = 开头日期(条);
     if (!头) return false;
     if (全部日期文本(往事文).includes(头.日期)) return true;
-    for (const [, a, b] of 往事文.matchAll(往事区间正则)) { const 起 = 读日期文本(a), 止 = 读日期文本(b); if (起 && 止 && 起 <= 头.日期 && 头.日期 <= 止) return true; }
+    for (const [, a, b] of 往事文.matchAll(往事区间正则)) {
+        const 起序 = 日序(读日期文本(a)), 止序 = 日序(读日期文本(b)), 头序 = 日序(头.日期);
+        if (起序 !== null && 止序 !== null && 头序 !== null && 起序 <= 头序 && 头序 <= 止序) return true;
+    }
     return false;
 };
 
@@ -255,9 +259,12 @@ function 合并往事(旧值: unknown, 新值: string, 写入: 写入语义, 上
             const 索引 = 结果.findIndex(x => 往事对象键(x) === 键);
             if (是往事删除体(新条)) { if (索引 >= 0) 结果.splice(索引, 1); continue; }
             if (索引 >= 0) {
-                const 旧日期 = 全部日期文本(结果[索引]).sort(), 新日期 = 全部日期文本(新条).sort();
-                if (旧日期.length > 0 && 新日期.length > 0 && 新日期[0] > 旧日期[0])
-                    console.warn(`[彼方] 「往事」按对象覆盖「${键}」时丢掉了更早日期 ${旧日期[0]}（新值最早仅到 ${新日期[0]}），请确认模型已把旧里程碑合并进新句`);
+                const 按日序排序 = (列表: string[]) => 列表
+                    .map(日期 => ({ 日期, 序: 日序(日期) }))
+                    .sort((a, b) => (a.序 ?? Number.MAX_SAFE_INTEGER) - (b.序 ?? Number.MAX_SAFE_INTEGER));
+                const 旧日期 = 按日序排序(全部日期文本(结果[索引])), 新日期 = 按日序排序(全部日期文本(新条));
+                if (旧日期.length > 0 && 新日期.length > 0 && 新日期[0].序 !== null && 旧日期[0].序 !== null && 新日期[0].序 > 旧日期[0].序)
+                    console.warn(`[彼方] 「往事」按对象覆盖「${键}」时丢掉了更早日期 ${旧日期[0].日期}（新值最早仅到 ${新日期[0].日期}），请确认模型已把旧里程碑合并进新句`);
                 结果[索引] = 新条;
             }
             else 结果.push(新条);
@@ -365,11 +372,14 @@ export function 合并(
     const 恋爱字段 = new Set(字段分组表['恋爱'] ?? []);
     const 生理关 = AI路径 && !!语境.生理关闭;
     const 恋爱关 = AI路径 && !是恋爱对象(merged);
-    const 丢弃: string[] = [], 本轮挤出: string[] = [], 锁拦下: string[] = [];
+    const 生理丢弃: string[] = [], 本轮挤出: string[] = [], 锁拦下: string[] = [];
     const 锁住 = 语境.写入 === '增量' ? new Set(已锁字段(merged)) : new Set<string>();
 
     for (const 名 of 字段们) {
-        if ((生理关 && 生理字段.has(名)) || (恋爱关 && 恋爱字段.has(名))) { 丢弃.push(名); continue; }
+        if ((生理关 && 生理字段.has(名)) || (恋爱关 && 恋爱字段.has(名))) {
+            if (生理关 && 生理字段.has(名) && 迁过的新卡?.[名] !== undefined) 生理丢弃.push(名);
+            continue;
+        }
         const 新值 = 条目补日期(名, 迁过的新卡?.[名], 语境);
         if (语境.写入 === '增量' && 新值 !== undefined && 新值 !== null && (值形态表[名] === '台账数组' ? !Array.isArray(新值) : typeof 新值 !== 'string')) continue;
         if (锁住.has(名)) {
@@ -425,19 +435,21 @@ export function 合并(
     const 事件合法 = !!事件更新 && typeof 事件更新 === 'object' && (!Array.isArray(事件更新) || 事件更新.some(x => x && typeof x === 'object' && !Array.isArray(x)));
     if (事件合法 && !生理关) { merged['受孕事件'] = _.cloneDeep(事件更新); 本次有新受孕事件 = true; }
     if (生理关) delete merged['受孕事件'];
-    for (const scaleField of RACE_SCALE_FIELDS) {
-        const rawScale = 新卡?.[scaleField];
-        if (rawScale === undefined) continue;
-        const normalized = normalizeRaceScale(scaleField, rawScale);
-        if (normalized === null) console.warn(`[彼方] ${npc名} 「${scaleField}」取值不合法(${rawScale}), 已忽略并保留原值`);
-        else merged[scaleField] = normalized;
+    if (!生理关) {
+        for (const scaleField of RACE_SCALE_FIELDS) {
+            const rawScale = 新卡?.[scaleField];
+            if (rawScale === undefined) continue;
+            const normalized = normalizeRaceScale(scaleField, rawScale);
+            if (normalized === null) console.warn(`[彼方] ${npc名} 「${scaleField}」取值不合法(${rawScale}), 已忽略并保留原值`);
+            else merged[scaleField] = normalized;
+        }
     }
     if (typeof 新卡?.['曾用名'] === 'string' && 新卡['曾用名'].trim()) merged['曾用名'] = 新卡['曾用名'].trim();
     delete merged[主动交汇键];
     if (typeof 新卡?.[主动交汇键] === 'string' && 新卡[主动交汇键].trim()) merged[主动交汇键] = 新卡[主动交汇键].trim();
 
     if (生理关) {
-        if (丢弃.length > 0) console.info(`[彼方] ${npc名} 生理监测已关闭: 本轮丢弃 ${丢弃.length} 个生理字段(数据仍在卡上, 重开开关继续)`);
+        if (生理丢弃.length > 0) console.info(`[彼方] ${npc名} 生理监测已关闭: 本轮丢弃 ${生理丢弃.length} 个生理字段(数据仍在卡上, 重开开关继续)`);
     }
     else {
         const 有生理内容 = PHYSIO_FIELDS.some(f => merged[f] !== undefined && merged[f] !== null && String(merged[f] ?? '').trim() !== '');
@@ -459,7 +471,20 @@ export function 合并(
         const AI倾向 = 非空串(新卡?.['情感倾向']), 卡倾向 = 非空串(merged['情感倾向']);
         if (AI倾向 && 是合法情感倾向(AI倾向) && String(merged['恋爱开局'] ?? '').trim() !== '是' && (!卡倾向 || 卡倾向 === '常规'))
             merged['情感倾向'] = AI倾向;
-        Object.assign(merged, 应用恋爱回合(merged, merged['恋爱事件'] ?? [], 语境.剧情时间, npc名));
+        const 恋爱补丁 = 应用恋爱回合(merged, merged['恋爱事件'] ?? [], 语境.剧情时间, npc名, !!语境.本轮同场);
+        const 恋爱事件行 = 恋爱补丁['近期关键事件'];
+        delete 恋爱补丁['近期关键事件'];
+        Object.assign(merged, 恋爱补丁);
+        if (恋爱事件行) {
+            const 旧事件 = 非空串(merged['近期关键事件']);
+            if (旧事件) {
+                const 合 = 追加合并结果(旧事件, 恋爱事件行, 剧情今天(语境));
+                if (合.挤出.length > 0 && 语境.写入 === '增量') 归档挤出(merged, '', 合.挤出);
+                merged['近期关键事件'] = 合.保留.join('；');
+            } else {
+                merged['近期关键事件'] = 恋爱事件行;
+            }
+        }
         const 标签本轮 = typeof 新卡?.['恋爱标签'] === 'string' ? 新卡['恋爱标签'].trim() : '';
         if (!标签本轮 && merged['恋爱标签'] !== undefined) {
             const 归一 = 校验标签(String(merged['恋爱标签'] ?? ''));
@@ -487,7 +512,7 @@ export function 合并(
         const { 补丁, 清空 } = 应用立场回合(merged, 事件数组, 语境.剧情时间, 立场诊断, !!语境.本轮同场, npc名);
         Object.assign(merged, 补丁);
         for (const 键 of 清空) delete merged[键];
-        if (事件数组.length > 0) delete merged[立场待重判键];
+        if (补丁[立场值键] !== undefined || 补丁[立场依据键] !== undefined) delete merged[立场待重判键];
     }
     if (立场诊断.其它计数 > 0 || 立场诊断.表外类型.length > 0)
         console.info(`[彼方] NPC「${npc名}」立场事件：其它 ${立场诊断.其它计数} 条${立场诊断.表外类型.length ? `, 表外类型 ${立场诊断.表外类型.join('/')}` : ''}`);

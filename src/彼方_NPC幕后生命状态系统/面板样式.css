@@ -203,8 +203,10 @@
 
 /* ---------- 04. 通用控件 ---------- */
 .bf-btn, .bf-text-btn, .bf-lock-pill, .bf-seg-btn, .bf-chip-pick, .bf-state-btn, .bf-person-del, .bf-icon-btn { position: relative; }
-.bf-btn::after, .bf-text-btn::after, .bf-lock-pill::after, .bf-seg-btn::after, .bf-chip-pick::after, .bf-state-btn::after, .bf-person-del::after, .bf-icon-btn::after {
-  content: ''; position: absolute; top: 50%; left: 50%; width: max(100%, 44px); height: max(100%, 44px); transform: translate(-50%, -50%);
+@media (pointer: coarse) {
+  .bf-btn::after, .bf-text-btn::after, .bf-lock-pill::after, .bf-seg-btn::after, .bf-chip-pick::after, .bf-state-btn::after, .bf-person-del::after, .bf-icon-btn::after {
+    content: ''; position: absolute; top: 50%; left: 50%; width: max(100%, 44px); height: max(100%, 44px); transform: translate(-50%, -50%);
+  }
 }
 .bf-btn {
   display: inline-flex; align-items: center; justify-content: center; gap: 6px;
@@ -293,6 +295,7 @@
 .bf-chip-late { background: var(--bf-danger-soft); border-color: rgba(228, 134, 121, 0.3); color: var(--bf-danger); }
 .bf-chip-body { background: var(--bf-body-teal-soft); border-color: rgba(125, 189, 184, 0.26); color: var(--bf-body-teal); }
 .bf-chip-secret { background: var(--bf-secret-bg); border-color: var(--bf-secret-border); color: var(--bf-secret-ink); }
+.bf-chip-deceased { background: rgba(148, 163, 184, 0.14); border-color: rgba(148, 163, 184, 0.32); color: var(--bf-muted); }
 .bf-chip-sleep-auto { border-style: dashed; }
 
 .bf-health-bar { margin: 0 0 18px; border: 1px solid var(--bf-line); border-radius: var(--bf-radius-sm); background: var(--bf-paper); }
@@ -388,12 +391,14 @@
 .bf-person-tags { display: flex; flex: none; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 5px 6px; max-width: 250px; }
 .bf-person-del {
   flex: none; width: 26px; height: 26px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 6px;
-  background: none; color: var(--bf-muted); opacity: 0; cursor: pointer;
+  background: none; color: var(--bf-muted); opacity: 0; pointer-events: none; cursor: pointer;
   transition: opacity 0.15s ease, color 0.15s ease, background-color 0.15s ease;
 }
-.bf-person:hover .bf-person-del, .bf-person-del:focus-visible { opacity: 1; }
-.bf-person-del:hover { color: var(--bf-danger); background: var(--bf-danger-soft); }
-@media (hover: none) { .bf-person-del { opacity: 1; } }
+.bf-person:hover .bf-person-del, .bf-person:focus-within .bf-person-del, .bf-person-del:focus-visible, .bf-person-del.is-confirming { opacity: 1; pointer-events: auto; }
+.bf-person-del.is-confirming { color: var(--bf-danger); background: var(--bf-danger-soft); }
+.bf-person-del:hover:not(:disabled) { color: var(--bf-danger); background: var(--bf-danger-soft); }
+.bf-person-del:disabled { opacity: 0.35; cursor: not-allowed; }
+@media (hover: none) { .bf-person-del { opacity: 1; pointer-events: auto; } }
 .bf-dash-add { display: flex; align-items: center; gap: 8px; margin-top: 16px; }
 .bf-dash-add .bf-input { flex: 1 1 auto; width: auto; min-width: 0; max-width: 320px; }
 .bf-dashboard-foot { margin-top: 24px; padding-top: 16px; border-top: 1px solid var(--bf-line); display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 14px; }

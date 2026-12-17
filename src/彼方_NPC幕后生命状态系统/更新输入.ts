@@ -1,8 +1,10 @@
+import { klona } from 'klona';
 import { buildUpdateMessages } from './prompts';
 import { isDecisionApiActive, isPhysioSubApiActive } from './settings';
 import { 执行前置决策路由, 格式化前置路由摘要, type 前置决策结果 } from './决策模型';
 import { 名字出现, 上下文, 最近回复, 正文过滤, 时间提示, 补全中文月日时间, 追踪NPC } from './聊天取料';
 import { 剧情跨度 } from './剧情时间';
+import { 区间末, 读日期文本 } from './剧情日期';
 import { getPersonaTextForNpc, 创建本轮求值环境, 建世界书索引, 读取世界书段 } from './worldbook';
 import { 压缩记忆回溯 } from './记忆回溯';
 import { 是恋爱对象, 待归档键, 是已故, 是自动休眠, 休眠键, 生理已检键, 核心变化时刻键 } from './卡字段';
@@ -49,7 +51,7 @@ export function 计算停滞提醒(
 
 export async function 收集本轮输入(参数: 取料参数) {
     const { host, settings, force, timing, debugStore } = 参数;
-    let data = 从存储重读(host);
+    let data = klona(从存储重读(host));
     const playerName = host.persona.name();
     const playerDescription = host.persona.description().trim();
     if (playerName && data.NPC[playerName]) {
@@ -153,6 +155,25 @@ export async function 收集本轮输入(参数: 取料参数) {
         console.info(`[彼方] 近期轨迹: 用 ${轨迹结果.用了快照数} 份快照, 写出 ${轨迹结果.写出条数} 条变化${轨迹结果.跳过形状不一致 ? `, 跳过 ${轨迹结果.跳过形状不一致} 个形状不一致字段` : ''}${轨迹结果.截掉清空层前 ? `, 清空层截掉 ${轨迹结果.截掉清空层前} 份` : ''}`);
 
     const 生理走副接口 = isPhysioSubApiActive(settings);
+    let 共享世界书索引: Awaited<ReturnType<typeof 建世界书索引>> | undefined;
+    let 已发人设文本 = worldbook;
+    const 已发人设身份 = new Set<string>(世界书已发身份);
+    const 人设缓存 = new Map<string, string>();
+    const 拉取人物人设 = async (name: string, card: Record<string, any> | undefined, 索引: Awaited<ReturnType<typeof 建世界书索引>>): Promise<string> => {
+        if (!settings.更新.注入世界书 || !card) return '';
+        if (人设缓存.has(name)) return 人设缓存.get(name)!;
+        const alias = String(card['曾用名'] ?? '').trim();
+        try {
+            const personaText = (await getPersonaTextForNpc(host, name, alias, 排除列表, 已发人设文本, 已发人设身份, 索引, 本轮环境))?.trim() ?? '';
+            人设缓存.set(name, personaText);
+            if (personaText) 已发人设文本 += `\n\n${personaText}`;
+            return personaText;
+        } catch (error) {
+            console.warn(`[彼方] 获取 NPC「${name}」人设条目失败(不影响本次更新):`, error);
+            人设缓存.set(name, '');
+            return '';
+        }
+    };
 
     // 决策前置路由：必须放在建卡/同地分组/人设拉取之前，才能让在场分类与语义唤醒参与本轮派生
     let 决策路由: 前置决策结果 | null = null;
@@ -173,13 +194,26 @@ export async function 收集本轮输入(参数: 取料参数) {
                 名,
                 线索: [String((卡 as any)['位置'] ?? '').trim(), String((卡 as any)['当前在做'] ?? '').trim()].filter(Boolean).join('；').slice(0, 80) || undefined,
             }));
-        // 仅组织命中候选：用原始卡先预筛（不走卡视图），真正注入用的切片仍在人设拉取后按原口径重建
-        const 预切片 = settings.更新.联动烟火保密 !== false && Object.keys(data.NPC ?? {}).length > 0
-            ? 读取烟火保密切片(host, data.NPC ?? {}, 锚点楼层)
+        // 仅组织命中候选：附上缓存的人设参考后再预筛（与后置切片同口径、零重复 IO）
+        let 预卡们: Record<string, Record<string, any>> = data.NPC ?? {};
+        if (settings.更新.联动烟火保密 !== false && Object.keys(预卡们).length > 0) {
+            预卡们 = { ...预卡们 };
+            if (settings.更新.注入世界书 && tracked.length > 0) {
+                共享世界书索引 = await 建世界书索引(host, 排除列表);
+                for (const name of tracked) {
+                    const c = 预卡们[name];
+                    if (!c) continue;
+                    const persona = await 拉取人物人设(name, c, 共享世界书索引);
+                    if (persona) 预卡们[name] = { ...c, 人设参考: persona };
+                }
+            }
+        }
+        const 预切片 = settings.更新.联动烟火保密 !== false && Object.keys(预卡们).length > 0
+            ? 读取烟火保密切片(host, 预卡们, 锚点楼层)
             : null;
         const 保密候选 = (预切片?.条目 ?? []).flatMap(项 => (项.仅组织命中 ?? []).map(名 => ({
             名, 标题: 项.标题, 组织: 项.组织,
-            身份: [String((data.NPC[名] as any)?.['身份锚点'] ?? '').trim(), String((data.NPC[名] as any)?.['人设参考'] ?? '').trim()].filter(Boolean).join('；').slice(0, 100) || undefined,
+            身份: [String((预卡们[名] as any)?.['身份锚点'] ?? '').trim(), String((预卡们[名] as any)?.['人设参考'] ?? '').trim()].filter(Boolean).join('；').slice(0, 100) || undefined,
         }))).slice(0, 4);
         决策路由 = await 执行前置决策路由({
             settings, reply, currentStoryTime: data.剧情时间, tracked, inSceneHint,
@@ -202,6 +236,7 @@ export async function 收集本轮输入(参数: 取料参数) {
         if (决策路由?.语义唤醒?.length) {
             const 新NPC = { ...(data.NPC ?? {}) };
             const 新增唤醒: string[] = [];
+            const 唤醒日 = 读日期文本(区间末(跨度基准时刻 || data.剧情时间));
             for (const 名 of 决策路由.语义唤醒) {
                 const 卡 = 新NPC[名];
                 if (!卡 || 是已故(卡) || !是自动休眠(卡)) continue;
@@ -211,6 +246,7 @@ export async function 收集本轮输入(参数: 取料参数) {
                     新卡[k] = v;
                 }
                 if (typeof 锚点楼层 === 'number' && Number.isFinite(锚点楼层)) 新卡['最后提及楼层'] = 锚点楼层;
+                if (唤醒日) 新卡['最后提及日期'] = 唤醒日;
                 新NPC[名] = 新卡;
                 本轮唤醒名单.push(名);
                 新增唤醒.push(名);
@@ -238,7 +274,7 @@ export async function 收集本轮输入(参数: 取料参数) {
         }
     }
 
-    const 停滞提醒 = 计算停滞提醒(data, tracked, 跨度基准时刻, 本轮唤醒名单, inSceneHint);
+    const 停滞提醒 = 计算停滞提醒(data, tracked, 跨度基准时刻 || data.剧情时间, 本轮唤醒名单, inSceneHint);
     const 停滞集 = new Set(停滞提醒.map(x => x.名));
     const currentCards: Record<string, any> = {};
     const 视图时间 = 跨度基准时刻 || data.剧情时间;
@@ -254,26 +290,18 @@ export async function 收集本轮输入(参数: 取料参数) {
             剧情时间: 视图时间,
             精简往事: 本轮未出场 && spanResult?.档 === '短' && !停滞集.has(name),
             短跨度轻流转: 短跨度轻流转 && !停滞集.has(name),
-            ...(生理走副接口 ? { 隐藏生理: true } : {}),
+            ...(!settings.更新.生理监测 ? { 完全隐藏生理: true } : 生理走副接口 ? { 隐藏生理: true } : {}),
         });
     }
     const 同地幕后分组 = 计算同地幕后分组(data.NPC ?? {}, inSceneHint);
 
     if (settings.更新.注入世界书 && tracked.length > 0) {
-        let 已发文本 = worldbook;
-        const 已发身份 = new Set<string>(世界书已发身份);
-        const 索引 = await 建世界书索引(host, 排除列表);
+        const 索引 = 共享世界书索引 ?? await 建世界书索引(host, 排除列表);
         for (const name of tracked) {
             const card = currentCards[name];
             if (!card) continue;
-            const alias = String(card['曾用名'] ?? '').trim();
-            try {
-                const personaText = await getPersonaTextForNpc(host, name, alias, 排除列表, 已发文本, 已发身份, 索引, 本轮环境);
-                if (personaText?.trim()) {
-                    card['人设参考'] = personaText.trim();
-                    已发文本 += `\n\n${personaText.trim()}`;
-                }
-            } catch (error) { console.warn(`[彼方] 获取 NPC「${name}」人设条目失败(不影响本次更新):`, error); }
+            const personaText = await 拉取人物人设(name, card, 索引);
+            if (personaText) card['人设参考'] = personaText;
         }
     }
 
@@ -327,7 +355,8 @@ export async function 收集本轮输入(参数: 取料参数) {
         .join('\n\n────────\n\n');
     const 规模 = 计算规模({ 追踪: tracked.length, 卡片: currentCards, 世界书条数: worldbook条数, 世界书字数: worldbook.length, 请求体 });
     const replyIdsList = recent.map(m => m.message_id);
-    debugStore.record({ time: Date.now(), model: settings.接口.模型, replyIds: replyIdsList, replyPreview: reply.slice(0, 150), request: 请求体, 规模, 决策摘要: 本轮决策摘要 });
+    const 写新日志 = (debugStore as any).开始新记录 ?? debugStore.record;
+    写新日志({ time: Date.now(), model: settings.接口.模型, replyIds: replyIdsList, replyPreview: reply.slice(0, 150), request: 请求体, 规模, 决策摘要: 本轮决策摘要 });
     console.info(`[彼方] 开始更新幕后NPC状态 (使用最近 ${recent.length} 条回复: #${replyIdsList.join(', #')})`);
 
     return { data, messages, playerName, recent, storySpan, inSceneHint, 决策路由, 决策摘要: 本轮决策摘要, playerContext: rawContext, reply, 本轮唤醒名单 };

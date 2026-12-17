@@ -117,8 +117,15 @@ export function 建仪表盘面板(源: {
   const 本轮摘要 = computed(() => 计算本轮变更摘要(数据.value, 源.上一快照NPC?.value ?? null, 源.日志备注?.value ?? []));
   const 本轮Diff列表 = computed(() => 本轮摘要.value.人物);
   const 防全知拦截备注 = computed(() => 本轮摘要.value.防全知备注);
+  const 可见Diff名集 = computed(() => {
+    if (!源.上一快照NPC?.value) return undefined;
+    const 列表 = immersiveMode.value
+      ? 本轮Diff列表.value.filter(人 => 人.变更项.some(项 => !项.隐私))
+      : 本轮Diff列表.value;
+    return new Set(列表.map(x => x.名));
+  });
   const 本轮有变化人数 = computed(() => {
-    if (源.上一快照NPC?.value) return 本轮Diff列表.value.length;
+    if (可见Diff名集.value) return 可见Diff名集.value.size;
     const 时刻 = Number(数据.value.统计?.最后更新 ?? 0);
     if (!时刻) return 0;
     return Object.values(数据.value.NPC ?? {}).filter(卡 => Number((卡 as Record<string, any>)?.['最后更新'] ?? 0) === 时刻).length;
@@ -126,7 +133,7 @@ export function 建仪表盘面板(源: {
   const 此刻切片列表 = computed(() => 构建此刻切片(
     数据.value,
     主动交汇动态.value,
-    源.上一快照NPC?.value ? new Set(本轮Diff列表.value.map(x => x.名)) : undefined,
+    可见Diff名集.value,
   ));
   const 撤销单人变更 = (名: string) => {
     处理变更结果(撤销单人本轮变更(数据.value, 名, 源.上一快照NPC?.value ?? null, 源.建变更()));

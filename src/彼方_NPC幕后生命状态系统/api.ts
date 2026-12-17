@@ -3,7 +3,7 @@ import type { Host } from './host';
 
 type 接口宿主 = Pick<Host, 'model' | 'vars'>;
 const 直连超时 = 300_000;
-const 截断错误文案 = '输出被截断(finish_reason=length): 已达「最大输出Token」上限，请调大最大输出Token或精简追踪名单；本轮不自动重试';
+const 截断错误文案 = '输出被截断(finish_reason=length): 已达「最大输出Token」上限，请调大最大输出Token或精简追踪名单';
 
 function normalizeBaseUrl(url: string) {
     const raw = (url ?? '').trim();
@@ -107,8 +107,9 @@ async function chatCompletionInner(host: 接口宿主, messages: any[], options?
     messages = messages.map((m: any) => ({
         ...m,
         content: String(m.content ?? '').replace(/\{\{\s*roll\s+(\d+)d(\d+)\s*\}\}/gi, (_m, c, s) => {
-            let t = 0; for (let i = 0; i < +c; i++) t += 1 + Math.floor(Math.random() * +s);
-            console.info(`[彼方] 掷骰: ${c}d${s} = ${t}`); return String(t);
+            const count = Math.min(100, Math.max(1, +c)), sides = Math.min(10000, Math.max(1, +s));
+            let t = 0; for (let i = 0; i < count; i++) t += 1 + Math.floor(Math.random() * sides);
+            console.info(`[彼方] 掷骰: ${count}d${sides} = ${t}`); return String(t);
         }),
     }));
     const base = normalizeBaseUrl(cfg.地址);
@@ -122,13 +123,17 @@ async function chatCompletionInner(host: 接口宿主, messages: any[], options?
     const generationId = `bifang_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
     const stopHandler = () => { try { host.model.stop(generationId); } catch { /* 忽略停止异常 */ } };
     let timeoutTimer: ReturnType<typeof setTimeout> | null = null, timedOut = false;
+    let rejectOnAbort: (() => void) | undefined;
     const racers: Promise<any>[] = [
         host.model.raw({
             generation_id: generationId, user_input: userInput, should_silence: true, should_stream: cfg.流式, max_chat_history: 0,
             custom_api: { apiurl: base, key: cfg.密钥.trim(), model: cfg.模型, source: 'openai', temperature: cfg.温度, max_tokens: cfg.最大token },
             ordered_prompts: orderedPrompts,
         }),
-        new Promise((_, reject) => { cfg.signal?.addEventListener('abort', () => reject(Error('用户已中断本次更新')), { once: true }); }),
+        new Promise((_, reject) => {
+            rejectOnAbort = () => reject(Error('用户已中断本次更新'));
+            cfg.signal?.addEventListener('abort', rejectOnAbort, { once: true });
+        }),
     ];
     if (cfg.timeoutMs > 0) racers.push(new Promise((_, reject) => {
         timeoutTimer = setTimeout(() => { timedOut = true; stopHandler(); reject(Error(`请求超时(${Math.round(cfg.timeoutMs / 1000)}s)`)); }, cfg.timeoutMs);
@@ -147,7 +152,11 @@ async function chatCompletionInner(host: 接口宿主, messages: any[], options?
             throw Error(`生成超时(${requestContext(host, options)}，可能是推理模型的思考时间过长, 或接口负载高)。可调小「最大输出Token」或换更快的模型后重试。原始错误: ${error.message}`, { cause: error });
         const errText = error instanceof Error ? error.message : String(error);
         throw Error(`通过酒馆服务器请求失败(${requestContext(host, options)}): ${errText}${policyBlockHint(errText)}`, { cause: error });
-    } finally { if (timeoutTimer !== null) clearTimeout(timeoutTimer); cfg.signal?.removeEventListener('abort', stopHandler); }
+    } finally {
+        if (timeoutTimer !== null) clearTimeout(timeoutTimer);
+        cfg.signal?.removeEventListener('abort', stopHandler);
+        if (rejectOnAbort) cfg.signal?.removeEventListener('abort', rejectOnAbort);
+    }
 }
 
 async function 直连请求(host: 接口宿主, base: string, cfg: ReturnType<typeof 解析接口参数>, messages: any[], options: any) {
@@ -173,16 +182,26 @@ async function 直连请求(host: 接口宿主, base: string, cfg: ReturnType<ty
             if (cfg.signal?.aborted || timedOut || (error instanceof Error && error.name === 'AbortError')) return 翻译中断(error);
             throw Error(`无法连接到接口地址(${requestContext(host, options)})。请检查地址是否正确或是否允许跨域(CORS)`, { cause: error });
         }
-        if (!response.ok) { const errText = readableError(response.status, await response.text()); throw Error(`请求失败 (${errText})${policyBlockHint(errText)}`); }
+        if (!response.ok) {
+            let bodyText = '';
+            try { bodyText = await response.text(); } catch (error) { return 翻译中断(error); }
+            const errText = readableError(response.status, bodyText);
+            throw Error(`请求失败 (${errText})${policyBlockHint(errText)}`);
+        }
         if (cfg.流式) {
             if (!response.body) throw Error('接口不支持流式响应(body 为空), 请关闭「流式输出」后重试');
             const reader = response.body.getReader(), decoder = new TextDecoder();
-            let content = '', reasoning = '', buffer = '', 结束原因 = '';
+            let content = '', reasoning = '', buffer = '', 结束原因 = '', 流错误 = '';
             const 处理事件 = (事件文本: string) => {
                 const 载荷 = 事件文本.split(/\r?\n/).filter(l => l.startsWith('data:')).map(l => l.slice(5).replace(/^ /, '')).join('\n').trim();
                 if (!载荷 || 载荷 === '[DONE]') return;
                 try {
-                    const choice = JSON.parse(载荷)?.choices?.[0];
+                    const obj = JSON.parse(载荷);
+                    if (obj?.error) {
+                        流错误 = typeof obj.error === 'string' ? obj.error : (obj.error?.message ?? JSON.stringify(obj.error));
+                        return;
+                    }
+                    const choice = obj?.choices?.[0];
                     if (typeof choice?.finish_reason === 'string' && choice.finish_reason) 结束原因 = choice.finish_reason;
                     const delta = choice?.delta ?? {};
                     if (typeof delta.content === 'string') content += delta.content;
@@ -195,18 +214,29 @@ async function 直连请求(host: 接口宿主, base: string, cfg: ReturnType<ty
                     if (done) break;
                     buffer += decoder.decode(value, { stream: true });
                     let 边界;
-                    while ((边界 = buffer.search(/\r?\n\r?\n/)) >= 0) { 处理事件(buffer.slice(0, 边界)); buffer = buffer.slice(边界).replace(/^\r?\n\r?\n/, ''); }
+                    while ((边界 = buffer.search(/\r?\n\r?\n/)) >= 0) {
+                        处理事件(buffer.slice(0, 边界));
+                        buffer = buffer.slice(边界).replace(/^\r?\n\r?\n/, '');
+                        if (流错误) throw Error(`接口返回错误: ${报错预览(流错误, 300)}${policyBlockHint(流错误)}`);
+                    }
                 }
                 buffer += decoder.decode();
                 if (buffer.trim()) 处理事件(buffer);
-            } catch (error) { return 翻译中断(error); }
+                if (流错误) throw Error(`接口返回错误: ${报错预览(流错误, 300)}${policyBlockHint(流错误)}`);
+            } catch (error) {
+                if (error instanceof Error && error.message.startsWith('接口返回错误:')) throw error;
+                return 翻译中断(error);
+            } finally {
+                try { reader.releaseLock(); } catch { /* 忽略释放锁异常 */ }
+            }
             if (结束原因 === 'length') throw Error(截断错误文案);
             if (!content) throw Error(reasoning.length > 0
                 ? `响应中没有找到有效的正文内容。模型只返回了推理内容(${reasoning.length}字)而没有正文, 通常是「最大输出Token」被推理占满, 请调大最大输出Token。`
                 : `响应中没有找到有效的正文内容(${requestContext(host, options)})。请检查模型名是否正确、是否支持当前参数。`);
             return content;
         }
-        const data = await response.json();
+        let data: any;
+        try { data = await response.json(); } catch (error) { return 翻译中断(error); }
         if (data?.error) { const msg = typeof data.error === 'string' ? data.error : (data.error?.message ?? JSON.stringify(data.error)); throw Error(`接口返回错误: ${报错预览(msg, 300)}${policyBlockHint(String(msg))}`); }
         if (data?.choices?.[0]?.finish_reason === 'length') throw Error(截断错误文案);
         const content = extractTextContent(data?.choices?.[0]);

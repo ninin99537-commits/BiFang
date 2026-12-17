@@ -11,6 +11,7 @@ export interface 卡视图选项 {
     剧情时间?: string;
     精简往事?: boolean;
     隐藏生理?: boolean;
+    完全隐藏生理?: boolean;
     短跨度轻流转?: boolean;
 }
 
@@ -70,7 +71,10 @@ export function 卡视图(卡: 卡, 选项: 卡视图选项 = {}): 卡 {
         }
     }
 
-    if (选项.隐藏生理) {
+    if (选项.完全隐藏生理) {
+        for (const 键 of [...(字段分组表['生理'] ?? []), ...生理副接口隐藏键]) delete 出[键];
+        delete 出['身体参考'];
+    } else if (选项.隐藏生理) {
         const 孕期中 = String(卡?.['生理周期'] ?? '').includes('孕期');
         const 知晓 = String(卡?.['怀孕知晓'] ?? '').trim();
         const 留摘要 = !孕期中 || 知晓 === PREGNANCY_KNOWN_CONFIRMED;

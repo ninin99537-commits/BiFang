@@ -1,6 +1,6 @@
 // 彼方 · 地点层级解析、同地幕后分组与 NPC 间幕后横向互动落盘。
 import { 是休眠, 是已故 } from './卡字段';
-import { 回写人际近况, 拆列表条目, 拆关系条目 } from './卡合并';
+import { 回写人际近况, 拆关系条目 } from './卡合并';
 import type { 彼方数据 } from './快照';
 
 const 拆别名 = (raw: unknown): string[] =>
@@ -134,13 +134,14 @@ export function 应用后台互动(
         if (合法参与.length < 2) continue;
 
         const 场所们 = 合法参与.map(名 => 解析地点层级(newData.NPC[名]?.['位置']).场所);
-        const 远程 = !场所们[0] || 场所们.some(场所 => 场所 !== 场所们[0]);
+        const 远程 = !场所们[0] || [...场所们[0]].length < 2 || 场所们.some(场所 => 场所 !== 场所们[0]);
         if (远程) {
             const 旧 = 旧卡表 ?? newData.NPC;
             const 有据 = 合法参与.every((甲, i) => 合法参与.slice(i + 1).every(乙 => 关系里有(旧[甲], 乙) || 关系里有(旧[乙], 甲)));
             if (!有据) { console.warn(`[彼方] 跨地后台互动缺少旧卡人际关系依据, 已忽略: ${合法参与.join('、')}`); continue; }
         }
 
+        const 关系标签 = 远程 ? '跨地联络' : '同处幕后';
         for (let i = 0; i < 合法参与.length; i++) {
             for (let j = i + 1; j < 合法参与.length; j++) {
                 const 甲 = 合法参与[i];
@@ -156,7 +157,7 @@ export function 应用后台互动(
                             return 冒号 >= 0 && 条.slice(0, 冒号).trim() === 对方;
                         });
                         if (!已有对方 && 条们.length < 3) {
-                            新关系 = 原关系 ? `${原关系}；${对方}：同处幕后，${事件}` : `${对方}：同处幕后，${事件}`;
+                            新关系 = 原关系 ? `${原关系}；${对方}：${关系标签}，${事件}` : `${对方}：${关系标签}，${事件}`;
                         }
                     }
                     if (新关系 !== 原关系) {
@@ -169,14 +170,16 @@ export function 应用后台互动(
         const 告知 = item['告知内容'];
         if (告知 && typeof 告知 === 'object' && !Array.isArray(告知)) {
             const 告知项 = 告知 as 原始告知对象;
-            const 发起 = String(告知项['发起'] ?? '').trim();
+            const 洗文 = (v: unknown) => String(v ?? '').trim().replace(/[；;\r\n]+/g, '、').replace(/[）)]/g, '』').replace(/[：:]/g, '·');
+            const 发起 = 洗文(告知项['发起']);
             const 接收 = String(告知项['接收'] ?? '').trim();
-            const 事 = String(告知项['事'] ?? '').trim();
-            const 细节 = String(告知项['细节'] ?? '').trim();
-            if (发起 && 接收 && 事 && 发起 !== 接收 && 参与集.has(发起) && 参与集.has(接收)) {
+            const 事 = 洗文(告知项['事']);
+            const 细节 = 洗文(告知项['细节']);
+            const 告知正文 = 细节 || 洗文(事件);
+            if (发起 && 接收 && 事 && 告知正文 && 发起 !== 接收 && 参与集.has(String(告知项['发起'] ?? '').trim()) && 参与集.has(接收)) {
                 const 接收卡 = newData.NPC[接收];
-                const 新知情条 = `${事}：知道（听${发起}说：${细节 || 事件}）`;
-                const 旧条们 = 拆列表条目(接收卡['知情']);
+                const 新知情条 = `${事}：知道（听${发起}说：${告知正文}）`;
+                const 旧条们 = 拆关系条目(接收卡['知情']);
                 const 索引 = 旧条们.findIndex(条 => {
                     const 冒号 = 条.search(/[：:]/);
                     return 冒号 >= 0 && 条.slice(0, 冒号).trim() === 事;

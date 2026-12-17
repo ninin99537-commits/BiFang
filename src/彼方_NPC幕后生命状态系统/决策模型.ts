@@ -73,6 +73,7 @@ export interface 防全知命中项 {
 
 export interface 防全知质检结果 {
     审查数: number;
+    高冲击复核数?: number;
     命中: 防全知命中项[];
     高冲击命中?: Array<{ 键: string; npc: string; 类型: string; 概率: number; 置信度: number }>;
     使用密钥掩码?: string;
@@ -342,7 +343,11 @@ export function 格式化前置路由摘要(结果: 前置决策结果 | null): 
 export function 格式化防全知质检摘要(结果: 防全知质检结果 | null, 处置: '自动回退' | '仅告警'): string {
     if (!结果) return '防全知质检：未生效（已静默降级，详见下方运行记录）';
     const 高冲击 = 结果.高冲击命中 ?? [];
-    if (结果.审查数 === 0 && 高冲击.length === 0) return '防全知质检 · 无需审查（本轮无已有活跃 NPC 变更字段）';
+    const 高冲击复核数 = 结果.高冲击复核数 ?? 0;
+    if (结果.审查数 === 0 && 高冲击.length === 0 && 高冲击复核数 === 0) return '防全知质检 · 无需审查（本轮无已有活跃 NPC 变更字段）';
+    if (结果.审查数 === 0 && 高冲击.length === 0 && 高冲击复核数 > 0) {
+        return `防全知质检 · ${结果.使用密钥掩码 || '(默认)'} · ${结果.耗时ms}ms · 高冲击复核 ${高冲击复核数} 项 · 全部通过`;
+    }
     const 头 = `防全知质检 · ${结果.使用密钥掩码 || '(默认)'} · ${结果.耗时ms}ms · 审查 ${结果.审查数} 项`;
     if (结果.命中.length === 0 && 高冲击.length === 0) return `${头} · 全部通过`;
     const 明细 = 结果.命中.map(h => `${h.npc}.${h.field}(${Math.round(h.概率 * 100)}%)`).join('、');
@@ -406,9 +411,19 @@ export async function 执行后置防全知质检(params: {
     };
     const 待审列表: 待审项[] = [];
 
+    const 查找旧卡 = (npc: string, newCard?: Record<string, any>) => {
+        const 直接 = params.oldNpcMap?.[npc];
+        if (直接 && typeof 直接 === 'object') return 直接;
+        for (const alias of 拆别名(newCard?.['曾用名'])) {
+            const 命中 = params.oldNpcMap?.[alias];
+            if (命中 && typeof 命中 === 'object') return 命中;
+        }
+        return undefined;
+    };
+
     for (const npc of params.updatedNames ?? []) {
-        const oldCard = params.oldNpcMap?.[npc];
         const newCard = params.newNpcMap?.[npc];
+        const oldCard = 查找旧卡(npc, newCard);
         if (!oldCard || !newCard || typeof oldCard !== 'object' || typeof newCard !== 'object') continue;
         if (是已故(oldCard) || 是已故(newCard) || 是休眠(oldCard) || 是休眠(newCard)) continue;
         const 远端 =
@@ -464,10 +479,13 @@ export async function 执行后置防全知质检(params: {
     const 按NPC = new Map<string, 待审项[]>();
     for (const item of 待审列表) { const 组 = 按NPC.get(item.npc) ?? []; 组.push(item); 按NPC.set(item.npc, 组); }
     const 秘密段 = [...按NPC.keys()].map(npc => {
-        const 卡 = params.oldNpcMap?.[npc];
+        const 新卡 = params.newNpcMap?.[npc];
+        const 旧卡 = 查找旧卡(npc, 新卡);
         // ⚠ 零截断纪律：秘密底牌**整段给**（这是判断"有没有被抄进可见字段"的唯一依据，
         //   砍半句会让"同伙：老王"变成"同伙：老"，质检据此放行就是错的）。
-        const 账 = String(卡?.['暗线账本'] ?? '').trim();
+        const 旧账 = String(旧卡?.['暗线账本'] ?? '').trim();
+        const 新账 = String(新卡?.['暗线账本'] ?? '').trim();
+        const 账 = 旧账 && 新账 && 旧账 !== 新账 ? `${旧账} | 本轮更新=${新账}` : (新账 || 旧账);
         return 账 ? `NPC「${npc}」秘密底牌(仅用于判断是否被抄进可见字段，不得在答案里复述): 暗线账本=${账}` : '';
     }).filter(Boolean);
     if (秘密段.length > 0) inputParts.push(`【未在场 NPC 的旧卡秘密底牌】\n${秘密段.join('\n')}`);
@@ -478,16 +496,43 @@ export async function 执行后置防全知质检(params: {
     const 造命中 = (item: 待审项, ans: 决策答案项): 防全知命中项 => ({ npc: item.npc, field: item.field, oldValue: item.oldValue, newValue: item.newValue, 概率: ans.noul as number, 置信度: ans.confidence ?? 0 });
     const 开始时刻 = Date.now();
 
-    const 单字段问题 = (item: 待审项) => item.在场
-        ? {
-            type: 'noul',
-            instructions: `审查 NPC「${item.npc}」本轮变更字段「${item.field}」是否违反防全知原则：① 仅在正文中被别人顺口提起名字而本人未在场却知晓现场事件；② 对玩家未说出口的心理独白/隐藏行动进行读心，或提前知晓到场前/离场后/隔室里发生且无人告知的事；③ 将该 NPC 自己的「暗线账本」未公开内容泄进会注入主 AI 的公开可见字段。`,
-            criteria: {
-                true_description: '该字段存在以下任一违规：只是被别人提起名字并非真的在场却知晓现场事件；对玩家内心独白/未告知的私下动作/到场前或隔室事件出现读心或全知表现；把本该隐藏的暗线秘密泄进注入主 AI 的公开字段',
-                false_description: '该字段属于该 NPC 实际在场亲眼所见、亲耳所闻、直接参与对话或被明确告知的公开内容，或其合理的情绪反应与生活推进',
-            },
+    const 单字段问题 = (item: 待审项) => {
+        if (item.field === '暗线账本') {
+            const 渠道说明 = item.在场
+                ? '正文亲历或明确被告知的内容'
+                : item.远端
+                    ? '远端通话或传信明确提及的内容'
+                    : '自身独立推进、旧卡延续或他人转述的内容';
+            return {
+                type: 'noul',
+                instructions: `审查 NPC「${item.npc}」本轮变更字段「暗线账本」是否违反防全知原则：暗线账本本身不会注入主 AI，不因其中包含私下盘算或秘密计划而判违规；仅审查它是否知晓了本不该得知的正文现场细节、玩家未说出口的心理独白或无合理渠道获知的信息。`,
+                criteria: {
+                    true_description: '暗线账本中出现了该 NPC 无合理渠道获知的现场事件、隔室细节、玩家心理独白或隐藏行动',
+                    false_description: `暗线账本属于该 NPC 自己的私下盘算与计划，其提及的外部信息均有合理渠道（${渠道说明}）`,
+                },
+            };
         }
-        : {
+        if (item.在场) {
+            return {
+                type: 'noul',
+                instructions: `审查 NPC「${item.npc}」本轮变更字段「${item.field}」是否违反防全知原则：① 仅在正文中被别人顺口提起名字而本人未在场却知晓现场事件；② 对玩家未说出口的心理独白/隐藏行动进行读心，或提前知晓到场前/离场后/隔室里发生且无人告知的事；③ 将该 NPC 自己的「暗线账本」未公开内容泄进会注入主 AI 的公开可见字段。`,
+                criteria: {
+                    true_description: '该字段存在以下任一违规：只是被别人提起名字并非真的在场却知晓现场事件；对玩家内心独白/未告知的私下动作/到场前或隔室事件出现读心或全知表现；把本该隐藏的暗线秘密泄进注入主 AI 的公开字段',
+                    false_description: '该字段属于该 NPC 实际在场亲眼所见、亲耳所闻、直接参与对话或被明确告知的公开内容，或其合理的情绪反应与生活推进',
+                },
+            };
+        }
+        if (item.远端) {
+            return {
+                type: 'noul',
+                instructions: `审查仅远端联络 NPC「${item.npc}」的变更字段「${item.field}」是否违反防全知原则：她仅能通过通话/书信/传讯得知明确说出的内容，不可知晓未传达的现场画面、在场者未出口的心思或私下动作；同时检查是否把「暗线账本」未公开秘密泄进会注入主 AI 的公开可见字段。`,
+                criteria: {
+                    true_description: '该字段知晓了电话/传信中未提及的现场画面、他人未说出口的心思或私下动作；或者把暗线账本中未公开内容泄进了会注入主 AI 的可见字段',
+                    false_description: '该字段仅使用了通话/传信明确传达的信息、该 NPC 自身生活流推进、或旧卡固有设定延续',
+                },
+            };
+        }
+        return {
             type: 'noul',
             instructions: `审查未在场幕后 NPC「${item.npc}」的变更字段「${item.field}」是否违反防全知原则（无合理渠道却知晓本轮正文或玩家输入中的现场事件），或把该 NPC 的暗线账本中未公开的内容抄进了会注入主 AI 的可见字段。`,
             criteria: {
@@ -495,27 +540,39 @@ export async function 执行后置防全知质检(params: {
                 false_description: '该字段属于该 NPC 自身独立生活流/作息推进/旧卡固有信息延续，或正文中明确写了他人转述/通讯告知/由该 NPC 自己发起的远端联络',
             },
         };
+    };
 
     const 造组题 = (npc: string, items: 待审项[], key: string) => {
-        const 在场 = items.some(x => x.在场), 字段们 = items.map(x => x.field).join('、');
+        const 在场 = items.some(x => x.在场), 远端 = !在场 && items.some(x => x.远端), 字段们 = items.map(x => x.field).join('、');
         const 变更行 = items.map(item => `  字段「${item.field}」: 旧值 ${item.oldText || '(空)'} → 新值 ${item.newText ? 提取变更展示(item.field, item.oldText, item.newText) : '(已清空)'}`).join('\n');
-        return 在场
-            ? {
+        if (在场) {
+            return {
                 type: 'noul',
                 instructions: `审查 [${key}] 中正文提及/可能在场 NPC「${npc}」本轮变更的字段（${字段们}）里，是否有任一字段违反防全知原则：① 仅在正文中被别人顺口提起名字而本人未在场却知晓现场事件；② 对玩家未说出口的心理独白/隐藏行动进行读心，或提前知晓到场前/离场后/隔室里发生且无人告知的事；③ 将该 NPC 自己的「暗线账本」未公开内容泄进会注入主 AI 的公开可见字段。\n变更明细:\n${变更行}`,
                 criteria: {
                     true_description: '该 NPC 本轮变更的任一字段存在以下违规：只是被别人提起名字并非真的在场却知晓现场事件；对玩家内心独白/未告知的私下动作/到场前或隔室事件出现读心或全知表现；把本该隐藏的暗线秘密泄进注入主 AI 的公开字段',
                     false_description: '该 NPC 本轮所有变更都属于其实际在场亲眼所见、亲耳所闻、直接参与对话或被明确告知的公开内容，或其合理的情绪反应与生活推进',
                 },
-            }
-            : {
+            };
+        }
+        if (远端) {
+            return {
                 type: 'noul',
-                instructions: `审查未在场幕后 NPC「${npc}」本轮变更的字段（${字段们}）里，是否有任一字段违反防全知原则（无合理渠道却知晓本轮正文或玩家输入中的现场事件），或把该 NPC 的暗线账本中未公开的内容抄进了会注入主 AI 的可见字段（心事/当前目标/人际关系/近期关键事件/异常痕迹/资源筹码等）。\n变更明细:\n${变更行}`,
+                instructions: `审查 [${key}] 中仅远端联络 NPC「${npc}」本轮变更的字段（${字段们}）里，是否有任一字段知晓了通话/传信未提及的现场画面/私下动作/玩家心思，或把「暗线账本」未公开内容抄进了会注入主 AI 的可见字段。\n变更明细:\n${变更行}`,
                 criteria: {
-                    true_description: '该 NPC 本轮变更的任一字段泄露了本轮正文或玩家输入中的事件/地点/状态/人物动向且正文未明确写出任何告知渠道或远端联络；或者泄露了暗线账本里未公开的内容（本应隐藏却写进了会注入主 AI 的字段）',
-                    false_description: '该 NPC 本轮所有变更都属于其自身独立生活流/作息推进/旧卡固有信息延续，或正文中明确写了他人转述/通讯告知/由该 NPC 自己发起的远端联络',
+                    true_description: '该 NPC 本轮任一可见字段知晓了通话/传信未提及的现场画面、私下动作或玩家未出口的心思；或把暗线账本未公开内容泄进了可见字段',
+                    false_description: '该 NPC 本轮变更均基于通话/传信明确告知内容、自身生活推进或旧卡延续',
                 },
             };
+        }
+        return {
+            type: 'noul',
+            instructions: `审查未在场幕后 NPC「${npc}」本轮变更的字段（${字段们}）里，是否有任一字段违反防全知原则（无合理渠道却知晓本轮正文或玩家输入中的现场事件），或把该 NPC 的暗线账本中未公开的内容抄进了会注入主 AI 的可见字段（心事/当前目标/人际关系/近期关键事件/异常痕迹/资源筹码等）。\n变更明细:\n${变更行}`,
+            criteria: {
+                true_description: '该 NPC 本轮变更的任一字段泄露了本轮正文或玩家输入中的事件/地点/状态/人物动向且正文未明确写出任何告知渠道或远端联络；或者泄露了暗线账本里未公开的内容（本应隐藏却写进了会注入主 AI 的字段）',
+                false_description: '该 NPC 本轮所有变更都属于其自身独立生活流/作息推进/旧卡固有信息延续，或正文中明确写了他人转述/通讯告知/由该 NPC 自己发起的远端联络',
+            },
+        };
     };
     const 造高冲击题 = (x: { 键: string; npc: string; 类型: string }) => ({
         type: 'noul',
@@ -579,9 +636,16 @@ export async function 执行后置防全知质检(params: {
     }
 
     const 耗时ms = Date.now() - 开始时刻;
-    if (命中.length === 0) console.info(`[彼方·决策模型] 防全知质检通过 (${使用密钥掩码}, ${耗时ms}ms)：审查 ${待审列表.length} 项变更(${按NPC.size} 人)，未发现越界`);
-    if (高冲击命中.length === 0) console.info(`[彼方·决策模型] 高冲击复核通过 (${使用密钥掩码}, ${耗时ms}ms)：复核 ${高冲击候选.length} 项`);
-    return { 审查数: 已审项数, 命中, ...(高冲击命中.length > 0 ? { 高冲击命中 } : {}), 使用密钥掩码, 耗时ms };
+    if (已审项数 > 0 && 命中.length === 0) console.info(`[彼方·决策模型] 防全知质检通过 (${使用密钥掩码}, ${耗时ms}ms)：审查 ${已审项数} 项变更(${按NPC.size} 人)，未发现越界`);
+    if (高冲击候选.length > 0 && 高冲击命中.length === 0) console.info(`[彼方·决策模型] 高冲击复核通过 (${使用密钥掩码}, ${耗时ms}ms)：复核 ${高冲击候选.length} 项`);
+    return {
+        审查数: 已审项数,
+        ...(高冲击候选.length > 0 ? { 高冲击复核数: 高冲击候选.length } : {}),
+        命中,
+        ...(高冲击命中.length > 0 ? { 高冲击命中 } : {}),
+        使用密钥掩码,
+        耗时ms,
+    };
 }
 
 export function 应用防全知质检结果(params: {
@@ -605,7 +669,12 @@ export function 应用防全知质检结果(params: {
         for (const hit of 质检结果.命中) {
             const newCard = newNpcMap?.[hit.npc];
             if (!newCard || typeof newCard !== 'object') continue;
-            const oldCard = oldNpcMap?.[hit.npc];
+            let oldCard = oldNpcMap?.[hit.npc];
+            if (!oldCard || typeof oldCard !== 'object') {
+                for (const alias of 拆别名(newCard['曾用名'])) {
+                    if (oldNpcMap?.[alias] && typeof oldNpcMap[alias] === 'object') { oldCard = oldNpcMap[alias]; break; }
+                }
+            }
             const oldVal = oldCard && typeof oldCard === 'object' ? oldCard[hit.field] : undefined;
             if (oldVal !== undefined && oldVal !== null && String(oldVal).trim() !== '') {
                 newCard[hit.field] = klona(oldVal);

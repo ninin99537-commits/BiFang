@@ -169,8 +169,8 @@
                       <option value="">（未记录阶段）</option>
                       <option v-for="阶段名 in 生理阶段选项" :key="阶段名" :value="阶段名">{{ 阶段名 }}</option>
                     </select>
-                    <input class="bf-input bf-input-sm" :value="生理明细" placeholder="Day 12/28 或 孕 16周+3天" aria-label="生理明细" @input="设生理明细(($event.target as HTMLInputElement).value)" />
-                    <span v-if="周期长度" class="bf-readonly" title="周期长度是彼方锁定值，不可手改">/{{ 周期长度 }}</span>
+                    <input class="bf-input bf-input-sm" :value="生理明细" :disabled="生理阶段 === '未至初潮'" placeholder="Day 12/28 或 孕 16周+3天" aria-label="生理明细" @input="设生理明细(($event.target as HTMLInputElement).value)" />
+                    <span v-if="显示周期长度" class="bf-readonly" title="周期长度是彼方锁定值，不可手改">/{{ 周期长度 }}</span>
                   </div>
                   <textarea v-else v-model="editDraft[field]" class="bf-textarea bf-textarea-sm" rows="3" :placeholder="字段控件表[field].placeholder" :aria-label="field"></textarea>
                   <p class="bf-field-hint">{{ 字段控件表[field].提示 }}</p>
@@ -215,13 +215,13 @@
         </template>
       </section>
 
-      <details v-if="!editingNpc && 时间轴条目.length > 0" class="bf-past-fold bf-timeline-fold">
+      <details v-if="!editingNpc && 可见时间轴条目.length > 0" class="bf-past-fold bf-timeline-fold">
         <summary>
-          <span class="bf-past-sum-left"><b>演变足迹</b><span class="bf-past-sum-count">{{ 时间轴条目.length }} 条 · 快照迁移 / 近期事件 / 往事</span></span>
+          <span class="bf-past-sum-left"><b>演变足迹</b><span class="bf-past-sum-count">{{ 可见时间轴条目.length }} 条 · {{ immersiveMode ? '快照迁移 / 近期事件（沉浸已隐藏往事）' : '快照迁移 / 近期事件 / 往事' }}</span></span>
           <span class="bf-past-sum-toggle"><span class="txt-open">展开查看</span><span class="txt-close">收起</span></span>
         </summary>
         <ul class="bf-footprint-list">
-          <li v-for="项 in 时间轴条目" :key="项.id" class="bf-footprint-item" :class="'is-' + 项.来源">
+          <li v-for="项 in 可见时间轴条目" :key="项.id" class="bf-footprint-item" :class="'is-' + 项.来源">
             <span class="bf-footprint-time">{{ 项.时间 }}</span>
             <span class="bf-chip bf-footprint-tag">{{ 项.标签 }}</span>
             <span class="bf-footprint-text">{{ 项.内容 }}</span>
@@ -249,7 +249,7 @@ import { 位置简写表 } from './位置简写';
 import { 是休眠, 死亡原因键, 死亡时间键, 主动交汇键, 已照面键 } from './卡字段';
 import { 计算年龄与生日 } from './出生日期';
 import { 渲染立场_面板, 立场档名们, 立场档键, 立场是负端档, 立场衰减起算天数 } from './立场规则';
-import { toastSuccess } from './toast';
+import { 写入酒馆输入框 } from './输入框写入';
 
 const {
   npcEntries, autoTrackEnabled, selectedNpc, selectedNpcCard, data, 头像色号,
@@ -300,11 +300,14 @@ const 状态芯片们 = computed(() => {
   return 列表;
 });
 
+const 显示周期长度 = computed(() => Boolean(周期长度.value) && !/^(?:孕期|哺乳期|未至初潮)/.test(生理阶段.value));
+const 可见时间轴条目 = computed(() => (immersiveMode.value ? 时间轴条目.value.filter(项 => 项.来源 !== '往事') : 时间轴条目.value));
+
 type 头部动作 = { key: string; cls: any; title?: string; disabled?: boolean; 文本: string; icon?: Component; weight?: string; onClick: () => void };
 const 头部动作们 = computed<头部动作[]>(() => {
   if (editingNpc.value) {
     return [
-      { key: 'save', cls: 'bf-btn bf-btn-sm bf-btn-primary', 文本: '保存', icon: PhCheck as Component, weight: 'bold', onClick: saveEditNpc },
+      { key: 'save', cls: 'bf-btn bf-btn-sm bf-btn-primary', disabled: updating.value, 文本: '保存', icon: PhCheck as Component, weight: 'bold', onClick: saveEditNpc },
       { key: 'cancel', cls: 'bf-btn bf-btn-sm', 文本: '取消', onClick: cancelEditNpc },
     ];
   }
@@ -322,7 +325,7 @@ const 头部动作们 = computed<头部动作[]>(() => {
     ...项,
     { key: 'love', cls: [静, { 'is-on': 是恋爱对象.value }], disabled: updating.value, title: 是恋爱对象.value ? '取消恋爱对象标记(此后不再折算恋爱事件)' : '标记为恋爱对象(此后每轮幕后更新折算恋爱事件)', icon: PhHeart as Component, weight: 是恋爱对象.value ? 'fill' : 'regular', 文本: 是恋爱对象.value ? '取消恋爱对象' : '标记恋爱对象', onClick: 切换恋爱对象 },
     { key: 'input', cls: 'bf-btn bf-btn-sm', disabled: updating.value, title: '把【引子】填进酒馆输入框', 文本: '写进输入框', onClick: 写进输入框 },
-    { key: 'edit', cls: 'bf-btn bf-btn-sm', icon: PhPencilSimple as Component, 文本: '编辑', onClick: startEditNpc },
+    { key: 'edit', cls: 'bf-btn bf-btn-sm', disabled: updating.value, icon: PhPencilSimple as Component, 文本: '编辑', onClick: startEditNpc },
   ];
 });
 
@@ -338,14 +341,7 @@ async function 写进输入框() {
       .sort((a, b) => a.剩 - b.剩)[0]?.内容
       || '（写点什么让她/他出现在下一幕…）';
   }
-  const 文本 = `【引子】${名}：${理由}`.replace(/\p{Cc}+/gu, ' ').trim();
-  const 安全 = 文本.replace(/\\/g, '\\\\').replace(/\|/g, '\\|').replace(/\{(?=\{)/g, '{ ').replace(/\}(?=\})/g, '} ');
-  const g = globalThis as Record<string, any>;
-  const slash: ((c: string) => Promise<unknown>) | undefined = g.triggerSlash ?? g.TavernHelper?.triggerSlash ?? g.parent?.TavernHelper?.triggerSlash;
-  try {
-    if (typeof slash === 'function') { await slash(`/setinput ${安全}`); toastSuccess('已写入输入框'); return; }
-  } catch { /* 回退剪贴板 */ }
-  try { if (navigator.clipboard?.writeText) { await navigator.clipboard.writeText(文本); toastSuccess('已复制到剪贴板'); } } catch { /* 静默 */ }
+  await 写入酒馆输入框(`【引子】${名}：${理由}`);
 }
 
 const 已故档案行 = computed(() => {

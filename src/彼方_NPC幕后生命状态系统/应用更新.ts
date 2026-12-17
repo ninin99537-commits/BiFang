@@ -70,6 +70,8 @@ function applyUpdate(data: 彼方数据, parsed: Record<string, any> | null, pla
     else if (storyTimeText) { console.warn(`[彼方] 本轮剧情时间无法解析("${storyTimeText}"), 已保留旧时间基准: ${String(data.剧情时间 ?? '')}`); storyTimeText = String(data.剧情时间 ?? ''); }
     else console.warn('[彼方] AI 输出缺少"剧情时间": 本轮跳过跨度补写(无时间基准), 生理周期推进沿用旧基准');
     const isTrackedNpc = (name: string) => newData.名单.includes(name) || !!newData.NPC[name], 同场集 = new Set(inSceneHint);
+    const hasTrackedAlias = (card: Record<string, any> | undefined, name: string) =>
+        拆曾用名(card?.['曾用名']).some(旧名 => 旧名 !== name && 旧名 !== playerName && isTrackedNpc(旧名));
     const skippedNewNpcs: string[] = [], updatedNames: string[] = [];
     const 旧卡表: Record<string, Record<string, any> | undefined> = {}, 未回票记录: Record<string, string[]> = {};
     const 立场汇总 = { 非恋爱人数: 0, 收到事件人数: 0, 变更人数: 0, 缺依据: 0, 非法: 0 };
@@ -127,7 +129,17 @@ function applyUpdate(data: 彼方数据, parsed: Record<string, any> | null, pla
         return 合并后;
     };
     const deceasedEntries = 归一已故NPC(parsed['已故NPC']);
-    const deceasedSet = new Set(deceasedEntries.map(e => e.名));
+    const deceasedSet = new Set<string>();
+    for (const entry of deceasedEntries) {
+        deceasedSet.add(entry.名);
+        const 目标名 = newData.NPC[entry.名]
+            ? entry.名
+            : Object.entries(newData.NPC).find(([, c]) => 拆曾用名(c?.['曾用名']).includes(entry.名))?.[0];
+        if (目标名) {
+            deceasedSet.add(目标名);
+            for (const alias of 拆曾用名(newData.NPC[目标名]?.['曾用名'])) deceasedSet.add(alias);
+        }
+    }
     // 阶段 1：主角剔除、autoTrack、防诈尸与改名迁移
     const 待合并列表: Array<{ name: string; oldName?: string; oldCard: Record<string, any> | undefined; card: Record<string, any>; isNew: boolean }> = [];
     for (const { 名: name, 卡: card } of 认出NPC(parsed)) {
@@ -136,7 +148,7 @@ function applyUpdate(data: 彼方数据, parsed: Record<string, any> | null, pla
             newData.名单 = newData.名单.filter((n: string) => n !== name);
             continue;
         }
-        if (!autoTrack && !isTrackedNpc(name)) { skippedNewNpcs.push(name); continue; }
+        if (!autoTrack && !isTrackedNpc(name) && !hasTrackedAlias(card, name)) { skippedNewNpcs.push(name); continue; }
         const 匹配已故别名 = !newData.NPC[name] ? 拆曾用名(card?.['曾用名']).find(旧名 => 旧名 !== name && 旧名 !== playerName && 是已故(newData.NPC[旧名])) : undefined;
         if (是已故(newData.NPC[name]) || 匹配已故别名) { console.info(`[彼方] NPC「${是已故(newData.NPC[name]) ? name : 匹配已故别名}」已故，忽略模型本轮返回的状态卡覆盖`); continue; }
         const resolved = resolveRenamedNpc(newData, name, card, playerName);
@@ -196,14 +208,17 @@ function applyUpdate(data: 彼方数据, parsed: Record<string, any> | null, pla
     }
     const deceasedNpcs: string[] = [];
     for (const entry of deceasedEntries) {
-        const card = newData.NPC[entry.名];
-        if (!card) continue;
+        const 匹配名 = newData.NPC[entry.名]
+            ? entry.名
+            : Object.entries(newData.NPC).find(([, c]) => 拆曾用名(c?.['曾用名']).includes(entry.名))?.[0];
+        const card = 匹配名 ? newData.NPC[匹配名] : undefined;
+        if (!card || !匹配名) continue;
         const wasDeceased = 是已故(card);
         card[已故键] = '是';
         card[死亡原因键] = entry.原因 || String(card[死亡原因键] ?? '').trim() || '';
         card[死亡时间键] = entry.时间 || String(card[死亡时间键] ?? '').trim() || newData.剧情时间 || data.剧情时间 || '';
         if (休眠键 in card) delete card[休眠键];
-        if (!wasDeceased) deceasedNpcs.push(entry.名);
+        if (!wasDeceased) deceasedNpcs.push(匹配名);
     }
     // 后置遍：本轮新变成「已完成 + 幕后」的事务，回写对方的「人际关系」
     const 回写记录: string[] = [];

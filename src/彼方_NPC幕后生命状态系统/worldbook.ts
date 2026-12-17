@@ -142,7 +142,7 @@ function 报放行锚不符(家: string): void {
 }
 function 关键词命中(text: string, key: unknown) {
     if (key instanceof RegExp) {
-        try { return key.test(text); } catch { return false; }
+        try { key.lastIndex = 0; return key.test(text); } catch { return false; }
     }
     const 词 = String(key ?? '').trim();
     return Boolean(词) && text.toLowerCase().includes(词.toLowerCase());
@@ -163,7 +163,7 @@ async function 内置激活(host: 世界书宿主, name: string, scanText: strin
 }
 
 function 条目身份(书名: string, entry: 世界书条目形状): string {
-    const 标签 = String(entry?.name ?? entry?.comment ?? entry?.key ?? '').trim();
+    const 标签 = String(entry?.name || entry?.comment || entry?.key || '').trim();
     return `${书名}｜${标签}`;
 }
 
@@ -344,7 +344,7 @@ function 条目命中NPC(entry: 世界书条目形状, 匹配词集: Set<string>
         }
         else if (key instanceof RegExp) {
             for (const aliasName of 精确别名) {
-                try { if (key.test(aliasName)) return true; } catch { /* 跳过损坏正则 */ }
+                try { key.lastIndex = 0; if (key.test(aliasName)) return true; } catch { /* 跳过损坏正则 */ }
             }
         }
     }

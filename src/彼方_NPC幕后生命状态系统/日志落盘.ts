@@ -143,7 +143,10 @@ function 楼层变动后校准日志(host: 日志宿主, 最新有效楼层: num
     const 楼层 = 有效楼层(份?.楼层);
     if (!份 || 楼层 === undefined) return false;
     let 最后楼层 = -1;
-    if (host.chat) { try { 最后楼层 = host.chat.lastMessageId(); } catch { 最后楼层 = -1; } }
+    if (host.chat) {
+        try { 最后楼层 = host.chat.lastMessageId(); } catch { return false; }
+        if (typeof 最后楼层 !== 'number' || !Number.isFinite(最后楼层) || 最后楼层 < 0) return false;
+    }
     const 楼层已删 = host.chat !== undefined && 楼层 > 最后楼层;
     const 快照已退 = !份.错误 && (最新有效楼层 < 0 || 楼层 > 最新有效楼层);
     if (!楼层已删 && !快照已退) return false;

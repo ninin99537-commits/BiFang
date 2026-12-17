@@ -23,7 +23,7 @@ export const 台账上限 = 8;
 export const 老化天数 = 7;
 const 已办摘要条数 = 3;
 const 编号正则 = /^T(\d+)$/;
-const 简写公历正则 = /(?<!\d)(\d{1,2})\s*[-/.月]\s*(\d{1,2})\s*日?(?!\d)/;
+const 简写公历正则 = /(?<!\d)(?:(1[0-2]|0?[1-9])\s*月\s*(3[01]|[12]\d|0?[1-9])\s*日|(1[0-2]|0?[1-9])\s*[-/.]\s*(3[01]|[12]\d|0?[1-9])(?!\s*(?:\d|公斤|千克|毫升|厘米|毫米|公里|小时|分钟|时辰|个月|天后|天内|周后|周内|年后|年内|斤|两|克|吨|升|尺|寸|丈|亩|%|％|倍|成|折|瓶|杯|碗|袋|箱|盒|件(?!事)|个(?!人))))(?!\d)/g;
 const 绝对日期正则 = /\d{1,4}\s*[-/.年月]\s*\d{1,2}(\s*[-/.月]\s*\d{1,2}\s*日?)?/;
 const 相对时间词表 = ['明天', '今晚', '明早', '后天', '改天', '过几天', '周末', '下周', '下次'];
 const 近似阈值 = 0.6;
@@ -115,8 +115,12 @@ function 内容公历日期(内容: string, 今天公历: string, 今公历序: 
     const 去农历 = 剥离农历片段(内容);
     const 全 = 读日期文本(去农历);
     if (全) return 全;
-    const m = 去农历.match(简写公历正则);
-    return m ? 简写公历日期(m[1], m[2], 今天公历, 今公历序) : '';
+    for (const m of 去农历.matchAll(简写公历正则)) {
+        const 月 = m[1] ?? m[3], 日 = m[2] ?? m[4];
+        const 候选 = 简写公历日期(月, 日, 今天公历, 今公历序);
+        if (候选 && 日序(候选) !== null) return 候选;
+    }
+    return '';
 }
 
 function 算约定与剩余(内容文本: string, 今天公历: string, 今公历序: number | null, 今天农历: ReturnType<typeof 读农历日期>): { 约定: string; 剩余天数: number | null } {
@@ -187,22 +191,25 @@ export function 缺绝对锚(内容: unknown): boolean {
     return 相对时间词表.some(词 => 文本.includes(词)) && !绝对日期正则.test(文本) && !读农历日期(文本);
 }
 
-function 归一一条(raw: unknown): 幕后事务 | null {
+function 解析条目(raw: unknown): { 事务: 幕后事务; 显式状态: 事务状态 | '' } | null {
     if (typeof raw === 'string') {
         const 内容 = raw.trim();
-        return !内容 || 是空意思(内容) ? null : { 编号: '', 时间: 读日期文本(剥离农历片段(raw)), 内容, 状态: '进行中' };
+        return !内容 || 是空意思(内容)
+            ? null
+            : { 事务: { 编号: '', 时间: 读日期文本(剥离农历片段(raw)), 内容, 状态: '进行中' }, 显式状态: '' };
     }
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
     const 源 = raw as Record<string, unknown>;
     const 内容 = String(源['内容'] ?? '').trim();
     const 编号 = 归一编号(源['编号']);
     if (!内容 && !编号) return null;
+    const 显式状态 = 合法状态(源['状态']);
     const 时间原文 = String(源['时间'] ?? '').trim();
     const 事务: 幕后事务 = {
         编号,
         时间: 时间原文 ? (读日期文本(剥离农历片段(时间原文)) || 时间原文) : '',
         内容,
-        状态: 合法状态(源['状态']) || '进行中',
+        状态: 显式状态 || '进行中',
     };
     const 结果 = String(源['结果'] ?? '').trim();
     if (结果) 事务.结果 = 结果;
@@ -212,7 +219,11 @@ function 归一一条(raw: unknown): 幕后事务 | null {
     if (依据) 事务.依据 = 依据;
     const 对方 = String(源['对方'] ?? '').replace(/\s+/g, ' ').trim();
     if (对方) 事务.对方 = 对方;
-    return 事务;
+    return { 事务, 显式状态 };
+}
+
+function 归一一条(raw: unknown): 幕后事务 | null {
+    return 解析条目(raw)?.事务 ?? null;
 }
 
 function 下一个编号数(台账: 幕后事务[]): number {
@@ -251,9 +262,10 @@ export function 读取台账(value: unknown): 幕后事务[] {
 }
 
 /** 规则 2/3 共用：仅收状态、结果与完成方式，冻结内容/时间/依据/对方 */
-function 应用状态更新(目标: 幕后事务, 候选: 幕后事务): boolean {
-    const 新状态 = 合法状态(候选.状态);
-    const 新结果 = 新状态 && 新状态 !== '进行中' ? 候选.结果 : '';
+function 应用状态更新(目标: 幕后事务, 候选: 幕后事务, 显式状态: 事务状态 | '' = 合法状态(候选.状态)): boolean {
+    const 新状态 = 合法状态(显式状态);
+    const 有效结果状态 = 新状态 || 目标.状态;
+    const 新结果 = 有效结果状态 !== '进行中' ? 候选.结果 : '';
     let 改了 = false;
     if (新状态 && 新状态 !== 目标.状态) {
         目标.状态 = 新状态;
@@ -294,11 +306,12 @@ export function 合并台账(旧台账: 幕后事务[], 本轮: unknown, 剧情�
     const 结果 = [...库];
     let 收到记录 = false;
     for (const 条目 of Array.isArray(本轮) ? 本轮 : [本轮]) {
-        const 候选 = 归一一条(条目);
-        if (!候选) continue;
+        const 解析 = 解析条目(条目);
+        if (!解析) continue;
+        const { 事务: 候选, 显式状态 } = 解析;
         const 命中 = 编号数字(候选.编号) === null ? undefined : 结果.find(事务 => 事务.编号 === 候选.编号);
         if (命中) {
-            收到记录 = 应用状态更新(命中, 候选) || 收到记录;
+            收到记录 = 应用状态更新(命中, 候选, 显式状态) || 收到记录;
             continue;
         }
         if (!候选.内容 || 是空意思(候选.内容)) continue;
@@ -384,6 +397,7 @@ export function 改一条事务(记录: unknown, 编号: string, 新状态: unkn
         const 新事务: 幕后事务 = { 编号: 事务.编号, 时间: 事务.时间, 内容: 事务.内容, 状态 };
         if (事务.依据) 新事务.依据 = 事务.依据;
         if (事务.对方) 新事务.对方 = 事务.对方;
+        if (状态 === '已完成' && 事务.完成方式) 新事务.完成方式 = 事务.完成方式;
         const 结果文本 = String(结果 ?? '').trim();
         if (状态 !== '进行中' && 结果文本) 新事务.结果 = 结果文本;
         return 新事务;
