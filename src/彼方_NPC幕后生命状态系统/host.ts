@@ -70,7 +70,7 @@ interface HostToast {
 
 interface HostScript {
     注册按钮(name: string): void;
-    监听按钮(name: string, listener: () => void): void;
+    监听按钮(name: string, listener: () => void): EventOnReturn | void;
 }
 
 interface HostAcu {
@@ -175,7 +175,7 @@ function createTavernHost(): Host {
         },
         script: {
             注册按钮: name => appendInexistentScriptButtons([{ name, visible: true }]),
-            监听按钮: (name, listener) => { eventOn(getButtonEvent(name) as any, listener as any); },
+            监听按钮: (name, listener) => eventOn(getButtonEvent(name) as any, listener as any),
         },
     };
 }
