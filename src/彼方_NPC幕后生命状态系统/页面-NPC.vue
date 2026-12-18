@@ -26,7 +26,7 @@
             <div class="bf-profile-name-row">
               <h2 class="bf-profile-name">{{ selectedNpc }}</h2>
               <span v-if="立场提示" class="bf-stand" :title="立场悬停">立场：{{ 立场提示.文本 }}</span>
-              <button v-if="selectedNpcCard['身份锚点'] && !editingNpc" class="bf-text-btn bf-lock-pill" :class="{ 'is-on': 锚点已锁 }" :disabled="updating" :aria-pressed="锚点已锁" :title="锚点已锁 ? '身份锚点已锁定: 幕后模型改不动它(你在编辑里照样能改)。点一下解锁' : '锁定身份锚点: 之后幕后模型不再改写它'" @click="切换锚点锁">
+              <button v-if="selectedNpcCard['身份锚点'] && !editingNpc && !immersiveMode" class="bf-text-btn bf-lock-pill" :class="{ 'is-on': 锚点已锁 }" :disabled="updating" :aria-pressed="锚点已锁" :title="锚点已锁 ? '身份锚点已锁定: 幕后模型改不动它(你在编辑里照样能改)。点一下解锁' : '锁定身份锚点: 之后幕后模型不再改写它'" @click="切换锚点锁">
                 <PhLock v-if="锚点已锁" :size="12" weight="fill" aria-hidden="true" /><PhLockOpen v-else :size="12" weight="regular" aria-hidden="true" />{{ 锚点已锁 ? '锚点已锁' : '锁锚点' }}
               </button>
               <span v-for="芯片 in 状态芯片们" :key="芯片.key" :class="芯片.cls" :title="芯片.title">{{ 芯片.文本 }}</span>
@@ -87,7 +87,7 @@
       </section>
 
       <section class="bf-ledger" aria-labelledby="bf-ledger-title">
-        <header class="bf-section-head"><h3 id="bf-ledger-title">未了之事</h3><span class="bf-block-aside">进行中 {{ 进行中数 }} / 上限 {{ 台账上限 }}</span></header>
+        <header class="bf-section-head"><h3 id="bf-ledger-title">未了之事</h3><span class="bf-block-aside">进行中 {{ 进行中数 }}<template v-if="!immersiveMode || editingNpc"> / 上限 {{ 台账上限 }}</template></span></header>
         <p v-if="台账条目.length === 0" class="bf-ledger-empty">账上还没有事情。</p>
         <p v-else-if="可见台账.length === 0" class="bf-ledger-empty">没有进行中的事。</p>
         <ul v-else class="bf-ledger-list">
@@ -129,7 +129,7 @@
           <div class="bf-scale bf-scale-stand" role="img" :aria-label="`对主角立场 ${立场提示.文本}`">
             <span v-for="(档, 序) in 立场档名们" :key="档" class="bf-scale-step" :class="{ 'is-now': 序 === 当前立场档序, 'is-neg': 序 === 当前立场档序 && 立场是负端档(档), 'is-past': 当前立场档序 >= 0 && 序 < 当前立场档序 }"><i></i><b>{{ 档 }}</b></span>
           </div>
-          <p class="bf-stand-sub">非恋爱人物单轴距离 · 超过 {{ 立场衰减起算天数 }} 天未互动会缓慢向「路人」回落{{ immersiveMode ? '。' : '，悬停可查看机械数值。' }}</p>
+          <p v-if="!immersiveMode" class="bf-stand-sub">非恋爱人物单轴距离 · 超过 {{ 立场衰减起算天数 }} 天未互动会缓慢向「路人」回落，悬停可查看机械数值。</p>
         </div>
       </section>
 
@@ -148,7 +148,7 @@
               <dt v-if="editingNpc || field !== '往事'" :title="字段说明表[field] || field">
                 <PhEyeSlash v-if="!editingNpc && field === '暗线账本'" :size="12" weight="regular" aria-hidden="true" /><span>{{ field }}</span>
                 <span v-if="!editingNpc && field === '暗线账本'" class="bf-chip bf-chip-secret">仅幕后可见 · 不注入主 AI</span>
-                <button v-if="!editingNpc && 可锁字段.includes(field)" type="button" class="bf-text-btn bf-lock-pill" :class="{ 'is-on': 字段已锁(field) }" :disabled="updating" :aria-pressed="字段已锁(field)" :title="字段已锁(field) ? `${field}已锁定: 幕后模型改不动它(你在编辑里照样能改)。点一下解锁` : `锁定${field}: 之后幕后模型不再改写它`" @click="切换锁(field)">
+                <button v-if="!editingNpc && !immersiveMode && 可锁字段.includes(field)" type="button" class="bf-text-btn bf-lock-pill" :class="{ 'is-on': 字段已锁(field) }" :disabled="updating" :aria-pressed="字段已锁(field)" :title="字段已锁(field) ? `${field}已锁定: 幕后模型改不动它(你在编辑里照样能改)。点一下解锁` : `锁定${field}: 之后幕后模型不再改写它`" @click="切换锁(field)">
                   <PhLock v-if="字段已锁(field)" :size="12" weight="fill" aria-hidden="true" /><PhLockOpen v-else :size="12" weight="regular" aria-hidden="true" />{{ 字段已锁(field) ? '已锁' : '锁' }}
                 </button>
               </dt>

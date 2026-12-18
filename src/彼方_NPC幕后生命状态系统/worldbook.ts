@@ -335,6 +335,87 @@ async function 读取世界书段(host: 世界书宿主, scanText: string, exclu
     return { 文本: lines.join('\n\n'), 条数: lines.length, 已发身份 };
 }
 
+/** 通道 2 物理隔离专用：仅读取绑定世界书中的蓝灯常驻条目与常驻名单条目，绝不接收也不扫描本轮正文 */
+async function 读取常驻世界书段(
+    host: 世界书宿主,
+    excludeNames: string[] = [],
+    alwaysIncludeNames: string[] = [],
+    共用环境?: 求值环境,
+): Promise<{ 文本: string; 条数: number; 已发身份: Set<string> }> {
+    const 环境 = 共用环境 ?? 彼方求值环境(host);
+    const excludes = 清理名单(excludeNames);
+    const isExcluded = (entry: 世界书条目形状) => 命中排除(entry, excludes);
+    const alwaysNames = 清理名单(alwaysIncludeNames);
+    const names = 收集世界书来源(host);
+    if (names.length === 0) {
+        return { 文本: '', 条数: 0, 已发身份: new Set<string>() };
+    }
+    const 放行的家 = ['烟火'] as const;
+    const acceptsEntry = (entry: 世界书条目形状): entry is 有正文条目 => Boolean(
+        entry
+        && entry.disable !== true
+        && entry.enabled !== false
+        && entry.content
+        && !是彼方条目_宽松(entry)
+        && !是别的插件条目(entry, 本家, 放行的家)
+        && !isExcluded(entry),
+    );
+
+    const alwaysEntries: 带书名条目[] = [];
+    const constantEntries: 带书名条目[] = [];
+    const 命名约定排除: string[] = [];
+    for (const name of new Set(names)) {
+        let entries: 世界书条目形状[];
+        try { entries = (await host.worldbook.entries(name)) || []; } catch { continue; }
+        for (const entry of entries) {
+            if (isExcluded(entry)) continue;
+            记命名约定排除(entry, 命名约定排除);
+            if (!acceptsEntry(entry)) continue;
+            const 命中常驻 = alwaysNames.length > 0 && 命中常驻名单(entry, alwaysNames);
+            const 是蓝灯 = 是常驻条目(entry);
+            if (!命中常驻 && !是蓝灯) continue;
+            if (是蓝灯) 检查放行锚(entry, 放行的家);
+            if (命中常驻) alwaysEntries.push({ entry, 书名: name });
+            else constantEntries.push({ entry, 书名: name });
+        }
+    }
+
+    const seenContent = new Set<string>();
+    const selected: 带书名条目[] = [];
+    for (const item of [...alwaysEntries, ...constantEntries]) {
+        const fp = 内容指纹(item.entry);
+        if (fp && seenContent.has(fp)) continue;
+        if (fp) seenContent.add(fp);
+        selected.push(item);
+    }
+
+    if (selected.length === 0) {
+        冲刷命名约定排除(命名约定排除);
+        return { 文本: '', 条数: 0, 已发身份: new Set<string>() };
+    }
+
+    const env = await 取EJS模板环境(环境);
+    const ctx = await 组装求值上下文('', 收集表格名(selected.map(a => a.entry.content)), 环境);
+    const loggedMissingTables = new Set<string>();
+    const lines: string[] = [];
+    const 已发身份 = new Set<string>();
+    for (const { entry, 书名 } of selected) {
+        const label = 条目标签(entry);
+        for (const table of 收集表格名([entry.content])) {
+            if (!ctx.sheets.some(s => s.name === table) && !loggedMissingTables.has(table)) {
+                loggedMissingTables.add(table);
+                console.warn(`[彼方] 世界书条目「${label}」引用了不存在的表: ${table}，请在世界书里改成正确的表名`);
+            }
+        }
+        const text = await 求值条目文本(entry.content, ctx, entry.content.includes('<%') ? env : null, label);
+        if (!text.trim()) continue;
+        lines.push(text);
+        已发身份.add(条目身份(书名, entry));
+    }
+    冲刷命名约定排除(命名约定排除);
+    return { 文本: lines.join('\n\n'), 条数: lines.length, 已发身份 };
+}
+
 function 条目命中NPC(entry: 世界书条目形状, 匹配词集: Set<string>, 精确别名: string[]): boolean {
     if (!entry || !是绿灯有键(entry)) return false;
     for (const key of entry.strategy?.keys ?? []) {
@@ -383,5 +464,5 @@ async function getPersonaTextForNpc(host: 世界书宿主, npcName: unknown, ali
     return lines.join('\n\n');
 }
 
-export { getActiveWorldbookText, getPersonaTextForNpc, resetWorldbookCaches, 创建本轮求值环境, 读取世界书段, 建世界书索引 };
+export { getActiveWorldbookText, getPersonaTextForNpc, resetWorldbookCaches, 创建本轮求值环境, 读取世界书段, 读取常驻世界书段, 建世界书索引 };
 export type { 世界书索引 };

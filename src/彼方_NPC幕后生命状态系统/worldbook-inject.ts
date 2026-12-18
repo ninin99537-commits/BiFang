@@ -1,5 +1,5 @@
 import type { Host } from './host';
-import { buildInjectionPrompt, 渲染冷档案正文, 渲染明细正文, 渲染明细表, 渲染明细头, 渲染明细尾, type 逐轮上下文 } from './prompts';
+import { buildInjectionPrompt, 提取场所痕迹条目, 渲染冷档案正文, 渲染明细正文, 渲染明细表, 渲染明细头, 渲染明细尾, type 逐轮上下文 } from './prompts';
 import { ACU_BLOCKED_KEYWORDS, BIFANG_HEAD_ENTRY_NAME, BIFANG_ROLE_KEY, BIFANG_TAIL_ENTRY_NAME, BIFANG_WORLDBOOK_ENTRY_NAME, isBifangEntry, sanitizeBifangEntryName, 取条目角色, 是概要条, 是明细头, 是明细头或尾, 是明细尾 } from './彼方条目';
 import { 世界书关键词们, 提及名字们 } from './提及';
 import { 名字出现, 最近回复, 正文过滤 } from './聊天取料';
@@ -12,10 +12,13 @@ import { 串行写世界书 } from '../共用/世界书锁';
 type 常驻角色 = '概要' | '头' | '尾';
 
 const 明细条名前缀 = '【彼方】NPC明细·';
+const 场所痕迹条名前缀 = '【彼方】场所痕迹·';
 const 防递归默认 = { prevent_incoming: true, prevent_outgoing: true, delay_until: null } as const;
 const 次级键默认 = { logic: 'not_any' as const, keys: [] as string[] };
 const 是明细条名 = (e: any): boolean => String(e?.name ?? '').startsWith(明细条名前缀);
-const 是彼方全部条目 = (e: any): boolean => isBifangEntry(e) || 是明细头或尾(e) || 是明细条名(e);
+const 是场所痕迹条名 = (e: any): boolean => String(e?.name ?? '').startsWith(场所痕迹条名前缀);
+const 是绿灯子条 = (e: any): boolean => 是明细条名(e) || 是场所痕迹条名(e);
+const 是彼方全部条目 = (e: any): boolean => isBifangEntry(e) || 是明细头或尾(e) || 是绿灯子条(e);
 const 符合常驻角色 = (e: any, 角色: 常驻角色): boolean =>
     角色 === '概要' ? 是概要条(e) : 角色 === '头' ? 是明细头(e) : 是明细尾(e);
 
@@ -300,17 +303,18 @@ async function syncNpcStatesWorldbook(host: Pick<Host, 'worldbook'> & { persona?
             }
         }
 
+        const 有场所痕迹 = 提取场所痕迹条目(npcEntries).length > 0;
         if (!明细表) {
             if (全部.some(是明细头或尾)) {
                 await host.worldbook.remove(wbName, 是明细头或尾);
                 改动了条目列表 = true;
             }
-            if (自动休眠条目.length === 0 && 全部.some(是明细条名)) {
-                await host.worldbook.remove(wbName, 是明细条名);
+            if (自动休眠条目.length === 0 && !有场所痕迹 && 全部.some(是绿灯子条)) {
+                await host.worldbook.remove(wbName, 是绿灯子条);
                 改动了条目列表 = true;
             }
         }
-        if (明细表 || 自动休眠条目.length > 0)
+        if (明细表 || 自动休眠条目.length > 0 || 有场所痕迹)
             await 同步明细条(host, wbName, npcEntries, 本轮上下文, 明细表, 自动休眠条目, 冷档案内容们, 改动了条目列表 ? undefined : 全部);
     });
 }
@@ -338,6 +342,15 @@ function 短哈希(文本: string): string {
     return h.toString(16).padStart(8, '0');
 }
 
+/** 场所痕迹绿灯条条目名（纯函数，含屏蔽词时剥词加短哈希） */
+function 场所痕迹条目名(场所: string): string {
+    const 候选 = `${场所痕迹条名前缀}${场所}`;
+    if (sanitizeBifangEntryName(候选) === 候选)
+        return 候选;
+    const 净化后 = 剥屏蔽词(场所);
+    return 净化后 ? `${场所痕迹条名前缀}${净化后}-${短哈希(场所)}` : `${场所痕迹条名前缀}${短哈希(场所)}`;
+}
+
 async function 同步明细条(
     host: Pick<Host, 'worldbook'>, wbName: string, 卡们: Array<[string, any]>, 上下文: 逐轮上下文,
     明细表: { 表头: string; 行们: string[] } | null, 自动休眠卡们: Array<[string, any]> = [], 冷档案内容们: string[] = [], 预读全部?: any[],
@@ -359,9 +372,19 @@ async function 同步明细条(
     const 明细们 = 明细表 ? 卡们.map(([名, 卡], i) => 建绿灯(名, 卡, 明细表.行们[i] ?? 渲染明细正文(名, 卡 ?? {}, 上下文), 基准序 + 1 + i, false)) : [];
     const 冷档案基准序 = 基准序 + 卡们.length + 2;
     const 冷档案们 = 自动休眠卡们.map(([名, 卡], i) => 建绿灯(名, 卡, 冷档案内容们[i] ?? 渲染冷档案正文(名, 卡 ?? {}, 上下文), 冷档案基准序 + i, true));
-    const 全部新建 = [...明细们, ...冷档案们];
+    const 场所痕迹列表 = 提取场所痕迹条目(卡们);
+    const 痕迹基准序 = 冷档案基准序 + 冷档案们.length + 1;
+    const 场所痕迹们 = 场所痕迹列表.map((项, i) => 构造条目(
+        场所痕迹条目名(项.场所),
+        项.正文,
+        'selective',
+        { type: 'at_depth' as const, role: 'system' as const, depth: 1, order: 痕迹基准序 + i },
+        { bifang: true, bifangRole: '明细', bifangName: 项.场所, bifangTracePlace: true },
+        项.关键词,
+    ));
+    const 全部新建 = [...明细们, ...冷档案们, ...场所痕迹们];
 
-    const 现明细 = 现有.filter(是明细条名);
+    const 现明细 = 现有.filter(是绿灯子条);
     const 目标按名 = 按名唯一索引(全部新建, 项 => 项.name);
     const 现按名 = 按名唯一索引(现明细, e => String(e?.name ?? ''));
     const 全部非孤儿 = 现明细.every(旧 => !('extra' in 旧) || (旧.extra?.bifang === true && 取条目角色(旧) === '明细'));
@@ -369,8 +392,9 @@ async function 同步明细条(
         const 逐项等价 = (旧: any, 新: (typeof 全部新建)[number]) =>
             旧.content === 新.content && 旧.enabled !== false && 旧.strategy?.type === 'selective'
             && 字符串数组等价(旧.strategy?.keys, 新.strategy.keys) && Number(旧.position?.order) === 新.position.order
+            && (!新.extra.bifangTracePlace || (旧.position?.type === 新.position.type && 旧.position?.role === 新.position.role && Number(旧.position?.depth) === 新.position.depth))
             && 防递归已齐(旧)
-            && 扩展标记已齐(旧, { bifang: true, bifangRole: '明细', bifangName: 新.extra.bifangName, bifangCold: Boolean(新.extra.bifangCold) });
+            && 扩展标记已齐(旧, { bifang: true, bifangRole: '明细', bifangName: 新.extra.bifangName, bifangCold: Boolean(新.extra.bifangCold), bifangTracePlace: Boolean(新.extra.bifangTracePlace) });
         // 按名 diff：同名改内容、多出来的删掉、新来的补建，其余条目原样不动
         const 待更新 = new Map<string, (typeof 全部新建)[number]>();
         const 待删除名 = new Set<string>();
@@ -392,6 +416,7 @@ async function 同步明细条(
                     return entry;
                 const 新扩展: Record<string, any> = { ...(entry.extra ?? {}), ...新.extra };
                 if (!新.extra.bifangCold) delete 新扩展.bifangCold;
+                if (!新.extra.bifangTracePlace) delete 新扩展.bifangTracePlace;
                 return {
                     ...entry,
                     name: 新.name,
@@ -405,7 +430,7 @@ async function 同步明细条(
                         keys_secondary: entry.strategy?.keys_secondary ?? { ...次级键默认, keys: [] },
                         scan_depth: entry.strategy?.scan_depth ?? 'same_as_global' as const,
                     },
-                    position: { ...(entry.position ?? 位置模板), order: 新.position.order },
+                    position: 新.extra.bifangTracePlace ? { ...新.position } : { ...(entry.position ?? 位置模板), order: 新.position.order },
                     recursion: { ...防递归默认 },
                     extra: 新扩展,
                 };
@@ -417,7 +442,7 @@ async function 同步明细条(
     }
 
     if (现明细.length > 0)
-        await host.worldbook.remove(wbName, 是明细条名);
+        await host.worldbook.remove(wbName, 是绿灯子条);
     if (全部新建.length > 0)
         await host.worldbook.create(wbName, 全部新建);
 }

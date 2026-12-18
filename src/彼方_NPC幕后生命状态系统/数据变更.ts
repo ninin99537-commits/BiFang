@@ -2,7 +2,7 @@
 import { klona } from 'klona';
 import type { Host } from './host';
 import { getSettings } from './settings';
-import { 全部生理键, 全部可编辑字段, 扩展编辑字段, 可锁字段, 已锁字段, 锁定键, 休眠键, 是休眠, 已故键, 死亡原因键, 死亡时间键, 是已故, 主动交汇键 } from './卡字段';
+import { 全部生理键, 全部可编辑字段, 扩展编辑字段, 可锁字段, 已锁字段, 锁定键, 休眠键, 是休眠, 已故键, 死亡原因键, 死亡时间键, 是已故, 主动交汇键, 交汇追踪键 } from './卡字段';
 import { 合并 } from './卡合并';
 import type { 空值语义 } from './卡合并';
 import { 清空全部, 提交下一份 } from './当前状态';
@@ -163,9 +163,10 @@ export function 切换字段锁(数据: 彼方数据, 名字: string, 字段: st
 
 export function 清除主动交汇(数据: 彼方数据, 名字: string, 环境: 变更环境): 变更返回 {
     return 更新单卡(数据, 名字, 环境, 卡 => {
-        if (!String(卡?.[主动交汇键] ?? '').trim()) return 未改动(数据, `${名字} 没有主动交汇记录`);
+        if (!String(卡?.[主动交汇键] ?? '').trim() && !卡?.[交汇追踪键]) return 未改动(数据, `${名字} 没有主动交汇记录`);
         const 新卡 = { ...卡 };
         delete 新卡[主动交汇键];
+        delete 新卡[交汇追踪键];
         return { 新卡, 说明: `已清除 ${名字} 的主动交汇` };
     });
 }

@@ -1,5 +1,5 @@
 // 彼方 · 卡合并：按 卡字段.ts 的合并方式把新值合入旧卡，并执行清理/判定钩子。
-import { CARD_FIELDS, 字段分组表, 废弃键, 改名字段, 合并方式表, 值形态表, 不进快照的键, 上限条数表, 条目校验表, 挤出归档字段, 待归档键, 待归档上限, 此前动向键, 动向时间键, 此前动向上限, 已锁字段, 补日期字段, 是恋爱对象, 是休眠, 允许AI清空字段, 主动交汇键, 事件结算键, 生理已检键, 生理空检键 } from './卡字段';
+import { CARD_FIELDS, 字段分组表, 废弃键, 改名字段, 合并方式表, 值形态表, 不进快照的键, 上限条数表, 条目校验表, 挤出归档字段, 待归档键, 待归档上限, 此前动向键, 动向时间键, 此前动向上限, 已锁字段, 补日期字段, 是恋爱对象, 是休眠, 允许AI清空字段, 主动交汇键, 交汇追踪键, 近况余波键, 读取交汇追踪, 事件结算键, 生理已检键, 生理空检键 } from './卡字段';
 import { 解析知情条目 } from './知情';
 import type { NpcStateCard } from './卡字段';
 import { RACE_SCALE_FIELDS, PHYSIO_FIELDS, normalizeRaceScale, 一致化生理 } from './生理规则';
@@ -327,6 +327,27 @@ function 按方式合(名: string, 旧值: unknown, 新值: unknown, 语境: 合
 const 缩动向时间 = (t: string): string => { const 段 = 切区间(t); return 段.length >= 2 && 读日期文本(段[0]) !== 读日期文本(段[段.length - 1]) ? 段[段.length - 1] : t; };
 const 缩旧动向条 = (条: string): string => 条.replace(/^\[([^\]@]+?)( @ [^\]]+)?\]/, (_, t, p = '') => `[${缩动向时间(t.trim())}${p}]`);
 
+const 余波最大长度 = 40;
+function 修剪近况余波(raw: string, 最大长度 = 余波最大长度): string {
+    const 文本 = String(raw ?? '').replace(/\s+/g, ' ').trim();
+    if (!文本) return '';
+    const 字们 = Array.from(文本);
+    if (字们.length <= 最大长度) return 文本;
+    const 截 = 字们.slice(0, 最大长度).join('');
+    const 断句位 = Math.max(截.lastIndexOf('。'), 截.lastIndexOf('！'), 截.lastIndexOf('？'), 截.lastIndexOf('；'), 截.lastIndexOf('，'), 截.lastIndexOf('、'));
+    if (断句位 >= 12) return 截.slice(0, 断句位).replace(/[，、；：,\s]+$/, '').trim();
+    return 截.replace(/[，、；：,\s]+$/, '').trim();
+}
+
+const 交汇放弃词 = /放弃|不再等|不等了|算了|作罢|罢了|自己处理|自行处理|先去处理|先自己|冷下来|打消念头|不联系|不再联系/;
+function 已体现放弃等待(卡: NpcStateCard): boolean {
+    const 文本 = ['当前在做', '心事', '当前目标', '接下来想做']
+        .map(k => String(卡?.[k] ?? '').trim())
+        .filter(Boolean)
+        .join(' ');
+    return Boolean(文本 && 交汇放弃词.test(文本));
+}
+
 function 维护此前动向(merged: NpcStateCard, 旧在做: string, 旧位置: string, 旧动向时间: string, 当前时间: string): void {
     const 新在做 = 非空串(merged['当前在做']), 新位置 = 非空串(merged['位置']);
     const 旧时 = 缩动向时间(旧动向时间), 今时 = 缩动向时间(当前时间);
@@ -445,8 +466,56 @@ export function 合并(
         }
     }
     if (typeof 新卡?.['曾用名'] === 'string' && 新卡['曾用名'].trim()) merged['曾用名'] = 新卡['曾用名'].trim();
+    const 旧追踪 = 读取交汇追踪(旧卡?.[交汇追踪键]);
+    const 新交汇 = typeof 新卡?.[主动交汇键] === 'string' ? 新卡[主动交汇键].trim() : '';
     delete merged[主动交汇键];
-    if (typeof 新卡?.[主动交汇键] === 'string' && 新卡[主动交汇键].trim()) merged[主动交汇键] = 新卡[主动交汇键].trim();
+    if (语境.本轮同场) {
+        delete merged[交汇追踪键];
+    } else if (新交汇) {
+        merged[主动交汇键] = 新交汇;
+        const 时刻 = 非空串(语境.剧情时间);
+        if (!旧追踪 || 旧追踪.阶段 === '已放弃') {
+            merged[交汇追踪键] = {
+                内容: 新交汇,
+                ...(时刻 ? { 发出时刻: 时刻 } : {}),
+                未回应轮次: 0,
+                阶段: '媒介送达',
+            };
+        } else {
+            const 新轮次 = 旧追踪.未回应轮次 + 1;
+            const 发出时刻 = 旧追踪.发出时刻 || 时刻;
+            merged[交汇追踪键] = {
+                内容: 新交汇,
+                ...(发出时刻 ? { 发出时刻 } : {}),
+                未回应轮次: 新轮次,
+                阶段: 新轮次 >= 1 ? '升级催促' : '媒介送达',
+            };
+        }
+    } else if (旧追踪) {
+        if (旧追踪.阶段 === '已放弃') {
+            delete merged[交汇追踪键];
+        } else {
+            const 新轮次 = 旧追踪.未回应轮次 + 1;
+            if (新轮次 >= 2) {
+                if (已体现放弃等待(merged)) delete merged[交汇追踪键];
+                else merged[交汇追踪键] = { ...旧追踪, 未回应轮次: 新轮次, 阶段: '已放弃' };
+            } else {
+                merged[交汇追踪键] = { ...旧追踪, 未回应轮次: 新轮次 };
+            }
+        }
+    }
+
+    if (typeof 新卡?.[近况余波键] === 'string') {
+        const 修剪后 = 修剪近况余波(新卡[近况余波键]);
+        if (修剪后) merged[近况余波键] = 修剪后;
+        else delete merged[近况余波键];
+    } else if (语境.本轮同场) {
+        delete merged[近况余波键];
+    } else if (typeof merged[近况余波键] === 'string') {
+        const 修剪旧 = 修剪近况余波(merged[近况余波键]);
+        if (修剪旧) merged[近况余波键] = 修剪旧;
+        else delete merged[近况余波键];
+    }
 
     if (生理关) {
         if (生理丢弃.length > 0) console.info(`[彼方] ${npc名} 生理监测已关闭: 本轮丢弃 ${生理丢弃.length} 个生理字段(数据仍在卡上, 重开开关继续)`);

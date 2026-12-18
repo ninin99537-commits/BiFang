@@ -79,9 +79,10 @@ async function handleMessageReceived(host: Host, message_id: number) {
     try { const msgs = host.chat.messages(message_id); latest = msgs[msgs.length - 1]; } catch { return; }
     if (!latest || latest.message_id <= 0 || latest.role !== 'assistant' || latest.is_hidden) return;
     const replyText = 正文过滤(settings.标签)(String(latest.message || '')).replace(/[\r\n\t]+/g, '').trim();
-    if (replyText.length < 500) {
-        console.warn(`[彼方] 最新正文回复过短(过滤后 ${replyText.length}字), 疑似被截断, 已跳过本次自动更新`);
-        useDebugStore().recordSkip(`最新回复过滤后仅 ${replyText.length} 字（不足 500 字闸），已跳过自动更新`, message_id);
+    const 最小字数 = settings.更新.自动更新最小字数 ?? 150;
+    if (最小字数 > 0 && replyText.length < 最小字数) {
+        console.warn(`[彼方] 最新正文回复过短(过滤后 ${replyText.length}字, 不足 ${最小字数} 字闸), 疑似被截断, 已跳过本次自动更新`);
+        useDebugStore().recordSkip(`最新回复过滤后仅 ${replyText.length} 字（不足 ${最小字数} 字闸），已跳过自动更新`, message_id);
         return;
     }
     const frequency = Math.max(1, settings.更新.更新频率);

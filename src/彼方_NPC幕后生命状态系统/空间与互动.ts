@@ -45,13 +45,56 @@ function 是在场角色(名: string, 卡: Record<string, any> | null | undefine
     return 拆别名(卡?.['曾用名']).some(别名 => 在场集.has(别名));
 }
 
-/** 按「场所」汇总未休眠、非已故、未在场的幕后 NPC 分组（仅保留 >=2 人）。 */
+/** 提取全部非休眠、非已故 NPC 的规范「场所」（过滤空值与长度 < 2，按出现顺序去重）。 */
+export function 提取已知场所表(npcMap: Record<string, any> | null | undefined): string[] {
+    if (!npcMap || typeof npcMap !== 'object') return [];
+    const 见过 = new Set<string>();
+    const 结果: string[] = [];
+    for (const 卡 of Object.values(npcMap)) {
+        if (!卡 || typeof 卡 !== 'object' || 是休眠(卡) || 是已故(卡)) continue;
+        const { 场所 } = 解析地点层级(卡['位置']);
+        if (!场所 || [...场所].length < 2 || 见过.has(场所)) continue;
+        见过.add(场所);
+        结果.push(场所);
+    }
+    return 结果;
+}
+
+/** 轻度场所归一：若单段场所名是某完整场所按「·」切分的末尾段（>=2字）且在当前涉及的完整场所中无多义冲突，则归入完整场所名。 */
+function 构造场所归一映射(场所列表: readonly string[]): Map<string, string> {
+    const 映射 = new Map<string, string>();
+    const 末尾归属 = new Map<string, Set<string>>();
+    for (const 原 of 场所列表) {
+        const 场所 = String(原 ?? '').trim();
+        if (!场所 || [...场所].length < 2) continue;
+        映射.set(场所, 场所);
+        const 段们 = 场所.split('·').map(s => s.trim()).filter(Boolean);
+        if (段们.length >= 2) {
+            const 末段 = 段们[段们.length - 1];
+            if ([...末段].length >= 2) {
+                const 集合 = 末尾归属.get(末段) ?? new Set<string>();
+                集合.add(场所);
+                末尾归属.set(末段, 集合);
+            }
+        }
+    }
+    for (const [末段, 完整集] of 末尾归属.entries()) {
+        if (完整集.size === 1 && 映射.has(末段)) {
+            const [完整名] = 完整集;
+            映射.set(末段, 完整名);
+        }
+    }
+    return 映射;
+}
+
+/** 按「场所」汇总未休眠、非已故、未在场的幕后 NPC 分组（仅保留 >=2 人，支持轻度场所归一）。 */
 export function 计算同地幕后分组(
     npcMap: Record<string, any> | null | undefined,
     inSceneHint: readonly string[],
 ): Array<{ 场所: string; 成员: string[] }> {
     if (!npcMap || typeof npcMap !== 'object') return [];
     const 在场集 = new Set((inSceneHint ?? []).map(s => String(s ?? '').trim()).filter(Boolean));
+    const 归一映射 = 构造场所归一映射(提取已知场所表(npcMap));
     const 分组 = new Map<string, string[]>();
 
     for (const [名, 卡] of Object.entries(npcMap)) {
@@ -59,9 +102,10 @@ export function 计算同地幕后分组(
         if (是休眠(卡) || 是已故(卡) || 是在场角色(名, 卡, 在场集)) continue;
         const { 场所 } = 解析地点层级(卡['位置']);
         if (!场所 || [...场所].length < 2) continue;
-        const 成员 = 分组.get(场所) ?? [];
+        const 规范场所 = 归一映射.get(场所) ?? 场所;
+        const 成员 = 分组.get(规范场所) ?? [];
         成员.push(名);
-        分组.set(场所, 成员);
+        分组.set(规范场所, 成员);
     }
 
     return [...分组.entries()]
@@ -112,6 +156,7 @@ export function 应用后台互动(
         return { 落盘数: 0, 摘要: [] };
     }
     const 在场集 = new Set((inSceneHint ?? []).map(s => String(s ?? '').trim()).filter(Boolean));
+    const 归一映射 = 构造场所归一映射(提取已知场所表(newData.NPC));
     let 落盘数 = 0;
     const 摘要: string[] = [];
 
@@ -133,7 +178,10 @@ export function 应用后台互动(
         }
         if (合法参与.length < 2) continue;
 
-        const 场所们 = 合法参与.map(名 => 解析地点层级(newData.NPC[名]?.['位置']).场所);
+        const 场所们 = 合法参与.map(名 => {
+            const 场所 = 解析地点层级(newData.NPC[名]?.['位置']).场所;
+            return 场所 ? (归一映射.get(场所) ?? 场所) : '';
+        });
         const 远程 = !场所们[0] || [...场所们[0]].length < 2 || 场所们.some(场所 => 场所 !== 场所们[0]);
         if (远程) {
             const 旧 = 旧卡表 ?? newData.NPC;

@@ -1,5 +1,6 @@
 import { 合并, 回写人际近况 } from './卡合并';
-import { 是休眠, 已故键, 死亡原因键, 死亡时间键, 休眠键, 是已故, 是恋爱对象, 已照面键, 生理已检键, 生理空检键, 核心变化时刻键 } from './卡字段';
+import { 是实质文本变化 } from './变更视图';
+import { 是休眠, 已故键, 死亡原因键, 死亡时间键, 休眠键, 是已故, 是恋爱对象, 已照面键, 生理已检键, 生理空检键, 核心变化时刻键, 目标变化时刻键 } from './卡字段';
 import { PHYSIO_FIELDS } from './生理规则';
 import { 新建立场诊断, 立场值键, 立场档键 } from './立场规则';
 import { 应用后台互动 } from './空间与互动';
@@ -59,7 +60,7 @@ function 归一已故NPC(raw: unknown): 已故条目[] {
     return [...按名.values()];
 }
 
-function applyUpdate(data: 彼方数据, parsed: Record<string, any> | null, playerName: string | null = null, autoTrack = true, 生理监测 = true, subPhysioParsed: Record<string, any> | null = null, inSceneHint: readonly string[] = [], 生理走副接口 = false, 本轮楼层?: number): 更新结果 {
+function applyUpdate(data: 彼方数据, parsed: Record<string, any> | null, playerName: string | null = null, autoTrack = true, 生理监测 = true, subPhysioParsed: Record<string, any> | null = null, inSceneHint: readonly string[] = [], 生理走副接口 = false, 本轮楼层?: number, 节流跳过名单?: ReadonlySet<string>): 更新结果 {
     const 本轮时刻 = Date.now();
     const newData: 彼方数据 = { ...data, 名单: [...data.名单], NPC: _.cloneDeep(data.NPC), 统计: { ...data.统计 } };
     const 摘要: 更新摘要 = { 更新: [], 移除: [], 已故: [], 跳过: [], 未回票: {} };
@@ -84,15 +85,27 @@ function applyUpdate(data: 彼方数据, parsed: Record<string, any> | null, pla
             || 拆曾用名(旧卡?.['曾用名']).some(n => 同场集.has(n))
             || 拆曾用名(新卡?.['曾用名']).some(n => 同场集.has(n));
         const 合并后 = 合并(旧卡, 新卡, { 剧情时间: storyTimeText, 写入: '增量', 空值: '跳过', 钩子: '全部', 生理关闭: !生理监测, 主角名: playerName ?? '', 立场诊断, 本轮同场, 本轮时刻, 本轮楼层, npc名: 名字 }, 诊断);
-        // 累计停滞追踪：核心三字段有实质变化才刷新时刻；老卡没有该键时从本轮开始计
+        // 累计停滞追踪：位置严格判异，当前在做/当前状态过滤同义改写；老卡没有该键时从本轮开始计
         const 旧变化时刻 = String(旧卡?.[核心变化时刻键] ?? '').trim();
-        const 核心有变 = !旧卡 || ['当前在做', '位置', '当前状态'].some(k =>
-            String(旧卡?.[k] ?? '').trim() !== String(合并后?.[k] ?? '').trim());
+        const 核心有变 = !旧卡
+            || String(旧卡?.['位置'] ?? '').trim() !== String(合并后?.['位置'] ?? '').trim()
+            || ['当前在做', '当前状态'].some(k => 是实质文本变化(旧卡?.[k], 合并后?.[k]));
         if (核心有变 || !旧变化时刻) {
             if (storyTimeText) 合并后[核心变化时刻键] = storyTimeText;
             else if (旧变化时刻) 合并后[核心变化时刻键] = 旧变化时刻;
         } else {
             合并后[核心变化时刻键] = 旧变化时刻;
+        }
+        // 目标/暗线变化时刻追踪：暗线严格判异，当前目标过滤同义改写；老卡缺少该键时从本轮开始计
+        const 旧目标时刻 = String(旧卡?.[目标变化时刻键] ?? '').trim();
+        const 目标有变 = !旧卡
+            || String(旧卡?.['暗线账本'] ?? '').trim() !== String(合并后?.['暗线账本'] ?? '').trim()
+            || 是实质文本变化(旧卡?.['当前目标'], 合并后?.['当前目标']);
+        if (目标有变 || !旧目标时刻) {
+            if (storyTimeText) 合并后[目标变化时刻键] = storyTimeText;
+            else if (旧目标时刻) 合并后[目标变化时刻键] = 旧目标时刻;
+        } else {
+            合并后[目标变化时刻键] = 旧目标时刻;
         }
         const 原已照面 = String(旧卡?.[已照面键] ?? '').trim();
         if (本轮同场 || 是恋爱对象(合并后) || ['相熟', '交好', '亲近'].includes(String(合并后[立场档键] ?? ''))) {
@@ -281,7 +294,7 @@ function applyUpdate(data: 彼方数据, parsed: Record<string, any> | null, pla
             }
         }
     }
-    const notUpdatedNpcs = newData.名单.filter((n: string) => !updatedNames.includes(n) && !deceasedNpcs.includes(n) && !是休眠(newData.NPC[n]) && !是已故(newData.NPC[n]));
+    const notUpdatedNpcs = newData.名单.filter((n: string) => !updatedNames.includes(n) && !deceasedNpcs.includes(n) && !是休眠(newData.NPC[n]) && !是已故(newData.NPC[n]) && !节流跳过名单?.has(n));
     if (notUpdatedNpcs.length > 0) console.warn(`[彼方] 以下已追踪NPC本次整卡未返回(状态保持旧值, 剧情已推进时可能漏更新): ${notUpdatedNpcs.join('、')}`);
     newData.统计.更新次数 = (newData.统计.更新次数 ?? 0) + 1;
     newData.统计.最后更新 = 本轮时刻;

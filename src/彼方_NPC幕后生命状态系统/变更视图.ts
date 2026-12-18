@@ -1,6 +1,6 @@
 // 彼方 · 变更视图（纯函数）：本轮 Diff 摘要 / 人物时间轴 / 此刻切片 / 主动交汇动态
 import type { 彼方数据 } from './快照';
-import { 主动交汇键, 是休眠, 是已故, 是恋爱对象 } from './卡字段';
+import { 主动交汇键, 交汇追踪键, 读取交汇追踪, 是休眠, 是已故, 是恋爱对象, type 交汇追踪阶段 } from './卡字段';
 import { 拆列表条目 } from './卡合并';
 import { 台账字段, 读取台账, 承诺紧迫度 } from './事务台账';
 import { 立场档键 } from './立场规则';
@@ -56,6 +56,8 @@ export interface 主动交汇动态项 {
     紧迫: boolean;
     隐秘?: boolean;
     来源?: '交汇' | '约定';
+    阶段?: 交汇追踪阶段;
+    未回应轮次?: number;
 }
 
 const 对比字段表 = [
@@ -66,6 +68,15 @@ const 对比字段表 = [
 ] as const;
 
 const 隐私字段集 = new Set<string>(['暗线账本', '知情']);
+const 防改写字段集 = new Set<string>(['当前在做', '当前状态', '接下来想做', '当前目标']);
+
+const 洗白文本 = (v: unknown): string =>
+    String(v ?? '').trim().replace(/[\s，,。.、；;：:！!？?（）()「」『』“”"''—\-·]+/g, '');
+
+/** 仅忽略空白与标点差异的精确比较（不做词袋模糊合并，绝不误吞反义/关键微改） */
+export function 是实质文本变化(旧值: unknown, 新值: unknown): boolean {
+    return 洗白文本(旧值) !== 洗白文本(新值);
+}
 
 function 孕期已确认(卡: Record<string, any> | null | undefined): boolean {
     const 知晓 = String(卡?.['怀孕知晓'] ?? '').trim();
@@ -169,7 +180,8 @@ export function 计算本轮变更摘要(
             }
             const 旧值 = 读对比字段文本(旧卡, 字段);
             const 新值 = 读对比字段文本(新卡, 字段);
-            if (旧值 !== 新值) {
+            const 有变 = 防改写字段集.has(字段) ? 是实质文本变化(旧值, 新值) : 旧值 !== 新值;
+            if (有变) {
                 变更项.push({
                     字段,
                     旧值: 旧值 || '（空）',
@@ -327,8 +339,24 @@ export function 提取主动交汇动态(data: 彼方数据 | null | undefined):
     for (const [名, 卡] of Object.entries(data?.NPC ?? {})) {
         if (!卡 || typeof 卡 !== 'object' || 是休眠(卡) || 是已故(卡)) continue;
         const 交汇 = String(卡[主动交汇键] ?? '').trim();
+        const 追踪 = 读取交汇追踪(卡[交汇追踪键]);
         if (交汇) {
-            结果.push({ 名, 理由: 交汇, 紧迫: true, 来源: '交汇' });
+            结果.push({
+                名,
+                理由: 交汇,
+                紧迫: true,
+                来源: '交汇',
+                ...(追踪 ? { 阶段: 追踪.阶段, 未回应轮次: 追踪.未回应轮次 } : {}),
+            });
+        } else if (追踪 && 追踪.阶段 !== '已放弃') {
+            结果.push({
+                名,
+                理由: 追踪.内容,
+                紧迫: true,
+                来源: '交汇',
+                阶段: 追踪.阶段,
+                未回应轮次: 追踪.未回应轮次,
+            });
         }
         for (const 事务 of 读取台账(卡[台账字段])) {
             if (事务.状态 !== '进行中') continue;
@@ -383,7 +411,7 @@ export function 构建此刻切片(
 
     for (const [名, 卡] of 活跃条目) {
         const 简地 = String(简写[名] ?? 卡['位置'] ?? '').trim();
-        const 首段 = 简地 ? 简地.split(/[·\-—/]/)[0].trim() : '';
+        const 首段 = 简地 ? 简地.split(/[·\-—/]/)[0].replace(/\s*[（(][^）)]*[）)]\s*$/g, '').trim() : '';
         const 地点 = 首段 || '未知位置';
         const 本轮有变化 = 本轮变化名集 !== undefined
             ? 本轮变化名集.has(名)

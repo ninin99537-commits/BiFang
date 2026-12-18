@@ -71,13 +71,33 @@
           <div class="bf-set-pairs">
             <div v-for="项 in 更新频次项" :key="项.id" class="bf-set-row"><label class="bf-form-label" :for="项.id">{{ 项.标签 }}</label><input :id="项.id" v-model.number="settings[项.组][项.键]" class="bf-input bf-set-num" type="number" :min="项.min" :max="项.max" /></div>
           </div>
-          <p class="bf-hint">每 N 条回复更新一次；更新时读取最近 N 条 AI 回复。</p>
+          <p class="bf-hint">每 N 条回复更新一次；更新时读取最近 N 条 AI 回复；自动更新最小字数：低于该字数的 AI 回复跳过自动更新；0 = 不限制，默认 150。</p>
         </div>
 
         <template v-for="项 in 更新中开关" :key="项.键">
           <label class="bf-switch-row"><span class="bf-switch-copy"><b>{{ 项.标题 }}</b><span>{{ 项.说明 }}</span></span><input :checked="读值(项.组, 项.键)" type="checkbox" class="bf-switch" @change="写值(项.组, 项.键, ($event.target as HTMLInputElement).checked)" /></label>
           <p v-if="项.提示" class="bf-hint">{{ 项.提示 }}</p>
         </template>
+
+        <div class="bf-set-row">
+          <span id="bf-set-autonomy-label" class="bf-form-label">幕后自主度</span>
+          <div class="bf-seg" role="group" aria-labelledby="bf-set-autonomy-label">
+            <button v-for="档 in 幕后自主度表" :key="档" type="button" class="bf-seg-btn" :class="{ active: settings.更新.幕后自主度 === 档 }" :aria-pressed="settings.更新.幕后自主度 === 档" @click="settings.更新.幕后自主度 = 档">{{ 档 }}</button>
+          </div>
+        </div>
+        <p class="bf-hint">静水=守序温和生活流；活水=允许个人尺度不可逆小决定与结账；野生=允许危机失控与提前摊牌。</p>
+
+        <div v-if="settings.更新.双通道隔离" class="bf-setting-sub">
+          <div class="bf-set-row">
+            <label class="bf-form-label" for="bf-set-offscreen-preset">幕后通道预设（通道 2）</label>
+            <select id="bf-set-offscreen-preset" v-model="settings.更新.幕后通道预设" class="bf-select">
+              <option value="">（跟随主接口）</option>
+              <option v-for="name in presetNames" :key="name" :value="name">{{ name }}（{{ settings.接口预设[name]?.模型 || '未填模型' }}）</option>
+              <option v-if="settings.更新.幕后通道预设 && !presetNames.includes(settings.更新.幕后通道预设)" :value="settings.更新.幕后通道预设">{{ settings.更新.幕后通道预设 }}（预设已删除，将回退主接口）</option>
+            </select>
+          </div>
+          <p class="bf-hint">可选：为纯幕后推演（通道 2）单独指定上方 01 已保存的独立预设——既可配更强模型拉高幕后活人感（通道 2 低频触发更省额度），也可配轻量模型省开销；留空则与主接口共用同一模型。</p>
+        </div>
 
         <label class="bf-switch-row"><span class="bf-switch-copy"><b>女性 NPC 生理监测</b><span>维护周期、受孕与结算字段，随状态卡一同注入</span></span><input v-model="settings.更新.生理监测" type="checkbox" class="bf-switch" /></label>
         <div class="bf-set-note"><p class="bf-hint">关掉只是暂停，数据留在卡上；要彻底清掉这些字段才点右边。</p><button class="bf-text-btn bf-text-btn-danger" type="button" @click="确认清空生理数据">清空生理数据</button></div>
@@ -267,7 +287,7 @@ const {
   selectedSubPreset, applySubApiPreset,
   showDecisionKey, testingDecision, testDecisionConnection, 防全知处置表,
   presetName, presetNames, selectedPreset, saveApiPreset, loadApiPreset, deleteApiPreset,
-  worldbookAlwaysDraft, worldbookExcludeDraft, tagDraft, 世界书写入目标表, 提示条模式列表,
+  worldbookAlwaysDraft, worldbookExcludeDraft, tagDraft, 世界书写入目标表, 提示条模式列表, 幕后自主度表,
   导出数据, 导入数据, 导入文本, 清空生理数据,
 } = use设置面板();
 const 决策密钥数 = computed(() => 解析决策密钥池(settings.value.决策?.密钥).length);
@@ -297,8 +317,10 @@ const 更新顶开关: 开关项[] = [
 const 更新频次项: 数字项[] = [
   { id: 'bf-update-freq', 标签: '更新频率', 组: '更新', 键: '更新频率', min: 1 },
   { id: 'bf-update-read', 标签: '读取回复数', 组: '更新', 键: '读取最近回复数', min: 1, max: 20 },
+  { id: 'bf-update-min-chars', 标签: '自动更新最小字数', 组: '更新', 键: '自动更新最小字数', min: 0, max: 5000 },
 ];
 const 更新中开关: 开关项[] = [
+  { 组: '更新', 键: '双通道隔离', 标题: '双通道物理隔离（在场速算 + 幕后隔绝正文）', 说明: '开启后未出场角色物理不可见本轮正文与玩家输入，天然防全知且短跨度自动节流省额度；关闭则回退单通道' },
   { 组: '更新', 键: '自动建档', 标题: '正文新角色自动建档', 说明: '只追踪剧情中有持续作用的人物', 提示: '关闭后只更新已追踪的人物；手动加到名单里的名字仍会建档。' },
   { 组: '更新', 键: '追踪当前角色', 标题: '追踪当前角色卡角色', 说明: '仅群聊时角色卡名才是角色', 提示: '角色写在世界书里时保持关闭。' },
 ];

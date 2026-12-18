@@ -46,6 +46,8 @@
       <ul class="bf-meet-list">
         <li v-for="(项, 序) in 主动交汇动态" :key="'meet-' + 项.名 + '-' + 序" class="bf-meet-item" :class="{ 'is-urgent': 项.紧迫 }">
           <button type="button" class="bf-text-btn bf-meet-who" @click="openNpc(项.名)">{{ 项.名 }}</button>
+          <span v-if="项.阶段 === '升级催促'" class="bf-tag bf-meet-stage is-escalated">升级催促</span>
+          <span v-else-if="项.阶段 === '媒介送达' && (项.未回应轮次 ?? 0) > 0" class="bf-tag bf-meet-stage">待回应</span>
           <span class="bf-meet-reason" :title="项.理由">{{ 项.理由 }}</span>
           <button type="button" class="bf-text-btn bf-meet-fill" @click="写进输入框(项)">写进输入框</button>
           <button v-if="项.来源 === '交汇'" type="button" class="bf-text-btn bf-meet-clear" :disabled="updating" title="清除该人物的主动交汇标记" @click="清除交汇(项.名)">清除</button>
@@ -53,7 +55,7 @@
       </ul>
     </section>
 
-    <dl class="bf-summary bf-dash-summary">
+    <dl v-if="!immersiveMode" class="bf-summary bf-dash-summary">
       <div><dt>人物</dt><dd>{{ npcList.length }}</dd></div>
       <div>
         <dt>有档案</dt>
@@ -66,7 +68,7 @@
       <div><dt>幕后更新</dt><dd>{{ stats.更新次数 }}<small>次</small></dd></div>
     </dl>
 
-    <details v-if="体检.总数 > 0" class="bf-health-bar">
+    <details v-if="!immersiveMode && 体检.总数 > 0" class="bf-health-bar">
       <summary class="bf-health-head">
         <span class="bf-health-title">卡片体检</span>
         <span class="bf-health-badges">
@@ -261,7 +263,8 @@ const {
   apiReady, worldbookTarget, goSettings, manualUpdate,
 } = use仪表盘面板();
 
-const 视图模式 = ref<'list' | 'slice'>('list');
+const 视图模式 = ref<'list' | 'slice'>(immersiveMode.value ? 'slice' : 'list');
+watch(immersiveMode, 开 => { if (开) 视图模式.value = 'slice'; });
 const GUIDE_COLLAPSED_KEY = 'bifang_guide_collapsed';
 const 读引导收起 = (): boolean => {
   try { return typeof localStorage !== 'undefined' && localStorage.getItem(GUIDE_COLLAPSED_KEY) === '1'; }

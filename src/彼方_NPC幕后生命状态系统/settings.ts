@@ -13,6 +13,8 @@ const 世界书写入目标表 = ['关闭', '角色卡主世界书', '聊天世�
 type 世界书写入目标 = (typeof 世界书写入目标表)[number];
 const 防全知处置表 = ['自动回退', '仅告警'] as const;
 type 防全知处置 = (typeof 防全知处置表)[number];
+const 幕后自主度表 = ['静水', '活水', '野生'] as const;
+type 幕后自主度 = (typeof 幕后自主度表)[number];
 const SETTINGS_KEY = '彼方_settings';
 
 const isObj = (v: unknown): v is Record<string, any> => Boolean(v && typeof v === 'object' && !Array.isArray(v));
@@ -56,11 +58,15 @@ const Settings = z.object({
     副接口: SubApiConfigSchema,
     更新: z.object({
         自动更新: z.boolean().default(true), 自动建档: z.boolean().default(true),
+        双通道隔离: z.boolean().default(true),
+        幕后通道预设: z.string().default(''),
+        幕后自主度: z.enum(幕后自主度表).default('活水'),
+        自动更新最小字数: clampInt(150, 0, 5000),
         更新频率: clampInt(1, 1), 读取最近回复数: clampInt(3, 1, 20),
         追踪当前角色: z.boolean().default(false),
         世界书写入: z.preprocess(
             v => (typeof v === 'boolean' ? (v ? '角色卡主世界书' : '关闭') : v),
-            z.enum(世界书写入目标表).default('关闭'),
+            z.enum(世界书写入目标表).default('聊天世界书'),
         ),
         生理监测: z.boolean().default(false), 生理走副接口: z.boolean().default(false),
         注入世界书: z.boolean().default(true),
@@ -306,6 +312,16 @@ function isPhysioSubApiActive(settings: any): boolean {
     return Boolean(settings?.更新?.生理监测 && settings?.更新?.生理走副接口 && String(settings?.副接口?.地址 ?? '').trim() && String(settings?.副接口?.模型 ?? '').trim());
 }
 
+/** 通道 2（纯幕后）可选独立预设：从已保存的「接口预设」里解析；留空/预设缺失/未填地址或模型时回退主接口 */
+function 解析幕后通道接口(settings: any): { 预设名: string; 接口: Record<string, any> } | null {
+    const 预设名 = String(settings?.更新?.幕后通道预设 ?? '').trim();
+    if (!预设名) return null;
+    const 预设 = settings?.接口预设?.[预设名];
+    if (!isObj(预设)) return null;
+    if (!String(预设.地址 ?? '').trim() || !String(预设.模型 ?? '').trim()) return null;
+    return { 预设名, 接口: 预设 };
+}
+
 function isDecisionApiActive(settings: any): boolean {
     const cfg = settings?.决策;
     if (!cfg || cfg.启用 !== true) return false;
@@ -316,5 +332,5 @@ function isDecisionApiActive(settings: any): boolean {
     return true;
 }
 
-export { Settings, getSettings, invalidateReadCache, isPhysioSubApiActive, isDecisionApiActive, useSettingsStore, 世界书写入目标表, 提示条模式列表, 防全知处置表 };
-export type { 设置宿主, 世界书写入目标, 防全知处置 };
+export { Settings, getSettings, invalidateReadCache, isPhysioSubApiActive, isDecisionApiActive, 解析幕后通道接口, useSettingsStore, 世界书写入目标表, 提示条模式列表, 防全知处置表, 幕后自主度表 };
+export type { 设置宿主, 世界书写入目标, 防全知处置, 幕后自主度 };
