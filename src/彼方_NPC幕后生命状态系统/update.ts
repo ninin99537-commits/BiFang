@@ -15,7 +15,7 @@ import { 收集本轮输入, 计算停滞提醒, 应触发幕后通道, 提取�
 import { buildOffscreenMessages } from './prompts';
 import { parseStoryTimeRange, 剧情跨度 } from './剧情时间';
 import { 区间末, 读日期文本, 日序 } from './剧情日期';
-import { 卡已跨天, 是否触发归档 } from './卡视图';
+import { 卡已跨天, 是否触发归档, 状态基准时刻 } from './卡视图';
 import { 待核对事务 } from './事务台账';
 import { 计算同地幕后分组, 计算远程传信候选 } from './空间与互动';
 import { 请求生理副模型 } from './生理副模型';
@@ -129,11 +129,15 @@ function 准备幕后通道任务(params: {
     const { data, offData, activeOffscreenNames, targetStoryTime, force, 幕后自主度 } = params;
     const targetEndTime = 区间末(targetStoryTime) || targetStoryTime;
     const ch2Span = 剧情跨度(data.剧情时间, targetEndTime);
-    const ch2极短 = Boolean(ch2Span && ch2Span.小时 >= 0 && ch2Span.小时 <= 0.5);
+    const 任一已超半小时 = activeOffscreenNames.some(n => {
+        const 个人 = 剧情跨度(状态基准时刻(data.NPC[n]), targetEndTime);
+        return Boolean(个人 && 个人.小时 > 0.5);
+    });
+    const ch2极短 = Boolean(ch2Span && ch2Span.小时 >= 0 && ch2Span.小时 <= 0.5 && !任一已超半小时);
     const 停滞提醒 = 计算停滞提醒(data, activeOffscreenNames, targetEndTime, [], [], offData.快照序列);
     const 久未更新: { 名: string; 跨度: string }[] = [];
     for (const name of activeOffscreenNames) {
-        const 个人 = 剧情跨度(data.NPC[name]?.['最后剧情时刻'], targetEndTime);
+        const 个人 = 剧情跨度(状态基准时刻(data.NPC[name]), targetEndTime);
         if (!个人 || 个人.档 === '短' || (ch2Span && 个人.小时 - ch2Span.小时 < 6)) continue;
         久未更新.push({ 名: name, 跨度: 个人.文本 });
     }
@@ -153,11 +157,12 @@ function 准备幕后通道任务(params: {
         const 卡 = data.NPC[n];
         return Boolean(卡 && !是恋爱对象(卡) && (!String(卡[立场值键] ?? '').trim() || String(卡[立场待重判键] ?? '').trim() === '是'));
     });
+    const 停滞集 = new Set(停滞提醒.map(x => x.名));
     const activeNpcSubMap: Record<string, any> = {};
     for (const n of activeOffscreenNames) {
         if (data.NPC[n]) activeNpcSubMap[n] = data.NPC[n];
     }
-    const 同地幕后分组 = 计算同地幕后分组(activeNpcSubMap, []);
+    const 同地幕后分组 = 计算同地幕后分组(activeNpcSubMap, [...停滞集]);
     const 远程传信候选 = 计算远程传信候选(activeNpcSubMap, []);
     const 待回应交汇 = 提取待回应交汇(data.NPC, activeOffscreenNames);
     const 强制结账 = 计算强制结账(data.NPC, activeOffscreenNames, targetEndTime, 幕后自主度, [], Math.random, offData.快照序列);

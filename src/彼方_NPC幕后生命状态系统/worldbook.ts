@@ -416,12 +416,46 @@ async function 读取常驻世界书段(
     return { 文本: lines.join('\n\n'), 条数: lines.length, 已发身份 };
 }
 
+const 复合人名段正则 = /[^\s·・\-—\u3000，,、；;：:（）()【】[\]「」]+(?:[·・][^\s·・\-—\u3000，,、；;：:（）()【】[\]「」]+)+/g;
+const 英文复合名正则 = /[A-Za-z]{2,}(?: [A-Za-z]{2,})+/g;
+const 是复合人名 = (s: string) => /[·・]/.test(s) || /^[A-Za-z]{2,}(?: [A-Za-z]{2,})+$/.test(s);
+const 拆人名段 = (s: string) => s.split(/[·・\-— \u3000]/).map(x => x.trim().toLowerCase()).filter(x => x.length >= 2);
+
+/** 条目自身是否显式声明了另一个复合人名（含同一段但全名非本人），用于阻止 布莱克·豪厄尔 → 麦克斯·布莱克 串台 */
+function 条目声明他名(entry: 世界书条目形状, 命中段们: string[], 精确复合别名: string[]): boolean {
+    if (精确复合别名.length === 0 || 命中段们.length === 0) return false;
+    const 候选 = new Set<string>();
+    for (const key of entry.strategy?.keys ?? []) {
+        if (typeof key !== 'string') continue;
+        const k = key.trim();
+        if (是复合人名(k)) 候选.add(k.toLowerCase());
+    }
+    const 条目名 = String(entry.name ?? '');
+    for (const m of 条目名.match(复合人名段正则) ?? []) 候选.add(m.toLowerCase());
+    for (const m of 条目名.match(英文复合名正则) ?? []) 候选.add(m.toLowerCase());
+    if (候选.size === 0) return false;
+    // 若条目声明的复合名里包含本人复合全名（如“托尼·斯塔克”或“托尼·斯塔克人设”），明确属于本人
+    for (const 复合 of 候选) {
+        if (精确复合别名.some(本人 => 复合.includes(本人))) return false;
+    }
+    return [...候选].some(复合 => {
+        const 段集 = new Set(拆人名段(复合));
+        return 命中段们.some(段 => 段集.has(段));
+    });
+}
+
 function 条目命中NPC(entry: 世界书条目形状, 匹配词集: Set<string>, 精确别名: string[]): boolean {
     if (!entry || !是绿灯有键(entry)) return false;
+    const 精确低 = 精确别名.map(s => s.toLowerCase());
+    const 精确集 = new Set(精确低);
+    const 精确复合 = 精确别名.filter(是复合人名).map(s => s.toLowerCase());
+    const 段命中: string[] = [];
     for (const key of entry.strategy?.keys ?? []) {
         if (typeof key === 'string') {
-            const trimmedKey = key.trim();
-            if (trimmedKey && 匹配词集.has(trimmedKey.toLowerCase())) return true;
+            const trimmedKey = key.trim().toLowerCase();
+            if (!trimmedKey) continue;
+            if (精确集.has(trimmedKey)) return true;
+            if (匹配词集.has(trimmedKey)) 段命中.push(trimmedKey);
         }
         else if (key instanceof RegExp) {
             for (const aliasName of 精确别名) {
@@ -429,7 +463,7 @@ function 条目命中NPC(entry: 世界书条目形状, 匹配词集: Set<string>
             }
         }
     }
-    return false;
+    return 段命中.length > 0 && !条目声明他名(entry, 段命中, 精确复合);
 }
 
 /** 路径二：按 NPC 名字从预建索引收集专属绿灯条目，供人设参考注入 */

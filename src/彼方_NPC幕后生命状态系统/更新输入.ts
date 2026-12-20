@@ -15,7 +15,7 @@ import { 生成近期轨迹, 轨迹上限 } from './轨迹';
 import { 是实质文本变化 } from './变更视图';
 import { toastWarning } from './toast';
 import { 确保周期长度, PHYSIO_FIELDS } from './生理规则';
-import { 卡视图, 播种回写, 是否触发归档 } from './卡视图';
+import { 卡视图, 播种回写, 是否触发归档, 状态基准时刻 } from './卡视图';
 import { 待核对事务 } from './事务台账';
 import { 计算同地幕后分组, 计算远程传信候选, 提取已知场所表 } from './空间与互动';
 import { 计算规模 } from './规模';
@@ -440,7 +440,7 @@ export async function 收集本轮输入(参数: 取料参数) {
             ...(!settings.更新.生理监测 ? { 完全隐藏生理: true } : 生理走副接口 ? { 隐藏生理: true } : {}),
         });
     }
-    const 同地幕后分组 = 计算同地幕后分组(data.NPC ?? {}, inSceneHint);
+    const 同地幕后分组 = 计算同地幕后分组(data.NPC ?? {}, [...inSceneHint, ...停滞集]);
 
     if (settings.更新.注入世界书 && tracked.length > 0) {
         const 索引 = 共享世界书索引 ?? await 建世界书索引(host, 排除列表);
@@ -454,7 +454,7 @@ export async function 收集本轮输入(参数: 取料参数) {
 
     const 久未更新: { 名: string; 跨度: string }[] = [];
     for (const name of Object.keys(currentCards)) {
-        const 个人 = 剧情跨度(data.NPC[name]?.['最后剧情时刻'], 跨度基准时刻);
+        const 个人 = 剧情跨度(状态基准时刻(data.NPC[name]), 跨度基准时刻);
         if (!个人 || 个人.档 === '短' || (spanResult && 个人.小时 - spanResult.小时 < 6)) continue;
         久未更新.push({ 名: name, 跨度: 个人.文本 });
     }

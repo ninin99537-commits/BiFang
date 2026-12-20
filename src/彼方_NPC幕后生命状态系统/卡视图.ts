@@ -1,5 +1,5 @@
 // 彼方 · 卡视图：将入库卡投影为发给模型的视图（纯函数），以及显式副作用层「播种回写」。
-import { 不发模型的键, 废弃键, 字段分组表, 是恋爱对象, 待归档键, 待归档攒批门槛 } from './卡字段';
+import { 不发模型的键, 废弃键, 字段分组表, 是恋爱对象, 待归档键, 待归档攒批门槛, 核心变化时刻键 } from './卡字段';
 import { 立场档键, 立场档名们, 立场待重判键, 渲染立场 } from './立场规则';
 import { extractPregnancyWeek, PREGNANCY_KNOWN_CONFIRMED, PREGNANCY_KNOWN_SUSPECT } from './生理规则';
 import { 读取台账 } from './事务台账';
@@ -35,6 +35,13 @@ export function 是否触发归档(待归档值: unknown, 剧情时间 = ''): bo
     });
 }
 
+/** 角色当前核心状态（位置/当前在做/当前状态）实际停驻的剧情时刻；未记核心变化时刻的老卡回退「最后剧情时刻」 */
+export function 状态基准时刻(卡: 卡 | null | undefined): string {
+    if (!卡 || typeof 卡 !== 'object') return '';
+    const 核心 = 区间末(String(卡[核心变化时刻键] ?? '').trim());
+    return 核心 || String(卡['最后剧情时刻'] ?? '').trim();
+}
+
 export function 卡已跨天(卡: 卡 | null | undefined, 剧情时间 = ''): boolean {
     if (!卡 || typeof 卡 !== 'object') return false;
     const 今天 = 读日期文本(区间末(剧情时间));
@@ -55,6 +62,9 @@ export function 卡视图(卡: 卡, 选项: 卡视图选项 = {}): 卡 {
         for (const 键 of 字段分组表['恋爱'] ?? [])
             delete 出[键];
     }
+
+    const 状态时刻 = 状态基准时刻(卡);
+    if (状态时刻) 出['最后剧情时刻'] = 状态时刻;
 
     const 视图时间 = 选项.剧情时间 ?? '';
     if (出[待归档键] !== undefined && !是否触发归档(出[待归档键], 视图时间))
