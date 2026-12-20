@@ -132,8 +132,7 @@
 
 <script setup lang="ts">
 import { 应显示更新弹条 } from '../共用/更新弹条判定';
-import { 解析名单 } from '../共用/世界书排除';
-import { 规范标签规则项 } from '../共用/楼层标签过滤';
+import { use名单草稿, 规范标签名单 } from '../共用/名单草稿';
 import { storeToRefs } from 'pinia';
 import type { Ref } from 'vue';
 import { PhArrowsClockwise, PhEye, PhEyeSlash, PhMoon, PhSun, PhX } from '@phosphor-icons/vue';
@@ -470,17 +469,6 @@ function 头像色号(name?: string | null): number {
   return (hash % 8) + 1;
 }
 
-const 同名单 = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((v, i) => v === b[i]);
-const 规范标签名单 = (列表: readonly string[]) => 列表.map(规范标签规则项).filter(Boolean);
-function use名单草稿(get: () => string[] | undefined, set: (v: string[]) => void, 规范 = (xs: readonly string[]) => [...xs]) {
-  const draft = ref((get() || []).join('\n'));
-  watch(draft, value => set(规范(解析名单(String(value ?? '')))));
-  watch(get, list => {
-    const 规范列表 = Array.isArray(list) ? 规范(list) : [];
-    if (!同名单(规范(解析名单(draft.value)), 规范列表)) draft.value = 规范列表.join('\n');
-  }, { deep: true });
-  return draft;
-}
 const tagDraft = use名单草稿(() => settings.value.标签.列表, v => (settings.value.标签.列表 = v), 规范标签名单);
 const worldbookExcludeDraft = use名单草稿(() => settings.value.更新.注入世界书排除, v => (settings.value.更新.注入世界书排除 = v));
 const worldbookAlwaysDraft = use名单草稿(() => settings.value.更新.常驻世界书条目, v => (settings.value.更新.常驻世界书条目 = v));
