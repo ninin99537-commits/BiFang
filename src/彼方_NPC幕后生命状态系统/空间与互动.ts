@@ -14,7 +14,8 @@ export function 解析地点层级(位置: unknown): { 场所: string; 细处: s
     const 原文 = String(位置 ?? '').trim();
     if (!原文) return { 场所: '', 细处: '' };
 
-    const 主分隔段 = 原文.split(/\s*[·・/—－\-｜|]\s*/).map(s => s.trim()).filter(Boolean);
+    // 不切分字母/数字内部的连字符（如 B-106 教室门牌），仅切分显式层级分隔符或非编号连字符
+    const 主分隔段 = 原文.split(/(?:\s*[·・/—－｜|]\s*|\s+-\s+|(?<![A-Za-z0-9])-(?![A-Za-z0-9]))/).map(s => s.trim()).filter(Boolean);
     if (主分隔段.length >= 2) {
         return {
             场所: 主分隔段.slice(0, -1).join('·'),
@@ -178,11 +179,15 @@ export function 应用后台互动(
         }
         if (合法参与.length < 2) continue;
 
-        const 场所们 = 合法参与.map(名 => {
-            const 场所 = 解析地点层级(newData.NPC[名]?.['位置']).场所;
-            return 场所 ? (归一映射.get(场所) ?? 场所) : '';
-        });
-        const 远程 = !场所们[0] || [...场所们[0]].length < 2 || 场所们.some(场所 => 场所 !== 场所们[0]);
+        const 同地于 = (表: Record<string, any> | undefined): boolean => {
+            if (!表) return false;
+            const 场所们 = 合法参与.map(名 => {
+                const 场所 = 解析地点层级(表[名]?.['位置']).场所;
+                return 场所 ? (归一映射.get(场所) ?? 场所) : '';
+            });
+            return Boolean(场所们[0]) && [...场所们[0]].length >= 2 && 场所们.every(场所 => 场所 === 场所们[0]);
+        };
+        const 远程 = !同地于(newData.NPC) && !同地于(旧卡表);
         if (远程) {
             const 旧 = 旧卡表 ?? newData.NPC;
             const 有据 = 合法参与.every((甲, i) => 合法参与.slice(i + 1).every(乙 => 关系里有(旧[甲], 乙) || 关系里有(旧[乙], 甲)));
