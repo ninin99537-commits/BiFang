@@ -261,7 +261,7 @@ Step5 跨度自检（按用户消息跨度档位；【久未更新】按各自�
 }
 const SYSTEM_PROMPT_BODY_HEAD = (physioEnabled = false, input?: 更新提示词入参) => SYSTEM_PROMPT_HEAD + SYSTEM_PROMPT_BODY(physioEnabled, input);
 type 卡集合时间参考 = { currentCards?: Record<string, any>; storyTimeHint?: string; currentStoryTime?: string };
-type 催更入参 = 卡集合时间参考 & { 立场待开局名单?: string[]; 本轮唤醒名单?: string[] };
+type 催更入参 = 卡集合时间参考 & { 立场待开局名单?: string[]; 本轮唤醒名单?: string[]; 纯幕后?: boolean };
 function 有待归档(input?: 卡集合时间参考): boolean {
     if (!input?.currentCards) return true;
     const 参考时间 = input.storyTimeHint || input.currentStoryTime || '';
@@ -298,8 +298,11 @@ function 本轮催更段(input: 催更入参): string {
     if (立场待开局.length > 0)
         行们.push(`- 立场开局(以下非恋爱 NPC 尚未初始化立场, 本轮必须报一次「开局」事件): ${立场待开局.join('、')}`);
     const 本轮唤醒 = Array.isArray(input.本轮唤醒名单) ? input.本轮唤醒名单.filter(Boolean) : [];
-    if (本轮唤醒.length > 0)
-        行们.push(`- 休眠唤醒校准(以下 NPC 刚从沉寂休眠唤醒, 旧卡停留在休眠前: ① 若【最新回复】已写出其新去向/位置/衣着/近况且与旧卡不符, 一律以正文为准覆盖旧卡, 不得被旧状态拉回; ② 若正文只是顺口提及、其并未出场, 请按其「最后剧情时刻」至今的跨度自然补演这段期间的生活流转并刷新当前在做/接下来想做, 不得继续停在休眠前): ${本轮唤醒.join('、')}`);
+    if (本轮唤醒.length > 0) {
+        行们.push(input.纯幕后
+            ? `- 休眠唤醒校准(以下 NPC 刚由幕后事件从沉寂休眠唤醒, 旧卡停留在休眠前: 请按其「最后剧情时刻」至今的跨度与当前暗线/关联动态自然补演这段期间的生活流转并刷新位置/当前在做/接下来想做, 不得继续停在休眠前): ${本轮唤醒.join('、')}`
+            : `- 休眠唤醒校准(以下 NPC 刚从沉寂休眠唤醒, 旧卡停留在休眠前: ① 若【最新回复】已写出其新去向/位置/衣着/近况且与旧卡不符, 一律以正文为准覆盖旧卡, 不得被旧状态拉回; ② 若正文只是顺口提及、其并未出场, 请按其「最后剧情时刻」至今的跨度自然补演这段期间的生活流转并刷新当前在做/接下来想做, 不得继续停在休眠前): ${本轮唤醒.join('、')}`);
+    }
     const 参考时间 = input.storyTimeHint || input.currentStoryTime || '';
     const 今天 = 读日期文本(区间末(参考时间));
     const 待归档项: string[] = [];
@@ -320,7 +323,7 @@ function 本轮催更段(input: 催更入参): string {
     if (待归档项.length > 0)
         行们.push(`- 往事归档(以下 NPC 卡上有「待归档事件」, 本轮请按「对象：」增量并入「往事」并保留跨日日期, 琐事直接舍弃): ${待归档项.join('、')}`);
     if (跨日项.length > 0)
-        行们.push(`- 跨日核对(以下 NPC 上次更新在前一天或更早, 请对照当前日期扫一眼其「当前目标 / 心事 / 暗线账本 / 人际关系 / 接下来想做」, 已跨天或过时的相对时间表述与旧计划同步改写, 仍成立则不动): ${跨日项.join('、')}`);
+        行们.push(`- 跨日核对(以下 NPC 上次更新在前一天或更早, 请对照当前日期扫一眼其「当前目标 / 心事 / 暗线账本 / 异常痕迹 / 人际关系 / 接下来想做」, 已跨天或过时的相对时间表述、旧计划与无持续物证的瞬时异常痕迹同步改写或返 "" 清除, 仍成立则不动): ${跨日项.join('、')}`);
     if (缺档项.length > 0)
         行们.push(`- 建档补全(以下 NPC 缺少「建档必填」字段，本轮请按输出契约补齐缺失字段，已填的不要重抄): ${缺档项.join('、')}`);
     if (暗线到期项.length > 0)
@@ -463,6 +466,7 @@ export interface 幕后通道入参 {
     远程传信候选?: Array<{ 甲: string; 乙: string }>;
     已知场所表?: string[];
     立场待开局名单?: string[];
+    本轮唤醒名单?: string[];
     playerName?: string;
     playerDescription?: string;
     自定义段?: 用户段[];
@@ -676,7 +680,7 @@ ${JSON.stringify(input.currentCards)}${台账账况(input.currentCards, input.st
 
 const 公私分流口径 = '凡注入主 AI 的公开字段（身份锚点 / 资源/筹码 / 人际关系 / 衣物/随身物 / 当前目标 / 心事 / 近期关键事件）一律只写当前时间线下表面可见或已公开的内容；卧底身份、未暴露的能力/血脉/同伙、未出场私藏物件与秘密谋划一律只写进「暗线账本」（不注入主 AI），直到正文实际揭露后再转入公开字段。';
 const 称呼译名口径 = '建档键名与卡片引用一律以正文实际出现的称呼为准，不同译名/化名写进「曾用名」；引用主角时必须逐字原样使用【主角信息】中的名字，严禁擅自音译或改写。';
-const 场所痕迹口径 = '`[场所] 迹象` 仅用于留在物理环境中的持久物证或当地口风（角色离开后他人到场仍可见），方括号写具体场所名；随人走的身手、神态或习惯严禁加 `[场所]` 前缀，无明确破绽即留空，过时返 `""`。';
+const 场所痕迹口径 = '`[场所] 迹象` 仅用于留在物理环境中的持久物证或当地口风（角色离开后他人到场仍可见），方括号写具体场所名；随人走的身手、神态或习惯严禁加 `[场所]` 前缀；跨日后无持续物证或人事后续的瞬时动作/神态痕迹须显式返 `""` 清除，无明确破绽即留空。';
 const 衣物随身物口径 = '只写此刻穿戴与随身携带的具体物件，不记场景临时摆件或已丢失/没收旧物；换场景或跨夜后若旧卡含过时临时物件须更新清除。';
 
 function buildOnSceneMessages(input: 更新提示词入参 & { 已知场所表?: string[]; 涉正文名单?: string[] }): 提示词形状 {
@@ -884,6 +888,8 @@ function buildOffscreenMessages(input: 幕后通道入参): 提示词形状 {
         storyTimeHint: input.targetStoryTime,
         currentStoryTime: input.currentStoryTime,
         立场待开局名单: input.立场待开局名单,
+        本轮唤醒名单: input.本轮唤醒名单,
+        纯幕后: true,
     });
     块们.push(
         `【纯幕后 NPC 现有状态卡】（"人设参考"只读勿返回；"未完成事项/近期关键事件/往事/身份锚点"中的具体名词不可泛化）：\n${JSON.stringify(input.offscreenCards)}${台账账况(input.offscreenCards, 参考时间)}${催更}${轨迹段(input.offscreenTrace, true)}\n\n请输出上述纯幕后 NPC 的状态更新 JSON（顶层只包含名单内 NPC 名字及可选 \`后台互动\` / \`暗线行动\`，禁止输出 \`剧情时间\`、\`已故NPC\` 或新建角色）。`,

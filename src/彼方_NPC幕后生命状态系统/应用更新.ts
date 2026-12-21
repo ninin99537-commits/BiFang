@@ -29,7 +29,7 @@ function resolveRenamedNpc(newData: 彼方数据, name: string, card: Record<str
     return { name, oldCard: newData.NPC[name], oldName: undefined as string | undefined };
 }
 
-export type 更新摘要 = { 更新: string[]; 移除: string[]; 已故: string[]; 跳过: string[]; 未回票: Record<string, string[]>; };
+export type 更新摘要 = { 更新: string[]; 移除: string[]; 已故: string[]; 跳过: string[]; 未回票: Record<string, string[]>; 唤醒?: string[]; };
 export type 更新结果 = { 数据: 彼方数据; 摘要: 更新摘要 };
 type 已故条目 = { 名: string; 原因: string; 时间: string };
 
@@ -259,7 +259,8 @@ function applyUpdate(data: 彼方数据, parsed: Record<string, any> | null, pla
         }
     }
     if (回写记录.length > 0) console.info(`[彼方] 幕后完成回写「人际关系」: ${回写记录.join('、')}`);
-    应用后台互动(newData, parsed['后台互动'], storyTimeText, inSceneHint, data.NPC);
+    const 互动结果 = 应用后台互动(newData, parsed['后台互动'], storyTimeText, inSceneHint, data.NPC, 本轮楼层);
+    const 互动唤醒集 = new Set(互动结果.唤醒);
     // ⚠ 零截断纪律：条目**不按字符数砍**（砍半句 = 意思变了，下一轮「暗线行动簿·历史」再喂回模型就是错的）。
     //   长度是提示词里的写作目标（每条 ≤100 字），代码只做 trim / 去空 / 精确去重 / 留末 12 条。
     const 新行动 = Array.isArray(parsed['暗线行动']) ? parsed['暗线行动'].map((s: unknown) => String(s ?? '').trim()).filter(Boolean) : [];
@@ -294,11 +295,11 @@ function applyUpdate(data: 彼方数据, parsed: Record<string, any> | null, pla
             }
         }
     }
-    const notUpdatedNpcs = newData.名单.filter((n: string) => !updatedNames.includes(n) && !deceasedNpcs.includes(n) && !是休眠(newData.NPC[n]) && !是已故(newData.NPC[n]) && !节流跳过名单?.has(n));
+    const notUpdatedNpcs = newData.名单.filter((n: string) => !updatedNames.includes(n) && !deceasedNpcs.includes(n) && !是休眠(newData.NPC[n]) && !是已故(newData.NPC[n]) && !节流跳过名单?.has(n) && !互动唤醒集.has(n));
     if (notUpdatedNpcs.length > 0) console.warn(`[彼方] 以下已追踪NPC本次整卡未返回(状态保持旧值, 剧情已推进时可能漏更新): ${notUpdatedNpcs.join('、')}`);
     newData.统计.更新次数 = (newData.统计.更新次数 ?? 0) + 1;
     newData.统计.最后更新 = 本轮时刻;
-    return { 数据: newData, 摘要: { 更新: updatedNames, 移除: [], 已故: deceasedNpcs, 跳过: skippedNewNpcs, 未回票: 未回票记录 } };
+    return { 数据: newData, 摘要: { 更新: updatedNames, 移除: [], 已故: deceasedNpcs, 跳过: skippedNewNpcs, 未回票: 未回票记录, ...(互动结果.唤醒.length > 0 ? { 唤醒: 互动结果.唤醒 } : {}) } };
 }
 
 export { applyUpdate, maskBaseUrl };

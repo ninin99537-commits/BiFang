@@ -5,6 +5,7 @@ import { 别名们, 世界书关键词们 } from './提及';
 import type { Host } from './host';
 import { 取EJS模板环境, 组装求值上下文, 收集表格名, 求值条目文本, 重置求值缓存, type 求值环境 } from '../共用/条目求值';
 import { 命中排除, 条目标签, 排除说明, 是别的插件条目, 是某家的条目, 烟火世界动向锚 } from '../共用/世界书排除';
+import { 关键词命中, 次级键通过 } from '../共用/世界书匹配';
 
 const 本家 = '彼方';
 
@@ -140,42 +141,6 @@ function 报放行锚不符(家: string): void {
         + `或重建${家}的常驻条目(删掉那一条让它下次推进时重写); `
         + `两边的锚必须一致, 当前期望 "${锚}"`);
 }
-function 解析正则字面量(raw: string): RegExp | null {
-    const m = raw.match(/^\/([\s\S]+)\/([dgimsuvy]*)$/);
-    if (!m) return null;
-    try {
-        return new RegExp(m[1], m[2].replace(/g/g, ''));
-    } catch {
-        return null;
-    }
-}
-function 关键词命中(text: string, key: unknown) {
-    if (key instanceof RegExp) {
-        try { key.lastIndex = 0; return key.test(text); } catch { return false; }
-    }
-    const 词 = String(key ?? '').trim();
-    if (!词) return false;
-    const 正则 = 解析正则字面量(词);
-    if (正则) {
-        try { return 正则.test(text); } catch { return false; }
-    }
-    return text.toLowerCase().includes(词.toLowerCase());
-}
-
-/** 校验酒馆世界书原生次级键（and_any / and_all / not_any / not_all）；无次级键直接放行 */
-function 次级键通过(entry: 世界书条目形状, scanText: string): boolean {
-    const sec = entry?.strategy?.keys_secondary;
-    const keys = Array.isArray(sec?.keys)
-        ? sec.keys.filter(k => (k instanceof RegExp) || String(k ?? '').trim().length > 0)
-        : [];
-    if (keys.length === 0) return true;
-    const logic = String(sec?.logic ?? 'and_any').trim().toLowerCase();
-    if (logic === 'and_all') return keys.every(k => 关键词命中(scanText, k));
-    if (logic === 'not_any') return !keys.some(k => 关键词命中(scanText, k));
-    if (logic === 'not_all') return !keys.every(k => 关键词命中(scanText, k));
-    return keys.some(k => 关键词命中(scanText, k));
-}
-
 /** 兜底激活: 蓝灯常驻 + 绿灯关键词匹配（含次级键，跳过向量化条目） */
 async function 内置激活(host: 世界书宿主, name: string, scanText: string): Promise<世界书条目形状[]> {
     let entries: 世界书条目形状[];

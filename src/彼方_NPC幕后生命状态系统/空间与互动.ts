@@ -1,6 +1,7 @@
 // 彼方 · 地点层级解析、同地幕后分组与 NPC 间幕后横向互动落盘。
-import { 是休眠, 是已故 } from './卡字段';
+import { 休眠键, 是休眠, 是自动休眠, 是已故 } from './卡字段';
 import { 回写人际近况, 拆关系条目 } from './卡合并';
+import { 区间末, 读日期文本 } from './剧情日期';
 import type { 彼方数据 } from './快照';
 
 const 拆别名 = (raw: unknown): string[] =>
@@ -62,7 +63,7 @@ export function 提取已知场所表(npcMap: Record<string, any> | null | undef
 }
 
 /** 轻度场所归一：若单段场所名是某完整场所按「·」切分的末尾段（>=2字）且在当前涉及的完整场所中无多义冲突，则归入完整场所名。 */
-function 构造场所归一映射(场所列表: readonly string[]): Map<string, string> {
+export function 构造场所归一映射(场所列表: readonly string[]): Map<string, string> {
     const 映射 = new Map<string, string>();
     const 末尾归属 = new Map<string, Set<string>>();
     for (const 原 of 场所列表) {
@@ -145,21 +146,24 @@ export function 计算远程传信候选(
     return 对们;
 }
 
-/** 落盘顶层「后台互动」：双向回写人际关系 + 合规写入接收方知情。 */
+/** 落盘顶层「后台互动」：双向回写人际关系 + 合规写入接收方知情；若涉及自动休眠 NPC 则同步唤醒。 */
 export function 应用后台互动(
     newData: 彼方数据,
     rawInteractions: unknown,
     storyTimeText: string,
     inSceneHint: readonly string[],
     旧卡表?: Record<string, any>,
-): { 落盘数: number; 摘要: string[] } {
+    本轮楼层?: number,
+): { 落盘数: number; 摘要: string[]; 唤醒: string[] } {
     if (!Array.isArray(rawInteractions) || rawInteractions.length === 0) {
-        return { 落盘数: 0, 摘要: [] };
+        return { 落盘数: 0, 摘要: [], 唤醒: [] };
     }
     const 在场集 = new Set((inSceneHint ?? []).map(s => String(s ?? '').trim()).filter(Boolean));
     const 归一映射 = 构造场所归一映射(提取已知场所表(newData.NPC));
+    const 唤醒日 = 读日期文本(区间末(storyTimeText));
     let 落盘数 = 0;
     const 摘要: string[] = [];
+    const 唤醒集 = new Set<string>();
 
     for (const rawItem of rawInteractions) {
         if (!rawItem || typeof rawItem !== 'object' || Array.isArray(rawItem)) continue;
@@ -173,7 +177,8 @@ export function 应用后台互动(
             const 名 = String(rawName ?? '').trim();
             if (!名 || 参与集.has(名)) continue;
             const 卡 = newData.NPC?.[名];
-            if (!卡 || typeof 卡 !== 'object' || 是休眠(卡) || 是已故(卡) || 是在场角色(名, 卡, 在场集)) continue;
+            if (!卡 || typeof 卡 !== 'object' || 是已故(卡) || 是在场角色(名, 卡, 在场集)) continue;
+            if (是休眠(卡) && !是自动休眠(卡)) continue;
             参与集.add(名);
             合法参与.push(名);
         }
@@ -192,6 +197,15 @@ export function 应用后台互动(
             const 旧 = 旧卡表 ?? newData.NPC;
             const 有据 = 合法参与.every((甲, i) => 合法参与.slice(i + 1).every(乙 => 关系里有(旧[甲], 乙) || 关系里有(旧[乙], 甲)));
             if (!有据) { console.warn(`[彼方] 跨地后台互动缺少旧卡人际关系依据, 已忽略: ${合法参与.join('、')}`); continue; }
+        }
+
+        for (const 名 of 合法参与) {
+            const 卡 = newData.NPC[名];
+            if (!卡 || !是自动休眠(卡)) continue;
+            delete 卡[休眠键];
+            if (typeof 本轮楼层 === 'number' && Number.isFinite(本轮楼层)) 卡['最后提及楼层'] = 本轮楼层;
+            if (唤醒日) 卡['最后提及日期'] = 唤醒日;
+            唤醒集.add(名);
         }
 
         const 关系标签 = 远程 ? '跨地联络' : '同处幕后';
@@ -253,8 +267,12 @@ export function 应用后台互动(
         摘要.push(`${合法参与.join('、')}：${事件}`);
     }
 
+    const 唤醒 = [...唤醒集];
+    if (唤醒.length > 0) {
+        console.info(`[彼方] 幕后横向互动涉及自动休眠角色，已自动唤醒: ${唤醒.join('、')}`);
+    }
     if (落盘数 > 0) {
         console.info(`[彼方] 幕后横向互动落盘: ${落盘数} 条${storyTimeText ? `（${storyTimeText}）` : ''} — ${摘要.join('；')}`);
     }
-    return { 落盘数, 摘要 };
+    return { 落盘数, 摘要, 唤醒 };
 }

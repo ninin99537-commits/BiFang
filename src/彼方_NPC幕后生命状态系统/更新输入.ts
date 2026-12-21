@@ -17,10 +17,77 @@ import { toastWarning } from './toast';
 import { 确保周期长度, PHYSIO_FIELDS } from './生理规则';
 import { 卡视图, 播种回写, 是否触发归档, 状态基准时刻 } from './卡视图';
 import { 待核对事务 } from './事务台账';
-import { 计算同地幕后分组, 计算远程传信候选, 提取已知场所表 } from './空间与互动';
+import { 计算同地幕后分组, 计算远程传信候选, 提取已知场所表, 解析地点层级, 构造场所归一映射 } from './空间与互动';
 import { 计算规模 } from './规模';
-import { 格式化烟火保密切片, 读取烟火保密切片, type 烟火保密切片 } from './烟火联动';
+import { 格式化烟火保密切片, 读取烟火保密切片, 读取烟火点名自动休眠NPC, type 烟火保密切片 } from './烟火联动';
 import { 提及名字们, 单字名段们, 单字名疑似出现, 自动唤醒休眠NPC, 自动沉寂休眠NPC } from './提及';
+
+export const 域内换场最小个人小时 = 0.1;
+
+/**
+ * 同域换场检测（纯函数）：
+ * 当通道 1 已有角色在本轮迁离了某个「场所」，或在同一「场所」内发生细处切换且幕后角色个人已停驻 ≥6 分钟时，
+ * 返回停留在同一「场所」的纯幕后角色名单，用于打破短跨度节流、避免同地/同群幕后角色冻在上一场。
+ */
+export function 计算同域换场名单(
+    oldNpcMap: Record<string, any> | null | undefined,
+    ch1Parsed: Record<string, any> | null | undefined,
+    activeOffscreenNames: readonly string[],
+    targetStoryTime: string,
+): string[] {
+    if (!oldNpcMap || !ch1Parsed || typeof ch1Parsed !== 'object' || activeOffscreenNames.length === 0) return [];
+    const 非人物顶层键 = new Set(['剧情时间', '已故NPC', '后台互动', '暗线行动']);
+    const 幕后集 = new Set(activeOffscreenNames);
+    const 全部场所: string[] = [];
+    for (const 卡 of Object.values(oldNpcMap)) {
+        const { 场所 } = 解析地点层级((卡 as any)?.['位置']);
+        if (场所) 全部场所.push(场所);
+    }
+    for (const [键, 值] of Object.entries(ch1Parsed)) {
+        if (非人物顶层键.has(键) || !值 || typeof 值 !== 'object' || Array.isArray(值)) continue;
+        const { 场所 } = 解析地点层级((值 as any)['位置']);
+        if (场所) 全部场所.push(场所);
+    }
+    const 归一映射 = 构造场所归一映射(全部场所);
+    const 规范 = (场所: string) => (场所 ? (归一映射.get(场所) ?? 场所) : '');
+
+    const 大迁离场所集 = new Set<string>();
+    const 域内换场场所集 = new Set<string>();
+    for (const [名, 新卡] of Object.entries(ch1Parsed)) {
+        if (非人物顶层键.has(名) || 幕后集.has(名) || !新卡 || typeof 新卡 !== 'object' || Array.isArray(新卡)) continue;
+        const 旧卡 = oldNpcMap[名];
+        if (!旧卡 || typeof 旧卡 !== 'object') continue;
+        const 旧解 = 解析地点层级(旧卡['位置']);
+        const 新解 = 解析地点层级((新卡 as any)['位置']);
+        const 旧场所 = 规范(旧解.场所);
+        const 新场所 = 规范(新解.场所);
+        if (!旧场所 || !新场所) continue;
+        if (旧场所 !== 新场所) {
+            大迁离场所集.add(旧场所);
+        } else if (旧解.细处 !== 新解.细处) {
+            域内换场场所集.add(旧场所);
+        }
+    }
+    if (大迁离场所集.size === 0 && 域内换场场所集.size === 0) return [];
+
+    const 目标时刻 = 区间末(targetStoryTime) || targetStoryTime;
+    const 命中: string[] = [];
+    for (const 名 of activeOffscreenNames) {
+        const 卡 = oldNpcMap[名];
+        if (!卡 || typeof 卡 !== 'object') continue;
+        const 幕后场所 = 规范(解析地点层级(卡['位置']).场所);
+        if (!幕后场所) continue;
+        if (大迁离场所集.has(幕后场所)) {
+            命中.push(名);
+            continue;
+        }
+        if (域内换场场所集.has(幕后场所)) {
+            const 个人 = 剧情跨度(状态基准时刻(卡), 目标时刻);
+            if (个人 && 个人.小时 >= 域内换场最小个人小时) 命中.push(名);
+        }
+    }
+    return 命中;
+}
 
 export function 应触发幕后通道(params: {
     pureOffscreenNames: readonly string[];
@@ -37,11 +104,19 @@ export function 应触发幕后通道(params: {
     立场待开局名单: readonly string[];
     待回应交汇名单?: readonly string[];
     强制结账名单?: readonly string[];
+    同域换场名单?: readonly string[];
+    幕后唤醒名单?: readonly string[];
 }): { 运行: boolean; 原因: string } {
     if (params.pureOffscreenNames.length === 0) return { 运行: false, 原因: '无纯幕后活跃角色' };
     if (params.force) return { 运行: true, 原因: '手动触发全量推进' };
     if (params.span档 === '中' || params.span档 === '长' || params.决策补强档 === '中' || params.决策补强档 === '长') {
         return { 运行: true, 原因: '剧情跨度达中/长档' };
+    }
+    if ((params.幕后唤醒名单?.length ?? 0) > 0) {
+        return { 运行: true, 原因: '幕后事件唤醒休眠角色' };
+    }
+    if ((params.同域换场名单?.length ?? 0) > 0) {
+        return { 运行: true, 原因: '同域角色转场，同步推进幕后状态' };
     }
     const 有催更 = params.停滞名单.length > 0
         || params.久未更新名单.length > 0
@@ -267,9 +342,33 @@ export async function 收集本轮输入(参数: 取料参数) {
         console.info(`[彼方] 正文重新提及，已自动唤醒沉寂角色: ${本轮唤醒名单.join('、')}`);
     }
 
+    // 幕后事件唤醒：烟火进行中事件直接点名自动休眠角色时，在幕后侧唤醒（不混入涉正文通道 1，严守物理隔离）
+    const 幕后唤醒名单: string[] = [];
+    if (settings.更新.联动烟火保密 !== false) {
+        const 烟火点名 = 读取烟火点名自动休眠NPC(host, data.NPC ?? {}, 锚点楼层);
+        if (烟火点名.length > 0) {
+            const 新NPC = { ...(data.NPC ?? {}) };
+            const 唤醒日 = 读日期文本(区间末(data.剧情时间 ?? ''));
+            for (const 名 of 烟火点名) {
+                const 卡 = 新NPC[名];
+                if (!卡 || 是已故(卡) || !是自动休眠(卡)) continue;
+                const 新卡: Record<string, any> = { ...卡 };
+                delete 新卡[休眠键];
+                if (typeof 锚点楼层 === 'number' && Number.isFinite(锚点楼层)) 新卡['最后提及楼层'] = 锚点楼层;
+                if (唤醒日) 新卡['最后提及日期'] = 唤醒日;
+                新NPC[名] = 新卡;
+                幕后唤醒名单.push(名);
+            }
+            if (幕后唤醒名单.length > 0) {
+                data = { ...data, NPC: 新NPC };
+                console.info(`[彼方] 烟火进行中事件直接点名，已自动唤醒幕后休眠角色: ${幕后唤醒名单.join('、')}`);
+            }
+        }
+    }
+
     const 预判沉寂楼层 = settings.更新.自动休眠楼层 ?? 0;
     if (预判沉寂楼层 > 0) {
-        const 本轮提及集 = new Set<string>();
+        const 本轮提及集 = new Set<string>([...本轮唤醒名单, ...幕后唤醒名单]);
         for (const [名, 卡] of Object.entries(data.NPC ?? {})) {
             if (提及名字们(名, 卡).some(n => 名字出现(reply, n)) || 单字名段们(名, 卡).some(ch => 单字名疑似出现(reply, ch))) {
                 本轮提及集.add(名);
@@ -538,6 +637,7 @@ export async function 收集本轮输入(参数: 取料参数) {
         跨度基准时刻: string;
         已有权威时间: boolean;
         快照序列?: readonly 快照项[];
+        幕后唤醒名单?: string[];
     };
     type 双通道数据 = {
         onSceneNames: string[];
@@ -639,6 +739,7 @@ export async function 收集本轮输入(参数: 取料参数) {
                 跨度基准时刻,
                 已有权威时间: Boolean(storyTimeHint),
                 快照序列,
+                幕后唤醒名单: 幕后唤醒名单.filter(n => pureOffscreenNames.includes(n)),
             };
         }
 
@@ -667,7 +768,7 @@ export async function 收集本轮输入(参数: 取料参数) {
             自定义段: settings.提示词?.自定义段 ?? [],
             预填充: !!settings.更新.预填充,
             worldbook, 烟火保密动态, currentStoryTime: data.剧情时间, storyTimeHint,
-            storyTimeHint仅时分: 仅时分提示, storySpan, 极短跨度, 同地幕后分组, 久未更新, 本轮唤醒名单, 停滞提醒, 待回应交汇: 提取待回应交汇(data.NPC, tracked, inSceneHint), 幕后自主度, 强制结账: 单通道强制结账, recentTrace, playerName, playerDescription,
+            storyTimeHint仅时分: 仅时分提示, storySpan, 极短跨度, 同地幕后分组, 久未更新, 本轮唤醒名单: [...new Set([...本轮唤醒名单, ...幕后唤醒名单])], 停滞提醒, 待回应交汇: 提取待回应交汇(data.NPC, tracked, inSceneHint), 幕后自主度, 强制结账: 单通道强制结账, recentTrace, playerName, playerDescription,
             暗线行动簿,
             远程传信候选: 计算远程传信候选(data.NPC ?? {}, inSceneHint),
             决策路由,
@@ -683,5 +784,5 @@ export async function 收集本轮输入(参数: 取料参数) {
     写新日志({ time: Date.now(), model: settings.接口.模型, replyIds: replyIdsList, replyPreview: reply.slice(0, 150), request: 请求体, 规模, 决策摘要: 本轮决策摘要 });
     console.info(`[彼方] 开始更新幕后NPC状态 (使用最近 ${recent.length} 条回复: #${replyIdsList.join(', #')}${启用双通道 && 双通道 ? `，双通道隔离：涉正文 ${双通道.onSceneNames.length} 人 / 纯幕后 ${双通道.pureOffscreenNames.length} 人` : ''})`);
 
-    return { data, messages, playerName, recent, storySpan, inSceneHint, 决策路由, 决策摘要: 本轮决策摘要, playerContext: rawContext, reply, 本轮唤醒名单, 双通道, 幕后阻力备注 };
+    return { data, messages, playerName, recent, storySpan, inSceneHint, 决策路由, 决策摘要: 本轮决策摘要, playerContext: rawContext, reply, 本轮唤醒名单, 幕后唤醒名单, 双通道, 幕后阻力备注 };
 }

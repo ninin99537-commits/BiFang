@@ -11,7 +11,7 @@ import { klona } from 'klona';
 import { 拆列表条目 } from './卡合并';
 import { 请求并校验, 认出NPC, 剥离思考标签 } from './模型请求';
 import { applyUpdate, maskBaseUrl } from './应用更新';
-import { 收集本轮输入, 计算停滞提醒, 应触发幕后通道, 提取待回应交汇, 计算强制结账 } from './更新输入';
+import { 收集本轮输入, 计算停滞提醒, 计算同域换场名单, 应触发幕后通道, 提取待回应交汇, 计算强制结账 } from './更新输入';
 import { buildOffscreenMessages } from './prompts';
 import { parseStoryTimeRange, 剧情跨度 } from './剧情时间';
 import { 区间末, 读日期文本, 日序 } from './剧情日期';
@@ -125,15 +125,18 @@ function 准备幕后通道任务(params: {
     targetStoryTime: string;
     force: boolean;
     幕后自主度: 幕后自主度;
+    ch1Parsed?: Record<string, any> | null;
 }) {
-    const { data, offData, activeOffscreenNames, targetStoryTime, force, 幕后自主度 } = params;
+    const { data, offData, activeOffscreenNames, targetStoryTime, force, 幕后自主度, ch1Parsed } = params;
     const targetEndTime = 区间末(targetStoryTime) || targetStoryTime;
     const ch2Span = 剧情跨度(data.剧情时间, targetEndTime);
+    const 同域换场名单 = ch1Parsed ? 计算同域换场名单(data.NPC, ch1Parsed, activeOffscreenNames, targetEndTime) : [];
+    const 幕后唤醒名单 = (offData.幕后唤醒名单 ?? []).filter(n => activeOffscreenNames.includes(n));
     const 任一已超半小时 = activeOffscreenNames.some(n => {
         const 个人 = 剧情跨度(状态基准时刻(data.NPC[n]), targetEndTime);
         return Boolean(个人 && 个人.小时 > 0.5);
     });
-    const ch2极短 = Boolean(ch2Span && ch2Span.小时 >= 0 && ch2Span.小时 <= 0.5 && !任一已超半小时);
+    const ch2极短 = Boolean(ch2Span && ch2Span.小时 >= 0 && ch2Span.小时 <= 0.5 && !任一已超半小时 && 同域换场名单.length === 0 && 幕后唤醒名单.length === 0);
     const 停滞提醒 = 计算停滞提醒(data, activeOffscreenNames, targetEndTime, [], [], offData.快照序列);
     const 久未更新: { 名: string; 跨度: string }[] = [];
     for (const name of activeOffscreenNames) {
@@ -181,6 +184,8 @@ function 准备幕后通道任务(params: {
         立场待开局名单,
         待回应交汇名单: 待回应交汇.map(x => x.名),
         强制结账名单: 强制结账.map(x => x.名),
+        同域换场名单,
+        幕后唤醒名单,
     });
     if (!判定.运行) {
         return { 判定, 强制结账, activeOffscreenCards: {} as Record<string, any>, ch2Messages: null };
@@ -209,6 +214,7 @@ function 准备幕后通道任务(params: {
         远程传信候选,
         已知场所表: offData.已知场所表,
         立场待开局名单,
+        本轮唤醒名单: 幕后唤醒名单,
         playerName: offData.playerName,
         playerDescription: offData.playerDescription,
         自定义段: offData.自定义段,
@@ -541,6 +547,7 @@ async function updateNpcStates(host: Host, force = false) {
                         targetStoryTime,
                         force,
                         幕后自主度,
+                        ch1Parsed: parsed1,
                     });
                     if (!预备串行.判定.运行 || !预备串行.ch2Messages) {
                         for (const n of activeOffscreenNames) 节流跳过集.add(n);
@@ -681,7 +688,7 @@ async function updateNpcStates(host: Host, force = false) {
             if (沉寂阈值 > 0) {
                 const 休眠结果 = 自动沉寂休眠NPC(newData.NPC, anchorFloor, 沉寂阈值, {
                     剧情时间: newData.剧情时间 ?? '', 阈值天数: settings.更新.自动休眠天数 ?? 0,
-                    跳过名: new Set(本轮唤醒名单 ?? []),
+                    跳过名: new Set([...(本轮唤醒名单 ?? []), ...(输入.幕后唤醒名单 ?? []), ...(摘要.唤醒 ?? [])]),
                 });
                 if (休眠结果.休眠.length > 0) {
                     newData.NPC = 休眠结果.NPC;

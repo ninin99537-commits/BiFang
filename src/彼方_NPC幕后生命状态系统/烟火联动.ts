@@ -1,6 +1,6 @@
 // 彼方 · 烟火保密事件联动（零依赖烟火源码，只读烟火快照 + 代码关联预筛 + 防剧透隔离）
 import type { Host } from './host';
-import { 是休眠, 是已故 } from './卡字段';
+import { 是休眠, 是自动休眠, 是已故 } from './卡字段';
 import { 名字出现 } from './聊天取料';
 import { 取最新有效, type 快照索引, type 快照载荷, type 快照存储 } from '../共用/楼层快照';
 
@@ -113,8 +113,50 @@ function 烟火已接受快照(snapshot: any, 提交表: Record<string, string>,
     return !prev.提交号 && !expected ? prev : (prev.提交号 === expected ? prev : null);
 }
 
-/** 纯只读读取当前聊天中烟火截至 `截至楼层` 的最新有效快照并提取保密事件切片 */
-export function 读取烟火保密切片(host: 只读烟火宿主, 活跃卡们: Record<string, Record<string, any>>, 截至楼层?: number): 烟火保密切片 | null {
+/** 从烟火快照载荷中提取被进行中事件「直接点名」（按姓名或曾用名）的自动休眠 NPC；严格跳过手动休眠与已故，不做仅组织猜测 */
+export function 提取烟火点名自动休眠NPC(
+    载荷: Record<string, any> | null | undefined,
+    全部卡们: Record<string, Record<string, any>> | null | undefined,
+): string[] {
+    if (!载荷 || typeof 载荷 !== 'object' || !全部卡们 || typeof 全部卡们 !== 'object') return [];
+    const rawEvents = 载荷.事件;
+    if (!Array.isArray(rawEvents) || rawEvents.length === 0) return [];
+
+    const 休眠廓 = Object.entries(全部卡们).flatMap(([原名, 卡]) => {
+        const 名 = 净文本(原名);
+        if (!名 || !卡 || typeof 卡 !== 'object' || 是已故(卡) || !是自动休眠(卡)) return [];
+        return [{ 名, 别名们: [...new Set([名, ...拆词(卡['曾用名'])])] }];
+    });
+    if (休眠廓.length === 0) return [];
+
+    const 命中 = new Set<string>();
+    for (const ev of rawEvents) {
+        if (!ev || typeof ev !== 'object' || Array.isArray(ev)) continue;
+        const 原阶段 = 净文本(ev['阶段']);
+        const 阶段 = 原阶段 === '进行' ? '进行中' : 原阶段 === '尾声' ? '收尾' : (原阶段 || '进行中');
+        const 标题 = 净文本(ev['标题']);
+        if (阶段 === '已结束' || !标题) continue;
+
+        const 公开性 = 净文本(ev['公开性'] ?? ev['隐秘']);
+        const 是保密 = 公开性 === '保密' || 公开性 === '隐秘';
+        const 代表人物 = 净文本(ev['代表人物']);
+        const 描述 = 净文本(ev['描述']);
+        const 背景 = 是保密 ? 净文本(ev['背景'] ?? ev['前情']) : '';
+        const 演变 = Array.isArray(ev['演变']) ? ev['演变'] : [], 末项 = 演变[演变.length - 1];
+        const 末步 = 末项 && typeof 末项 === 'object' ? 净文本(末项['变化']) : '';
+        const 检文 = [标题, 代表人物, 描述, 背景, 末步].filter(Boolean).join(' ');
+        if (!检文) continue;
+
+        for (const 人 of 休眠廓) {
+            if (!命中.has(人.名) && 人.别名们.some(别名 => 名字出现(检文, 别名))) {
+                命中.add(人.名);
+            }
+        }
+    }
+    return [...命中];
+}
+
+function 读取最新烟火载荷(host: 只读烟火宿主, 截至楼层?: number): Record<string, any> | null {
     const safe = <T>(fn: () => T, fallback: T): T => { try { return fn(); } catch { return fallback; } };
     return safe(() => {
         let 清空截止: number | null = null, 世代 = 0, 提交表: Record<string, string> = {};
@@ -150,6 +192,18 @@ export function 读取烟火保密切片(host: 只读烟火宿主, 活跃卡们:
                 return true;
             },
         });
-        return 读.未就绪 || !读.载荷 ? null : 提取烟火保密切片(已接受结果.get(读.楼层) ?? 读.载荷, 活跃卡们);
+        return 读.未就绪 || !读.载荷 ? null : (已接受结果.get(读.楼层) ?? 读.载荷);
     }, null);
+}
+
+/** 纯只读读取当前聊天中烟火截至 `截至楼层` 的最新有效快照并提取保密事件切片 */
+export function 读取烟火保密切片(host: 只读烟火宿主, 活跃卡们: Record<string, Record<string, any>>, 截至楼层?: number): 烟火保密切片 | null {
+    const 载荷 = 读取最新烟火载荷(host, 截至楼层);
+    return 载荷 ? 提取烟火保密切片(载荷, 活跃卡们) : null;
+}
+
+/** 纯只读读取当前聊天中烟火截至 `截至楼层` 的最新有效快照，找出被进行中事件直接点名的自动休眠 NPC */
+export function 读取烟火点名自动休眠NPC(host: 只读烟火宿主, 全部卡们: Record<string, Record<string, any>>, 截至楼层?: number): string[] {
+    const 载荷 = 读取最新烟火载荷(host, 截至楼层);
+    return 载荷 ? 提取烟火点名自动休眠NPC(载荷, 全部卡们) : [];
 }
