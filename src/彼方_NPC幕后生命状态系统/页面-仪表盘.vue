@@ -244,7 +244,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import { useSortable } from '@vueuse/integrations/useSortable';
-import { PhArrowsClockwise, PhTrash, PhX } from '@phosphor-icons/vue';
+import { PhArrowsClockwise, PhTrash, PhX } from './图标';
 import { 位置简写表 } from './位置简写';
 import { use仪表盘面板 } from './仪表盘面板';
 import { 读取台账 } from './事务台账';

@@ -241,7 +241,7 @@
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import type { Component } from 'vue';
 import { useSortable } from '@vueuse/integrations/useSortable';
-import { PhCheck, PhEyeSlash, PhHeart, PhLock, PhLockOpen, PhMoon, PhPencilSimple, PhSun } from '@phosphor-icons/vue';
+import { PhCheck, PhEyeSlash, PhHeart, PhLock, PhLockOpen, PhMoon, PhPencilSimple, PhSun } from './图标';
 import { useNPC面板 } from './NPC面板';
 import RelationBody from './页面-关系身体.vue';
 import { 台账上限, 承诺紧迫度 } from './事务台账';
@@ -409,20 +409,3 @@ watch(immersiveMode, () => { 临时看秘密.value = false; 临时看知情.valu
 onBeforeUnmount(() => { sortable?.stop(); sortable = null; });
 onMounted(() => nextTick(回到顶部));
 </script>
-
-<style scoped>
-.bf-dir-item.is-deceased { opacity: 0.56; }
-.bf-dir-item.is-deceased .bf-avatar { filter: grayscale(0.85); }
-.bf-dir-deceased { display: inline-block; margin-left: 5px; padding: 0 5px; border-radius: 4px; font-size: 10px; line-height: 1.5; vertical-align: middle; background: var(--bf-surface-2, rgba(127, 127, 127, 0.14)); border: 1px solid var(--bf-control-line); color: var(--bf-muted); }
-.bf-chip-deceased { background: var(--bf-surface-2, rgba(127, 127, 127, 0.14)); border: 1px solid var(--bf-control-line); color: var(--bf-muted); }
-.bf-deceased-editor, .bf-deceased-archive { margin: 0 0 16px; padding: 12px 14px; border-radius: 10px; border: 1px solid var(--bf-control-line); background: var(--bf-surface-2, rgba(127, 127, 127, 0.06)); }
-.bf-deceased-editor-head, .bf-deceased-archive-head { margin-bottom: 8px; }
-.bf-deceased-editor-title, .bf-deceased-archive-title { margin: 0; font-size: 13px; font-weight: 600; color: var(--bf-ink); }
-.bf-deceased-editor-fields, .bf-deceased-field { display: flex; flex-direction: column; gap: 8px; }
-.bf-deceased-field { gap: 4px; }
-.bf-deceased-editor-actions { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
-.bf-deceased-archive-grid { margin: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 8px 16px; }
-.bf-deceased-archive-row { margin: 0; }
-.bf-deceased-archive-row dd { margin: 2px 0 0; font-size: 13px; color: var(--bf-ink); white-space: pre-wrap; word-break: break-word; }
-.bf-deceased-archive-note { margin: 10px 0 0; padding-top: 8px; border-top: 1px dashed var(--bf-control-line); font-size: 12px; color: var(--bf-muted); }
-</style>

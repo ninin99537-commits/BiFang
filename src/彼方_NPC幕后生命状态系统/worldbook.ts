@@ -232,6 +232,32 @@ async function getActiveWorldbookText(host: 世界书宿主, scanText: string, e
     return (await 读取世界书段(host, scanText, excludeNames, alwaysIncludeNames)).文本;
 }
 
+async function 求值选中条目(
+    items: readonly 带书名条目[],
+    scanText: string,
+    环境: 求值环境,
+    env: unknown,
+): Promise<{ 文本: string; 条数: number; 已发身份: Set<string> }> {
+    const ctx = await 组装求值上下文(scanText, 收集表格名(items.map(a => a.entry.content)), 环境);
+    const loggedMissingTables = new Set<string>();
+    const lines: string[] = [];
+    const 已发身份 = new Set<string>();
+    for (const { entry, 书名 } of items) {
+        const label = 条目标签(entry);
+        for (const table of 收集表格名([entry.content])) {
+            if (!ctx.sheets.some(s => s.name === table) && !loggedMissingTables.has(table)) {
+                loggedMissingTables.add(table);
+                console.warn(`[彼方] 世界书条目「${label}」引用了不存在的表: ${table}，请在世界书里改成正确的表名`);
+            }
+        }
+        const text = await 求值条目文本(entry.content, ctx, entry.content.includes('<%') ? env : null, label);
+        if (!text.trim()) continue;
+        lines.push(text);
+        已发身份.add(条目身份(书名, entry));
+    }
+    return { 文本: lines.join('\n\n'), 条数: lines.length, 已发身份 };
+}
+
 /** 路径一：收集当前聊天激活与常驻的世界书条目并求值 */
 async function 读取世界书段(host: 世界书宿主, scanText: string, excludeNames: string[] = [], alwaysIncludeNames: string[] = [], 共用环境?: 求值环境): Promise<{ 文本: string; 条数: number; 已发身份: Set<string> }> {
     const 环境 = 共用环境 ?? 彼方求值环境(host);
@@ -307,25 +333,9 @@ async function 读取世界书段(host: 世界书宿主, scanText: string, exclu
     else {
         console.info(`[彼方] 世界书用上 ${activatedAll.length} 条 —— ${来源}${排除尾巴}`);
     }
-    const ctx = await 组装求值上下文(scanText, 收集表格名(activatedAll.map(a => a.entry.content)), 环境);
-    const loggedMissingTables = new Set<string>();
-    const lines: string[] = [];
-    const 已发身份 = new Set<string>();
-    for (const { entry, 书名 } of activatedAll) {
-        const label = 条目标签(entry);
-        for (const table of 收集表格名([entry.content])) {
-            if (!ctx.sheets.some(s => s.name === table) && !loggedMissingTables.has(table)) {
-                loggedMissingTables.add(table);
-                console.warn(`[彼方] 世界书条目「${label}」引用了不存在的表: ${table}，请在世界书里改成正确的表名`);
-            }
-        }
-        const text = await 求值条目文本(entry.content, ctx, entry.content.includes('<%') ? env : null, label);
-        if (!text.trim()) continue;
-        lines.push(text);
-        已发身份.add(条目身份(书名, entry));
-    }
+    const 结果 = await 求值选中条目(activatedAll, scanText, 环境, env);
     冲刷命名约定排除(命名约定排除);
-    return { 文本: lines.join('\n\n'), 条数: lines.length, 已发身份 };
+    return 结果;
 }
 
 /** 通道 2 物理隔离专用：仅读取绑定世界书中的蓝灯常驻条目与常驻名单条目，绝不接收也不扫描本轮正文 */
@@ -388,25 +398,9 @@ async function 读取常驻世界书段(
     }
 
     const env = await 取EJS模板环境(环境);
-    const ctx = await 组装求值上下文('', 收集表格名(selected.map(a => a.entry.content)), 环境);
-    const loggedMissingTables = new Set<string>();
-    const lines: string[] = [];
-    const 已发身份 = new Set<string>();
-    for (const { entry, 书名 } of selected) {
-        const label = 条目标签(entry);
-        for (const table of 收集表格名([entry.content])) {
-            if (!ctx.sheets.some(s => s.name === table) && !loggedMissingTables.has(table)) {
-                loggedMissingTables.add(table);
-                console.warn(`[彼方] 世界书条目「${label}」引用了不存在的表: ${table}，请在世界书里改成正确的表名`);
-            }
-        }
-        const text = await 求值条目文本(entry.content, ctx, entry.content.includes('<%') ? env : null, label);
-        if (!text.trim()) continue;
-        lines.push(text);
-        已发身份.add(条目身份(书名, entry));
-    }
+    const 结果 = await 求值选中条目(selected, '', 环境, env);
     冲刷命名约定排除(命名约定排除);
-    return { 文本: lines.join('\n\n'), 条数: lines.length, 已发身份 };
+    return 结果;
 }
 
 const 复合人名段正则 = /[^\s·・\-—\u3000，,、；;：:（）()【】[\]「」]+(?:[·・][^\s·・\-—\u3000，,、；;：:（）()【】[\]「」]+)+/g;

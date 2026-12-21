@@ -9,18 +9,18 @@ import { useUpdatingStore } from './任务中断';
 import { toastError, toastInfo, toastSuccess, toastWarning, 设提示条模式 } from './toast';
 import { klona } from 'klona';
 import { 拆列表条目 } from './卡合并';
-import { 请求并校验, 认出NPC, 剥离思考标签 } from './模型请求';
-import { applyUpdate, maskBaseUrl } from './应用更新';
-import { 收集本轮输入, 计算停滞提醒, 计算同域换场名单, 应触发幕后通道, 提取待回应交汇, 计算强制结账 } from './更新输入';
+import { 请求并校验, 认出NPC } from './模型请求';
+import { applyUpdate, maskBaseUrl, 归一已故NPC } from './应用更新';
+import { 收集本轮输入, 计算停滞提醒, 计算幕后时钟落后名单, 幕后同步阈值分钟, 应触发幕后通道, 提取待回应交汇, 计算强制结账, 计算久未更新, 筛选立场待开局 } from './更新输入';
 import { buildOffscreenMessages } from './prompts';
 import { parseStoryTimeRange, 剧情跨度 } from './剧情时间';
 import { 区间末, 读日期文本, 日序 } from './剧情日期';
-import { 卡已跨天, 是否触发归档, 状态基准时刻 } from './卡视图';
+import { 卡已跨天, 是否触发归档 } from './卡视图';
 import { 待核对事务 } from './事务台账';
 import { 计算同地幕后分组, 计算远程传信候选 } from './空间与互动';
 import { 请求生理副模型 } from './生理副模型';
 import { 正文过滤, 名字出现 } from './聊天取料';
-import { 记录提及, 自动沉寂休眠NPC, 提及名字们, 别名们 } from './提及';
+import { 记录提及, 自动沉寂休眠NPC, 提及名字们, 别名们, 拆别名, 按名或曾用名定位, 名字命中集合, 查找旧卡 } from './提及';
 import { 写入日志 } from './日志落盘';
 import type { Host } from './host';
 import { 是已故, 是休眠, 是恋爱对象, 已故键, 死亡原因键, 死亡时间键, 休眠键, 已照面键, 事件结算键, 建档必填字段, 值形态表, 待归档键 } from './卡字段';
@@ -38,56 +38,18 @@ const toErr = (e: unknown) => (e instanceof Error ? e : Error(String(e)));
 const 格式化消息日志 = (msgs: ReadonlyArray<{ role: string; content: string }>): string =>
     msgs.map(m => `【${m.role === 'system' ? '系统指令' : m.role === 'user' ? '用户' : '助手'}】\n${m.content}`).join('\n\n────────\n\n');
 
-const 拆别名串 = (raw: unknown): string[] =>
-    String(raw ?? '').split(/[、,，；;/|]/).map(s => s.trim()).filter(Boolean);
-
 /** 从通道 1 的 已故NPC 中提取所有确认死亡的角色权威名与曾用名，用于从通道 2 名单中剔除 */
 function 提取新已故名集(rawDeceased: unknown, npcMap: Record<string, any>): Set<string> {
     const 结果 = new Set<string>();
-    if (!rawDeceased || typeof rawDeceased !== 'object') return 结果;
-    const 登记 = (rawName: unknown) => {
-        const 名 = typeof rawName === 'string' || typeof rawName === 'number' ? String(rawName).trim() : '';
-        if (!名) return;
+    for (const { 名 } of 归一已故NPC(rawDeceased)) {
         结果.add(名);
-        const 目标名 = npcMap[名]
-            ? 名
-            : Object.entries(npcMap).find(([, c]) => 拆别名串(c?.['曾用名']).includes(名))?.[0];
+        const 目标名 = 按名或曾用名定位(npcMap, 名);
         if (目标名) {
             结果.add(目标名);
-            for (const alias of 拆别名串(npcMap[目标名]?.['曾用名'])) 结果.add(alias);
-        }
-    };
-    if (Array.isArray(rawDeceased)) {
-        for (const item of rawDeceased) {
-            if (typeof item === 'string') 登记(item);
-            else if (item && typeof item === 'object' && !Array.isArray(item)) {
-                const obj = item as Record<string, unknown>;
-                登记(obj['名字'] ?? obj['名称'] ?? obj['name'] ?? obj['姓名']);
-            }
-        }
-    } else {
-        for (const [k, v] of Object.entries(rawDeceased as Record<string, unknown>)) {
-            if (v !== false) 登记(k);
+            for (const alias of 拆别名(npcMap[目标名]?.['曾用名'])) 结果.add(alias);
         }
     }
     return 结果;
-}
-
-const 载荷识别键 = ['剧情时间', '已故NPC', 'NPC', '暗线行动'] as const;
-/** 通道 2 禁止返回 剧情时间 / 已故NPC；若模型同时省略 暗线行动，补空数组以通过 像彼方载荷 校验 */
-function 补齐幕后载荷标记(raw: string): string {
-    const 已有键 = 载荷识别键.some(k => raw.includes(`"${k}"`) || raw.includes(`'${k}'`) || raw.includes(`${k}:`));
-    if (已有键) return raw;
-    let text = 剥离思考标签(raw);
-    const fence = text.match(/^```(?:json|yaml)?\s*([\s\S]*?)\s*```$/);
-    if (fence) text = fence[1].trim();
-    try {
-        const parsed = JSON.parse(text);
-        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-            return JSON.stringify({ ...parsed, 暗线行动: [] });
-        }
-    } catch { /* 非标准 JSON 原样交由 parseModelResponse 报错或重试 */ }
-    return raw;
 }
 
 /** 白名单合并通道 1（权威基底）与通道 2（纯幕后增量）：绝不采纳通道 2 的 剧情时间、已故NPC 或名单外角色 */
@@ -125,25 +87,16 @@ function 准备幕后通道任务(params: {
     targetStoryTime: string;
     force: boolean;
     幕后自主度: 幕后自主度;
-    ch1Parsed?: Record<string, any> | null;
 }) {
-    const { data, offData, activeOffscreenNames, targetStoryTime, force, 幕后自主度, ch1Parsed } = params;
+    const { data, offData, activeOffscreenNames, targetStoryTime, force, 幕后自主度 } = params;
     const targetEndTime = 区间末(targetStoryTime) || targetStoryTime;
     const ch2Span = 剧情跨度(data.剧情时间, targetEndTime);
-    const 同域换场名单 = ch1Parsed ? 计算同域换场名单(data.NPC, ch1Parsed, activeOffscreenNames, targetEndTime) : [];
+    const 时钟落后名单 = 计算幕后时钟落后名单(data.NPC, activeOffscreenNames, targetEndTime);
     const 幕后唤醒名单 = (offData.幕后唤醒名单 ?? []).filter(n => activeOffscreenNames.includes(n));
-    const 任一已超半小时 = activeOffscreenNames.some(n => {
-        const 个人 = 剧情跨度(状态基准时刻(data.NPC[n]), targetEndTime);
-        return Boolean(个人 && 个人.小时 > 0.5);
-    });
-    const ch2极短 = Boolean(ch2Span && ch2Span.小时 >= 0 && ch2Span.小时 <= 0.5 && !任一已超半小时 && 同域换场名单.length === 0 && 幕后唤醒名单.length === 0);
+    const 极短阈值小时 = 幕后同步阈值分钟 / 60;
+    const ch2极短 = Boolean(ch2Span && ch2Span.小时 >= 0 && ch2Span.小时 <= 极短阈值小时 && 时钟落后名单.length === 0 && 幕后唤醒名单.length === 0);
     const 停滞提醒 = 计算停滞提醒(data, activeOffscreenNames, targetEndTime, [], [], offData.快照序列);
-    const 久未更新: { 名: string; 跨度: string }[] = [];
-    for (const name of activeOffscreenNames) {
-        const 个人 = 剧情跨度(状态基准时刻(data.NPC[name]), targetEndTime);
-        if (!个人 || 个人.档 === '短' || (ch2Span && 个人.小时 - ch2Span.小时 < 6)) continue;
-        久未更新.push({ 名: name, 跨度: 个人.文本 });
-    }
+    const 久未更新 = 计算久未更新(data.NPC, activeOffscreenNames, targetEndTime, ch2Span);
     const 今天 = 读日期文本(区间末(targetStoryTime));
     const 今天序 = 今天 ? 日序(今天) : null;
     const 跨日名单 = activeOffscreenNames.filter(n => 卡已跨天(data.NPC[n], targetStoryTime));
@@ -156,10 +109,7 @@ function 准备幕后通道任务(params: {
     });
     const 缺档名单 = activeOffscreenNames.filter(n =>
         建档必填字段.some(f => 值形态表[f] !== '台账数组' && !String(data.NPC[n]?.[f] ?? '').trim()));
-    const 立场待开局名单 = activeOffscreenNames.filter(n => {
-        const 卡 = data.NPC[n];
-        return Boolean(卡 && !是恋爱对象(卡) && (!String(卡[立场值键] ?? '').trim() || String(卡[立场待重判键] ?? '').trim() === '是'));
-    });
+    const 立场待开局名单 = 筛选立场待开局(data.NPC, activeOffscreenNames);
     const 停滞集 = new Set(停滞提醒.map(x => x.名));
     const activeNpcSubMap: Record<string, any> = {};
     for (const n of activeOffscreenNames) {
@@ -184,7 +134,7 @@ function 准备幕后通道任务(params: {
         立场待开局名单,
         待回应交汇名单: 待回应交汇.map(x => x.名),
         强制结账名单: 强制结账.map(x => x.名),
-        同域换场名单,
+        时钟落后名单,
         幕后唤醒名单,
     });
     if (!判定.运行) {
@@ -245,8 +195,7 @@ function 构造高冲击候选(parsed: any, oldNpcMap: Record<string, any>, 新�
     };
     if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
         for (const { 名, 卡 } of 认出NPC(parsed)) {
-            const 曾用 = String(卡?.['曾用名'] ?? '').split(/[、,，；;/|]/).map(s => s.trim()).filter(Boolean);
-            const 旧 = oldNpcMap?.[名] ?? 曾用.map(n => oldNpcMap?.[n]).find(x => x && typeof x === 'object');
+            const 旧 = 查找旧卡(oldNpcMap, 名, 卡);
             if (!旧 || typeof 旧 !== 'object' || 是已故(旧) || 是休眠(旧)) continue;
             const 旧恋爱 = 是恋爱对象(旧);
             if (!旧恋爱) {
@@ -298,11 +247,10 @@ function 应用高冲击复核(params: {
         备注.push(`[高冲击复核] 「${h.npc}」${h.类型}：正文未找到实质依据（概率${Math.round(h.概率 * 100)}%，置信度${Math.round(h.置信度 * 100)}%）`);
         if (params.处置 !== '自动回退') continue;
         const 新 = params.newNpcMap?.[h.npc];
-        const 曾用 = String(新?.['曾用名'] ?? '').split(/[、,，；;/|]/).map(s => s.trim()).filter(Boolean);
-        const 旧 = params.oldNpcMap?.[h.npc] ?? 曾用.map(n => params.oldNpcMap?.[n]).find(x => x && typeof x === 'object');
+        const 旧 = 查找旧卡(params.oldNpcMap, h.npc, 新);
         if (!旧 || !新 || typeof 旧 !== 'object' || typeof 新 !== 'object') continue;
         if (h.键.startsWith('立场:')) {
-            const 本轮在场 = 别名们(h.npc, 新).some(n => 同场集.has(n)) || 别名们(h.npc, 旧).some(n => 同场集.has(n));
+            const 本轮在场 = 名字命中集合(同场集, h.npc, 新, 旧);
             for (const k of 立场回退字段) {
                 if (k === 已照面键 && 本轮在场) continue;
                 if (旧[k] === undefined) delete 新[k]; else 新[k] = klona(旧[k]);
@@ -354,6 +302,98 @@ function 取消幕后更新(): void {
     useUpdatingStore().cancel('幕后');
 }
 function 当前更新锚点(): number | null { return activeAnchor; }
+
+async function 执行伴随并发<TMain, TSub, TCh2>(params: {
+    abortSignal: AbortSignal;
+    mainTask: Promise<TMain>;
+    startSub?: (signal: AbortSignal) => Promise<TSub>;
+    startCh2?: (signal: AbortSignal) => Promise<TCh2>;
+    检查有效: () => void;
+    onMainError: (err: Error) => void;
+}): Promise<{ main: TMain; sub: TSub | null; ch2Settled: PromiseSettledResult<TCh2> | null }> {
+    const subAbort = new AbortController();
+    const forwardAbort = () => subAbort.abort();
+    if (params.abortSignal.aborted) subAbort.abort();
+    else params.abortSignal.addEventListener('abort', forwardAbort, { once: true });
+    const watchedMain = params.mainTask.catch(err => { subAbort.abort(); throw err; });
+    const subTask = params.startSub ? params.startSub(subAbort.signal) : null;
+    const ch2Task = params.startCh2 ? params.startCh2(subAbort.signal) : null;
+    try {
+        const [mainSettled, subSettled, ch2Settled] = await Promise.allSettled([
+            watchedMain,
+            subTask ?? Promise.resolve(null),
+            ch2Task ?? Promise.resolve(null),
+        ]);
+        params.检查有效();
+        if (mainSettled.status === 'rejected') {
+            params.onMainError(toErr(mainSettled.reason));
+            throw mainSettled.reason;
+        }
+        let sub: TSub | null = null;
+        if (subTask) {
+            if (subSettled.status === 'fulfilled') sub = subSettled.value as TSub;
+            else console.warn('[彼方·生理副接口] 并行任务异常（已忽略，主模型照常落盘）:', subSettled.reason);
+        }
+        return {
+            main: mainSettled.value,
+            sub,
+            ch2Settled: ch2Task ? (ch2Settled as PromiseSettledResult<TCh2>) : null,
+        };
+    } finally {
+        params.abortSignal.removeEventListener('abort', forwardAbort);
+    }
+}
+
+function 发起幕后通道请求(params: {
+    host: Host;
+    messages: any[];
+    预填充: boolean;
+    activeOffscreenCards: Record<string, any>;
+    activeOffscreenNames: string[];
+    playerName: string;
+    最多尝试: number;
+    幕后请求选项: Record<string, any>;
+    signal: AbortSignal;
+    检查有效: () => void;
+    onResponse: (resp: string) => void;
+    onProgress: (文字: string) => void;
+    onStats: (统计: { 请求耗时: number; 请求次数: number }) => void;
+}) {
+    return 请求并校验({
+        messages: params.messages,
+        预填充: params.预填充,
+        现有卡: params.activeOffscreenCards,
+        名单: params.activeOffscreenNames,
+        纯幕后名单: params.activeOffscreenNames,
+        玩家名: params.playerName,
+        自动建档: false,
+        生理监测: false,
+        signal: params.signal,
+        最多尝试: params.最多尝试,
+        发请求: (msgs, opts) => {
+            params.检查有效();
+            return chatCompletion(params.host, msgs, { ...opts, ...params.幕后请求选项, timeoutMs: 180_000 });
+        },
+        记日志: partial => {
+            if (typeof partial?.response === 'string') params.onResponse(partial.response);
+        },
+        报进度: params.onProgress,
+        记录请求统计: params.onStats,
+    });
+}
+
+function 记录幕后降级(
+    err: unknown,
+    activeOffscreenNames: readonly string[],
+    节流跳过集: Set<string>,
+    本轮备注: string[],
+): { ch2状态: string; ch2ResponseLog: string } {
+    const msg = err instanceof Error ? err.message : String(err);
+    console.warn('[彼方·双通道] 通道 2（纯幕后）失败，已降级保留通道 1 结果:', err);
+    本轮备注.push(`[双通道·幕后降级] 通道 2 失败（已保留通道 1 结果，跳过 ${activeOffscreenNames.length} 人）：${msg.slice(0, 120)}`);
+    for (const n of activeOffscreenNames) 节流跳过集.add(n);
+    return { ch2状态: '降级跳过', ch2ResponseLog: `（降级跳过，错误：${msg}）` };
+}
 function 切分支应忽略(
     messageId: number | undefined,
     state: { activeAnchor: number | null; loadedAnchor: number; slowStep: boolean; lastMessageId: number },
@@ -451,67 +491,50 @@ async function updateNpcStates(host: Host, force = false) {
                 const 需要伴随并发 = (生理走副接口 && !跳过生理副) || 启动并行通道2;
                 let ch1Result: Awaited<typeof ch1Task>;
                 let ch2ParallelSettled: PromiseSettledResult<Awaited<ReturnType<typeof 请求并校验>>> | null = null;
+                const 启动生理副 = (生理走副接口 && !跳过生理副)
+                    ? (sig: AbortSignal) => {
+                        const 副开始 = Date.now();
+                        return 请求生理副模型({ host, settings, data, recent, force, storySpan, signal: sig })
+                            .finally(() => { 副耗时 = Date.now() - 副开始; });
+                    }
+                    : undefined;
 
                 if (需要伴随并发) {
-                    const sideAbort = new AbortController();
-                    const forwardAbort = () => sideAbort.abort();
-                    if (abortSignal.aborted) sideAbort.abort();
-                    else abortSignal.addEventListener('abort', forwardAbort, { once: true });
-                    const watchedMain = ch1Task.catch(err => { sideAbort.abort(); throw err; });
-                    const subTask = (生理走副接口 && !跳过生理副)
-                        ? (() => {
-                            const 副开始 = Date.now();
-                            return 请求生理副模型({ host, settings, data, recent, force, storySpan, signal: sideAbort.signal })
-                                .finally(() => { 副耗时 = Date.now() - 副开始; });
-                        })()
-                        : null;
-                    let ch2Task: ReturnType<typeof 请求并校验> | null = null;
-                    if (启动并行通道2 && 预备并行?.ch2Messages) {
-                        ch2模式 = '并行';
-                        const 命中阻力 = 预备并行.强制结账.filter(x => x.阻力签);
-                        if (命中阻力.length > 0) {
-                            本轮备注.push(`[幕后阻力签] ${命中阻力.map(x => `${x.名}→${x.阻力签}`).join('；')}`);
-                        }
-                        ch2RequestLog = 格式化消息日志(预备并行.ch2Messages);
-                        ch2Task = 请求并校验({
-                            messages: 预备并行.ch2Messages,
-                            预填充: settings.更新.预填充,
-                            现有卡: 预备并行.activeOffscreenCards,
-                            名单: 双通道.pureOffscreenNames,
-                            玩家名: playerName,
-                            自动建档: false,
-                            生理监测: false,
-                            signal: sideAbort.signal,
-                            最多尝试: (settings.更新.重试次数 ?? 2) + 1,
-                            发请求: async (msgs, opts) => {
-                                检查有效();
-                                const raw = await chatCompletion(host, msgs, { ...opts, ...幕后请求选项, timeoutMs: 180_000 });
-                                return 补齐幕后载荷标记(raw);
-                            },
-                            记日志: partial => {
-                                if (typeof partial?.response === 'string') ch2ResponseLog = partial.response;
-                            },
-                            报进度: () => { /* 并行态由通道 1 统一播报进度 */ },
-                            记录请求统计: 统计 => { ch2耗时 = 统计.请求耗时; ch2次数 = 统计.请求次数; },
-                        });
-                    }
-                    try {
-                        const [mainSettled, subSettled, ch2Settled] = await Promise.allSettled([
-                            watchedMain,
-                            subTask ?? Promise.resolve(null),
-                            ch2Task ?? Promise.resolve(null),
-                        ]);
-                        检查有效();
-                        if (mainSettled.status === 'rejected') { parseError = toErr(mainSettled.reason); throw mainSettled.reason; }
-                        ch1Result = mainSettled.value;
-                        if (subTask) {
-                            if (subSettled.status === 'fulfilled') subPhysioParsed = subSettled.value;
-                            else console.warn('[彼方·生理副接口] 并行任务异常（已忽略，主模型照常落盘）:', subSettled.reason);
-                        }
-                        if (ch2Task) ch2ParallelSettled = ch2Settled as PromiseSettledResult<Awaited<ReturnType<typeof 请求并校验>>>;
-                    } finally {
-                        abortSignal.removeEventListener('abort', forwardAbort);
-                    }
+                    if (启动并行通道2 && 预备并行?.ch2Messages) ch2模式 = '并行';
+                    const 并发结果 = await 执行伴随并发({
+                        abortSignal,
+                        mainTask: ch1Task,
+                        startSub: 启动生理副,
+                        startCh2: (启动并行通道2 && 预备并行?.ch2Messages)
+                            ? (sig: AbortSignal) => {
+                                const 命中阻力 = 预备并行.强制结账.filter(x => x.阻力签);
+                                if (命中阻力.length > 0) {
+                                    本轮备注.push(`[幕后阻力签] ${命中阻力.map(x => `${x.名}→${x.阻力签}`).join('；')}`);
+                                }
+                                ch2RequestLog = 格式化消息日志(预备并行.ch2Messages!);
+                                return 发起幕后通道请求({
+                                    host,
+                                    messages: 预备并行.ch2Messages!,
+                                    预填充: settings.更新.预填充,
+                                    activeOffscreenCards: 预备并行.activeOffscreenCards,
+                                    activeOffscreenNames: 双通道.pureOffscreenNames,
+                                    playerName,
+                                    最多尝试: (settings.更新.重试次数 ?? 2) + 1,
+                                    幕后请求选项,
+                                    signal: sig,
+                                    检查有效,
+                                    onResponse: resp => { ch2ResponseLog = resp; },
+                                    onProgress: () => { /* 并行态由通道 1 统一播报进度 */ },
+                                    onStats: 统计 => { ch2耗时 = 统计.请求耗时; ch2次数 = 统计.请求次数; },
+                                });
+                            }
+                            : undefined,
+                        检查有效,
+                        onMainError: err => { parseError = err; },
+                    });
+                    ch1Result = 并发结果.main;
+                    subPhysioParsed = 并发结果.sub;
+                    ch2ParallelSettled = 并发结果.ch2Settled;
                 } else {
                     try { ch1Result = await ch1Task; } catch (error) { parseError = toErr(error); throw error; }
                     检查有效();
@@ -532,12 +555,7 @@ async function updateNpcStates(host: Host, force = false) {
                     } else {
                         const err = ch2ParallelSettled.reason;
                         if (abortSignal.aborted || 已切聊天() || (err instanceof Error && err.name === '失效更新')) throw err;
-                        const msg = err instanceof Error ? err.message : String(err);
-                        console.warn('[彼方·双通道] 通道 2（纯幕后）失败，已降级保留通道 1 结果:', err);
-                        本轮备注.push(`[双通道·幕后降级] 通道 2 失败（已保留通道 1 结果，跳过 ${activeOffscreenNames.length} 人）：${msg.slice(0, 120)}`);
-                        for (const n of activeOffscreenNames) 节流跳过集.add(n);
-                        ch2状态 = '降级跳过';
-                        ch2ResponseLog = `（降级跳过，错误：${msg}）`;
+                        ({ ch2状态, ch2ResponseLog } = 记录幕后降级(err, activeOffscreenNames, 节流跳过集, 本轮备注));
                     }
                 } else if (activeOffscreenNames.length > 0 && 双通道.offscreenData) {
                     const 预备串行 = 准备幕后通道任务({
@@ -547,7 +565,6 @@ async function updateNpcStates(host: Host, force = false) {
                         targetStoryTime,
                         force,
                         幕后自主度,
-                        ch1Parsed: parsed1,
                     });
                     if (!预备串行.判定.运行 || !预备串行.ch2Messages) {
                         for (const n of activeOffscreenNames) 节流跳过集.add(n);
@@ -563,38 +580,27 @@ async function updateNpcStates(host: Host, force = false) {
                         }
                         ch2RequestLog = 格式化消息日志(预备串行.ch2Messages);
                         try {
-                            const ch2Res = await 请求并校验({
+                            const ch2Res = await 发起幕后通道请求({
+                                host,
                                 messages: 预备串行.ch2Messages,
                                 预填充: settings.更新.预填充,
-                                现有卡: 预备串行.activeOffscreenCards,
-                                名单: activeOffscreenNames,
-                                玩家名: playerName,
-                                自动建档: false,
-                                生理监测: false,
-                                signal: abortSignal,
+                                activeOffscreenCards: 预备串行.activeOffscreenCards,
+                                activeOffscreenNames,
+                                playerName,
                                 最多尝试: (settings.更新.重试次数 ?? 2) + 1,
-                                发请求: async (msgs, opts) => {
-                                    检查有效();
-                                    const raw = await chatCompletion(host, msgs, { ...opts, ...幕后请求选项, timeoutMs: 180_000 });
-                                    return 补齐幕后载荷标记(raw);
-                                },
-                                记日志: partial => {
-                                    if (typeof partial?.response === 'string') ch2ResponseLog = partial.response;
-                                },
-                                报进度: 文字 => { updatingStore.message = `[通道2/幕后] ${文字}`; },
-                                记录请求统计: 统计 => { ch2耗时 = 统计.请求耗时; ch2次数 = 统计.请求次数; },
+                                幕后请求选项,
+                                signal: abortSignal,
+                                检查有效,
+                                onResponse: resp => { ch2ResponseLog = resp; },
+                                onProgress: 文字 => { updatingStore.message = `[通道2/幕后] ${文字}`; },
+                                onStats: 统计 => { ch2耗时 = 统计.请求耗时; ch2次数 = 统计.请求次数; },
                             });
                             检查有效();
                             parsed2 = ch2Res.parsed;
                             ch2状态 = `完成 ${secs(ch2耗时)}s(${ch2次数}次)`;
                         } catch (err) {
                             if (abortSignal.aborted || 已切聊天() || (err instanceof Error && err.name === '失效更新')) throw err;
-                            const msg = err instanceof Error ? err.message : String(err);
-                            console.warn('[彼方·双通道] 通道 2（纯幕后）失败，已降级保留通道 1 结果:', err);
-                            本轮备注.push(`[双通道·幕后降级] 通道 2 失败（已保留通道 1 结果，跳过 ${activeOffscreenNames.length} 人）：${msg.slice(0, 120)}`);
-                            for (const n of activeOffscreenNames) 节流跳过集.add(n);
-                            ch2状态 = '降级跳过';
-                            ch2ResponseLog = `（降级跳过，错误：${msg}）`;
+                            ({ ch2状态, ch2ResponseLog } = 记录幕后降级(err, activeOffscreenNames, 节流跳过集, 本轮备注));
                         }
                     }
                 } else {
@@ -622,24 +628,19 @@ async function updateNpcStates(host: Host, force = false) {
                 });
                 let 请求结果;
                 if (生理走副接口 && !跳过生理副) {
-                    const 副开始 = Date.now();
-                    const subAbort = new AbortController();
-                    const forwardAbort = () => subAbort.abort();
-                    if (abortSignal.aborted) subAbort.abort();
-                    else abortSignal.addEventListener('abort', forwardAbort, { once: true });
-                    const watchedMain = mainTask.catch(err => { subAbort.abort(); throw err; });
-                    const subTask = 请求生理副模型({ host, settings, data, recent, force, storySpan, signal: subAbort.signal })
-                        .finally(() => { 副耗时 = Date.now() - 副开始; });
-                    try {
-                        const [mainSettled, subSettled] = await Promise.allSettled([watchedMain, subTask]);
-                        检查有效();
-                        if (mainSettled.status === 'rejected') { parseError = toErr(mainSettled.reason); throw mainSettled.reason; }
-                        请求结果 = mainSettled.value;
-                        if (subSettled.status === 'fulfilled') subPhysioParsed = subSettled.value;
-                        else console.warn('[彼方·生理副接口] 并行任务异常（已忽略，主模型照常落盘）:', subSettled.reason);
-                    } finally {
-                        abortSignal.removeEventListener('abort', forwardAbort);
-                    }
+                    const 并发结果 = await 执行伴随并发({
+                        abortSignal,
+                        mainTask,
+                        startSub: sig => {
+                            const 副开始 = Date.now();
+                            return 请求生理副模型({ host, settings, data, recent, force, storySpan, signal: sig })
+                                .finally(() => { 副耗时 = Date.now() - 副开始; });
+                        },
+                        检查有效,
+                        onMainError: err => { parseError = err; },
+                    });
+                    请求结果 = 并发结果.main;
+                    subPhysioParsed = 并发结果.sub;
                 } else {
                     try { 请求结果 = await mainTask; } catch (error) { parseError = toErr(error); throw error; }
                     检查有效();

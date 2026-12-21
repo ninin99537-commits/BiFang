@@ -2,6 +2,7 @@
 import { klona } from 'klona';
 import { 是休眠, 是已故, 生理已检键 } from './卡字段';
 import { PHYSIO_FIELDS } from './生理规则';
+import { 查找旧卡, 名字命中集合 } from './提及';
 import { 调用决策接口, type 决策答案项 } from '../共用/决策接口';
 
 export {
@@ -375,10 +376,6 @@ function 字段转对比文本(val: unknown): string {
     }
 }
 
-function 拆别名(raw: unknown): string[] {
-    return String(raw ?? '').split(/[、,，；;/|]/).map(s => s.trim()).filter(Boolean);
-}
-
 function 提取变更展示(field: string, oldText: string, newText: string): string {
     if (field === '近期关键事件' && oldText && newText.startsWith(oldText)) {
         const appended = newText.slice(oldText.length).replace(/^[\s;；\n]+/, '').trim();
@@ -418,29 +415,15 @@ export async function 执行后置防全知质检(params: {
     };
     const 待审列表: 待审项[] = [];
 
-    const 查找旧卡 = (npc: string, newCard?: Record<string, any>) => {
-        const 直接 = params.oldNpcMap?.[npc];
-        if (直接 && typeof 直接 === 'object') return 直接;
-        for (const alias of 拆别名(newCard?.['曾用名'])) {
-            const 命中 = params.oldNpcMap?.[alias];
-            if (命中 && typeof 命中 === 'object') return 命中;
-        }
-        return undefined;
-    };
+    const 查找旧 = (npc: string, newCard?: Record<string, any>) => 查找旧卡(params.oldNpcMap, npc, newCard);
 
     for (const npc of params.updatedNames ?? []) {
         const newCard = params.newNpcMap?.[npc];
-        const oldCard = 查找旧卡(npc, newCard);
+        const oldCard = 查找旧(npc, newCard);
         if (!oldCard || !newCard || typeof oldCard !== 'object' || typeof newCard !== 'object') continue;
         if (是已故(oldCard) || 是已故(newCard) || 是休眠(oldCard) || 是休眠(newCard)) continue;
-        const 远端 =
-            远端集.has(npc)
-            || 拆别名(oldCard['曾用名']).some(a => 远端集.has(a))
-            || 拆别名(newCard['曾用名']).some(a => 远端集.has(a));
-        const 在场 = !远端 && (
-            同场集.has(npc)
-            || 拆别名(oldCard['曾用名']).some(a => 同场集.has(a))
-            || 拆别名(newCard['曾用名']).some(a => 同场集.has(a)));
+        const 远端 = 名字命中集合(远端集, npc, oldCard, newCard);
+        const 在场 = !远端 && 名字命中集合(同场集, npc, oldCard, newCard);
 
         for (const field of 防全知审查字段) {
             const oldText = 字段转对比文本(oldCard[field]);
@@ -487,7 +470,7 @@ export async function 执行后置防全知质检(params: {
     for (const item of 待审列表) { const 组 = 按NPC.get(item.npc) ?? []; 组.push(item); 按NPC.set(item.npc, 组); }
     const 秘密段 = [...按NPC.keys()].map(npc => {
         const 新卡 = params.newNpcMap?.[npc];
-        const 旧卡 = 查找旧卡(npc, 新卡);
+        const 旧卡 = 查找旧(npc, 新卡);
         // ⚠ 零截断纪律：秘密底牌**整段给**（这是判断"有没有被抄进可见字段"的唯一依据，
         //   砍半句会让"同伙：老王"变成"同伙：老"，质检据此放行就是错的）。
         const 旧账 = String(旧卡?.['暗线账本'] ?? '').trim();
@@ -676,12 +659,7 @@ export function 应用防全知质检结果(params: {
         for (const hit of 质检结果.命中) {
             const newCard = newNpcMap?.[hit.npc];
             if (!newCard || typeof newCard !== 'object') continue;
-            let oldCard = oldNpcMap?.[hit.npc];
-            if (!oldCard || typeof oldCard !== 'object') {
-                for (const alias of 拆别名(newCard['曾用名'])) {
-                    if (oldNpcMap?.[alias] && typeof oldNpcMap[alias] === 'object') { oldCard = oldNpcMap[alias]; break; }
-                }
-            }
+            const oldCard = 查找旧卡(oldNpcMap, hit.npc, newCard);
             const oldVal = oldCard && typeof oldCard === 'object' ? oldCard[hit.field] : undefined;
             if (oldVal !== undefined && oldVal !== null && String(oldVal).trim() !== '') {
                 newCard[hit.field] = klona(oldVal);

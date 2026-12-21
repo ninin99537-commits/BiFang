@@ -1,4 +1,5 @@
-import { parse as parseJson5 } from 'json5';
+import { parseJson5 } from '../共用/宽松JSON';
+import { 拆别名 } from './提及';
 import { 建档必填字段, 每次必返字段, 允许AI清空字段, 值形态表, 顶层保留键, CARD_FIELDS, 生理已检键 } from './卡字段';
 import { PHYSIO_FIELDS } from './生理规则';
 import { parseStoryTime } from './剧情时间';
@@ -27,8 +28,10 @@ function 括号诊断(text: string): string {
     const 判 = 引号 % 2 ? '(奇数←字符串状态被打翻)' : 左 > 右 ? '(左多←截断)' : '';
     return `诊断: '{' ${左} / '}' ${右} / '"' ${引号}${判}`;
 }
-function 像彼方载荷(text: string) {
-    return PAYLOAD_KEYS.some(k => text.includes(`"${k}"`) || text.includes(`'${k}'`) || text.includes(`${k}:`));
+function 像彼方载荷(text: string, 额外键?: readonly string[]) {
+    if (PAYLOAD_KEYS.some(k => text.includes(`"${k}"`) || text.includes(`'${k}'`) || text.includes(`${k}:`)))
+        return true;
+    return Boolean(额外键?.some(k => k && (text.includes(`"${k}"`) || text.includes(`'${k}'`) || text.includes(`${k}:`))));
 }
 function 剥离思考标签(text: string): string {
     const s = String(text ?? '').replace(/<think\b[^>]*>[\s\S]*?<\/think>/gi, '');
@@ -134,12 +137,15 @@ function stripThinkingFields(text: unknown) {
     return result;
 }
 
-function parseModelResponse(content: string) {
+type 解析选项 = { 允许键名?: readonly string[]; 允许空对象?: boolean };
+function parseModelResponse(content: string, 选项?: 解析选项) {
     let text = 剥离思考标签(content);
     const fence = text.match(/^```(?:json|yaml)?\s*([\s\S]*?)\s*```$/);
     if (fence) text = fence[1].trim();
     text = 去信封(text);
-    const sliced = 提取配平对象(text, 200, 像彼方载荷)[0];
+    const 匹配载荷 = (cand: string) =>
+        像彼方载荷(cand, 选项?.允许键名) || (Boolean(选项?.允许空对象) && /^\{\s*\}$/.test(cand.trim()));
+    const sliced = 提取配平对象(text, 200, 匹配载荷)[0];
     if (!sliced) {
         throw Error(`AI 没有返回 JSON 对象（只输出了文字/推理内容, 或大括号不配平可能被截断）。\n原始内容: ${报错预览(content, 400)}\n${括号诊断(content)}`);
     }
@@ -150,7 +156,7 @@ function parseModelResponse(content: string) {
         : [escapeRawControlCharsInStrings(text), text];
     let lastError: unknown;
     for (const candidate of candidates) {
-        if (!像彼方载荷(candidate)) continue;
+        if (!匹配载荷(candidate)) continue;
         for (const parse of PARSERS) {
             try { return parse(candidate); } catch (e) { lastError = e; }
         }
@@ -256,16 +262,20 @@ function validateParsedFormat(parsed: unknown, existingCards: Record<string, any
 type 请求参数 = {
     messages: any[]; 预填充: boolean; 现有卡: Record<string, any>; 名单: string[];
     玩家名: string; 自动建档: boolean; 生理监测: boolean; signal: AbortSignal;
+    纯幕后名单?: readonly string[];
     发请求: (messages: any[], options: { signal: AbortSignal }) => Promise<string>;
     记日志: (partial: any) => void; 报进度: (文字: string) => void; 最多尝试?: number;
     记录请求统计?: (统计: { 请求耗时: number; 请求次数: number }) => void;
 };
 
 async function 请求并校验(params: 请求参数): Promise<{ parsed: any; 请求耗时: number; 请求次数: number }> {
-    const { messages, 预填充, signal, 最多尝试, 发请求, 记日志, 报进度, 记录请求统计, 现有卡, 名单, 玩家名, 自动建档, 生理监测 } = params;
+    const { messages, 预填充, signal, 最多尝试, 发请求, 记日志, 报进度, 记录请求统计, 现有卡, 名单, 玩家名, 自动建档, 生理监测, 纯幕后名单 } = params;
+    const 解析 = 纯幕后名单
+        ? (raw: string) => parseModelResponse(raw, { 允许键名: 纯幕后名单, 允许空对象: true })
+        : parseModelResponse;
     return await 共用请求并校验({
         messages, 预填充, signal, 最多尝试, 发请求, 记日志, 报进度, 记录请求统计,
-        解析: parseModelResponse,
+        解析,
         校验: (parsed) => {
             const skipCheckNames = 自动建档 === false
                 ? new Set(
@@ -273,7 +283,7 @@ async function 请求并校验(params: 请求参数): Promise<{ parsed: any; 请
                         .filter(({ 名, 卡 }) => {
                             if (!名 || 名 === 玩家名) return false;
                             if (名单.includes(名) || 现有卡[名]) return false;
-                            const 别名命中 = String(卡?.['曾用名'] ?? '').split(/[、,，；;/|]/).map(s => s.trim()).filter(Boolean)
+                            const 别名命中 = 拆别名(卡?.['曾用名'])
                                 .some(alias => alias !== 名 && alias !== 玩家名 && (名单.includes(alias) || !!现有卡[alias]));
                             return !别名命中;
                         })

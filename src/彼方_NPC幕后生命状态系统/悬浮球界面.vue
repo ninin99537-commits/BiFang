@@ -135,7 +135,7 @@ import { 应显示更新弹条 } from '../共用/更新弹条判定';
 import { use名单草稿, 规范标签名单 } from '../共用/名单草稿';
 import { storeToRefs } from 'pinia';
 import type { Ref } from 'vue';
-import { PhArrowsClockwise, PhEye, PhEyeSlash, PhMoon, PhSun, PhX } from '@phosphor-icons/vue';
+import { PhArrowsClockwise, PhEye, PhEyeSlash, PhMoon, PhSun, PhX } from './图标';
 import { chatCompletion, fetchModelList } from './api';
 import { 测试决策接口 } from './决策模型';
 import { useSettingsStore } from './settings';

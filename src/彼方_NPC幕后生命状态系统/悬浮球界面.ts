@@ -42,19 +42,22 @@ function mountFloatingOrb(host: Host) {
         win?.__bfOpenPanel?.();
       } catch { /* 忽略跨帧打开失败 */ }
     };
-    const styleCopyTimers: Array<ReturnType<typeof window.setTimeout>> = [];
-    const clearStyleCopyTimers = () => { while (styleCopyTimers.length > 0) window.clearTimeout(styleCopyTimers.pop()); };
+    let styleObserver: MutationObserver | null = null;
+    const stopStyleObserver = () => { styleObserver?.disconnect(); styleObserver = null; };
     $app.on('load', () => {
       const nestedDoc = ($app[0] as HTMLIFrameElement).contentDocument;
       if (!nestedDoc) return;
       copyStylesTo(nestedDoc);
       app.mount(nestedDoc.body);
       $app[0].style.pointerEvents = 'auto';
-      clearStyleCopyTimers();
-      styleCopyTimers.push(window.setTimeout(() => copyStylesTo(nestedDoc), 300), window.setTimeout(() => copyStylesTo(nestedDoc), 1200));
+      stopStyleObserver();
+      if (typeof MutationObserver !== 'undefined') {
+        styleObserver = new MutationObserver(() => copyStylesTo(nestedDoc));
+        styleObserver.observe(document.head, { childList: true });
+      }
     });
     $(window).on('pagehide', () => {
-      clearStyleCopyTimers();
+      stopStyleObserver();
       app.unmount();
       $app.remove();
       document.getElementById('bf-orb-force-style')?.remove();

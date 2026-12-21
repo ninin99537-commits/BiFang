@@ -63,7 +63,7 @@ export function 提取已知场所表(npcMap: Record<string, any> | null | undef
 }
 
 /** 轻度场所归一：若单段场所名是某完整场所按「·」切分的末尾段（>=2字）且在当前涉及的完整场所中无多义冲突，则归入完整场所名。 */
-export function 构造场所归一映射(场所列表: readonly string[]): Map<string, string> {
+function 构造场所归一映射(场所列表: readonly string[]): Map<string, string> {
     const 映射 = new Map<string, string>();
     const 末尾归属 = new Map<string, Set<string>>();
     for (const 原 of 场所列表) {

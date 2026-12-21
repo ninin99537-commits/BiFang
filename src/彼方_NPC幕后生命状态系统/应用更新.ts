@@ -10,14 +10,14 @@ import { 对齐副模型生理补丁, 允许副模型字段 } from './生理副�
 import { 读取台账, 未回票编号, 新建台账诊断, 待核对事务 } from './事务台账';
 import type { 幕后事务 } from './事务台账';
 import type { 彼方数据 } from './快照';
+import { 拆别名, 按名或曾用名定位, 名字命中集合 } from './提及';
 import _ from 'lodash';
 
 const maskBaseUrl = (url: string) => String(url || '').trim().replace(/([?&](?:key|token|api_key|apiKey|apikey)=)[^&]*/gi, '$1***');
-const 拆曾用名 = (raw: unknown): string[] => String(raw ?? '').split(/[、,，；;/|]/).map(s => s.trim()).filter(Boolean);
 function resolveRenamedNpc(newData: 彼方数据, name: string, card: Record<string, any> | undefined, playerName: string | null) {
     const rawAlias = String(card?.['曾用名'] ?? '').trim();
     if (rawAlias && !newData.NPC[name]) {
-        const matched = 拆曾用名(rawAlias).find(旧名 => 旧名 !== name && 旧名 !== playerName && Boolean(newData.NPC[旧名]));
+        const matched = 拆别名(rawAlias).find(旧名 => 旧名 !== name && 旧名 !== playerName && Boolean(newData.NPC[旧名]));
         if (matched) {
             console.info(`[彼方] NPC改名合并: ${matched} → ${name}, 旧卡状态并入新卡`);
             const oldCard = newData.NPC[matched];
@@ -72,7 +72,7 @@ function applyUpdate(data: 彼方数据, parsed: Record<string, any> | null, pla
     else console.warn('[彼方] AI 输出缺少"剧情时间": 本轮跳过跨度补写(无时间基准), 生理周期推进沿用旧基准');
     const isTrackedNpc = (name: string) => newData.名单.includes(name) || !!newData.NPC[name], 同场集 = new Set(inSceneHint);
     const hasTrackedAlias = (card: Record<string, any> | undefined, name: string) =>
-        拆曾用名(card?.['曾用名']).some(旧名 => 旧名 !== name && 旧名 !== playerName && isTrackedNpc(旧名));
+        拆别名(card?.['曾用名']).some(旧名 => 旧名 !== name && 旧名 !== playerName && isTrackedNpc(旧名));
     const skippedNewNpcs: string[] = [], updatedNames: string[] = [];
     const 旧卡表: Record<string, Record<string, any> | undefined> = {}, 未回票记录: Record<string, string[]> = {};
     const 立场汇总 = { 非恋爱人数: 0, 收到事件人数: 0, 变更人数: 0, 缺依据: 0, 非法: 0 };
@@ -80,10 +80,7 @@ function applyUpdate(data: 彼方数据, parsed: Record<string, any> | null, pla
         const 诊断 = 新建台账诊断(), 立场诊断 = 新建立场诊断(), 旧台账 = 读取台账(旧卡?.['未完成事项']);
         const 需核对 = new Set(待核对事务(旧台账, storyTimeText).map(项 => 项.编号));
         const 未回票 = 未回票编号(旧台账, 新卡?.['未完成事项']).filter(编号 => 需核对.has(编号));
-        const 本轮同场 = 同场集.has(名字)
-            || (!!原名 && 同场集.has(原名))
-            || 拆曾用名(旧卡?.['曾用名']).some(n => 同场集.has(n))
-            || 拆曾用名(新卡?.['曾用名']).some(n => 同场集.has(n));
+        const 本轮同场 = (!!原名 && 同场集.has(原名)) || 名字命中集合(同场集, 名字, 旧卡, 新卡);
         const 合并后 = 合并(旧卡, 新卡, { 剧情时间: storyTimeText, 写入: '增量', 空值: '跳过', 钩子: '全部', 生理关闭: !生理监测, 主角名: playerName ?? '', 立场诊断, 本轮同场, 本轮时刻, 本轮楼层, npc名: 名字 }, 诊断);
         // 累计停滞追踪：位置严格判异，当前在做/当前状态过滤同义改写；老卡没有该键时从本轮开始计
         const 旧变化时刻 = String(旧卡?.[核心变化时刻键] ?? '').trim();
@@ -145,12 +142,10 @@ function applyUpdate(data: 彼方数据, parsed: Record<string, any> | null, pla
     const deceasedSet = new Set<string>();
     for (const entry of deceasedEntries) {
         deceasedSet.add(entry.名);
-        const 目标名 = newData.NPC[entry.名]
-            ? entry.名
-            : Object.entries(newData.NPC).find(([, c]) => 拆曾用名(c?.['曾用名']).includes(entry.名))?.[0];
+        const 目标名 = 按名或曾用名定位(newData.NPC, entry.名);
         if (目标名) {
             deceasedSet.add(目标名);
-            for (const alias of 拆曾用名(newData.NPC[目标名]?.['曾用名'])) deceasedSet.add(alias);
+            for (const alias of 拆别名(newData.NPC[目标名]?.['曾用名'])) deceasedSet.add(alias);
         }
     }
     // 阶段 1：主角剔除、autoTrack、防诈尸与改名迁移
@@ -162,7 +157,7 @@ function applyUpdate(data: 彼方数据, parsed: Record<string, any> | null, pla
             continue;
         }
         if (!autoTrack && !isTrackedNpc(name) && !hasTrackedAlias(card, name)) { skippedNewNpcs.push(name); continue; }
-        const 匹配已故别名 = !newData.NPC[name] ? 拆曾用名(card?.['曾用名']).find(旧名 => 旧名 !== name && 旧名 !== playerName && 是已故(newData.NPC[旧名])) : undefined;
+        const 匹配已故别名 = !newData.NPC[name] ? 拆别名(card?.['曾用名']).find(旧名 => 旧名 !== name && 旧名 !== playerName && 是已故(newData.NPC[旧名])) : undefined;
         if (是已故(newData.NPC[name]) || 匹配已故别名) { console.info(`[彼方] NPC「${是已故(newData.NPC[name]) ? name : 匹配已故别名}」已故，忽略模型本轮返回的状态卡覆盖`); continue; }
         const resolved = resolveRenamedNpc(newData, name, card, playerName);
         if (是已故(resolved.oldCard)) { console.info(`[彼方] NPC「${resolved.name}」已故，忽略模型本轮返回的状态卡覆盖`); continue; }
@@ -182,7 +177,7 @@ function applyUpdate(data: 彼方数据, parsed: Record<string, any> | null, pla
         const 登记权威名 = (authName: string, cardA?: Record<string, any>, cardB?: Record<string, any>) => {
             if (!authName || deceasedSet.has(authName) || 是已故(cardA) || 是已故(cardB)) return;
             名称索引.set(authName, authName);
-            for (const alias of [...拆曾用名(cardA?.['曾用名']), ...拆曾用名(cardB?.['曾用名'])]) {
+            for (const alias of [...拆别名(cardA?.['曾用名']), ...拆别名(cardB?.['曾用名'])]) {
                 if (alias && !名称索引.has(alias)) 名称索引.set(alias, authName);
             }
         };
@@ -221,9 +216,7 @@ function applyUpdate(data: 彼方数据, parsed: Record<string, any> | null, pla
     }
     const deceasedNpcs: string[] = [];
     for (const entry of deceasedEntries) {
-        const 匹配名 = newData.NPC[entry.名]
-            ? entry.名
-            : Object.entries(newData.NPC).find(([, c]) => 拆曾用名(c?.['曾用名']).includes(entry.名))?.[0];
+        const 匹配名 = 按名或曾用名定位(newData.NPC, entry.名);
         const card = 匹配名 ? newData.NPC[匹配名] : undefined;
         if (!card || !匹配名) continue;
         const wasDeceased = 是已故(card);
@@ -249,7 +242,7 @@ function applyUpdate(data: 彼方数据, parsed: Record<string, any> | null, pla
             const 近况 = `${事务.结果 || 事务.内容}（和${名}一起）`;
             let 新关系 = 回写人际近况(原关系, 名, 近况);
             if (新关系 === 原串) {
-                for (const 旧名 of 拆曾用名(新卡['曾用名'])) {
+                for (const 旧名 of 拆别名(新卡['曾用名'])) {
                     if (旧名 !== 名 && (新关系 = 回写人际近况(原关系, 旧名, 近况)) !== 原串) break;
                 }
             }
@@ -302,4 +295,4 @@ function applyUpdate(data: 彼方数据, parsed: Record<string, any> | null, pla
     return { 数据: newData, 摘要: { 更新: updatedNames, 移除: [], 已故: deceasedNpcs, 跳过: skippedNewNpcs, 未回票: 未回票记录, ...(互动结果.唤醒.length > 0 ? { 唤醒: 互动结果.唤醒 } : {}) } };
 }
 
-export { applyUpdate, maskBaseUrl };
+export { applyUpdate, maskBaseUrl, 归一已故NPC };

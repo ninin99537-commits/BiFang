@@ -38,10 +38,42 @@ export function 单字名疑似出现(text: string, ch: string): boolean {
     return new RegExp(`${单字左边界}${escaped}${单字右排除}`, 'u').test(text);
 }
 
+/** 按常用分隔符拆分曾用名/别名列表 */
+export function 拆别名(raw: unknown): string[] {
+    return String(raw ?? '').split(/[、,，；;/|]/).map(项 => 项.trim()).filter(Boolean);
+}
+
 /** 这张卡认哪些名字：键名本身 + 曾用名（多别名按顿号/逗号/斜杠拆分） */
 export function 别名们(名: string, 卡: Record<string, any> | undefined): string[] {
-    const 曾用 = String(卡?.['曾用名'] ?? '').split(/[、,，；;/|]/).map(项 => 项.trim()).filter(Boolean);
-    return [...new Set([String(名 ?? '').trim(), ...曾用].filter(Boolean))];
+    return [...new Set([String(名 ?? '').trim(), ...拆别名(卡?.['曾用名'])].filter(Boolean))];
+}
+
+/** 判断名字或其曾用名是否命中给定集合 */
+export function 名字命中集合(集合: ReadonlySet<string>, 名: string, ...卡们: Array<Record<string, any> | null | undefined>): boolean {
+    if (集合.has(名)) return true;
+    return 卡们.some(卡 => 拆别名(卡?.['曾用名']).some(a => 集合.has(a)));
+}
+
+/** 先按权威名精确查旧卡，未命中再按新卡的「曾用名」回查旧卡（改名合并兼容） */
+export function 查找旧卡(
+    npcMap: Record<string, any> | null | undefined,
+    名: string,
+    新卡?: Record<string, any> | null,
+): Record<string, any> | undefined {
+    const 直接 = npcMap?.[名];
+    if (直接 && typeof 直接 === 'object') return 直接;
+    for (const alias of 拆别名(新卡?.['曾用名'])) {
+        const 命中 = npcMap?.[alias];
+        if (命中 && typeof 命中 === 'object') return 命中;
+    }
+    return undefined;
+}
+
+/** 在现有卡表中按精确名或卡面「曾用名」反向定位权威键名 */
+export function 按名或曾用名定位(npcMap: Record<string, any> | null | undefined, 名: string): string | undefined {
+    if (!npcMap || !名) return undefined;
+    if (npcMap[名]) return 名;
+    return Object.entries(npcMap).find(([, c]) => 拆别名(c?.['曾用名']).includes(名))?.[0];
 }
 
 /** 世界书明细条激活关键词：全名与曾用名在前，长度≥2 的名字拆段在后，去重截断到上限 */

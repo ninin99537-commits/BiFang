@@ -221,11 +221,13 @@ function parse_configuration(entry: Entry): (_env: any, argv: any) => webpack.Co
     .includes('@obfuscate');
   const script_filepath = path.parse(entry.script);
 
-  return (_env, argv) => ({
+  return (_env, argv) => {
+    const isProd = argv.mode === 'production';
+    return {
     experiments: {
       outputModule: true,
     },
-    devtool: argv.mode === 'production' ? 'source-map' : 'eval-source-map',
+    devtool: isProd ? 'source-map' : 'eval-source-map',
     watchOptions: {
       // 编辑器/工具的原子写会在源码旁留下 .xxx.tmpdir/ 临时目录，里面的文件经常被锁住；
       // chokidar 去 watch 它就会 EBUSY 崩掉（dev 服务跟着一起退）。临时文件一律不看。
@@ -285,14 +287,17 @@ function parse_configuration(entry: Entry): (_env: any, argv: any) => webpack.Co
             },
             {
               test: /\.(sa|sc)ss$/,
-              use: ['postcss-loader', 'sass-loader'],
+              use: [
+                { loader: 'postcss-loader', options: { sourceMap: !isProd } },
+                { loader: 'sass-loader', options: { sourceMap: !isProd } },
+              ],
               resourceQuery: /raw/,
               type: 'asset/source',
               exclude: /node_modules/,
             },
             {
               test: /\.css$/,
-              use: ['postcss-loader'],
+              use: [{ loader: 'postcss-loader', options: { sourceMap: !isProd } }],
               resourceQuery: /raw/,
               type: 'asset/source',
               exclude: /node_modules/,
@@ -319,14 +324,17 @@ function parse_configuration(entry: Entry): (_env: any, argv: any) => webpack.Co
             },
             {
               test: /\.(sa|sc)ss$/,
-              use: ['postcss-loader', 'sass-loader'],
+              use: [
+                { loader: 'postcss-loader', options: { sourceMap: !isProd } },
+                { loader: 'sass-loader', options: { sourceMap: !isProd } },
+              ],
               resourceQuery: /url/,
               type: 'asset/inline',
               exclude: /node_modules/,
             },
             {
               test: /\.css$/,
-              use: ['postcss-loader'],
+              use: [{ loader: 'postcss-loader', options: { sourceMap: !isProd } }],
               resourceQuery: /url/,
               type: 'asset/inline',
               exclude: /node_modules/,
@@ -387,9 +395,9 @@ function parse_configuration(entry: Entry): (_env: any, argv: any) => webpack.Co
                     test: /\.vue\.s(a|c)ss$/,
                     use: [
                       { loader: 'vue-style-loader', options: { ssrId: true } },
-                      { loader: 'css-loader', options: { url: false } },
-                      'postcss-loader',
-                      'sass-loader',
+                      { loader: 'css-loader', options: { url: false, sourceMap: !isProd } },
+                      { loader: 'postcss-loader', options: { sourceMap: !isProd } },
+                      { loader: 'sass-loader', options: { sourceMap: !isProd } },
                     ],
                     exclude: /node_modules/,
                   },
@@ -397,8 +405,8 @@ function parse_configuration(entry: Entry): (_env: any, argv: any) => webpack.Co
                     test: /\.vue\.css$/,
                     use: [
                       { loader: 'vue-style-loader', options: { ssrId: true } },
-                      { loader: 'css-loader', options: { url: false } },
-                      'postcss-loader',
+                      { loader: 'css-loader', options: { url: false, sourceMap: !isProd } },
+                      { loader: 'postcss-loader', options: { sourceMap: !isProd } },
                     ],
                     exclude: /node_modules/,
                   },
@@ -406,15 +414,19 @@ function parse_configuration(entry: Entry): (_env: any, argv: any) => webpack.Co
                     test: /\.s(a|c)ss$/,
                     use: [
                       'style-loader',
-                      { loader: 'css-loader', options: { url: false } },
-                      'postcss-loader',
-                      'sass-loader',
+                      { loader: 'css-loader', options: { url: false, sourceMap: !isProd } },
+                      { loader: 'postcss-loader', options: { sourceMap: !isProd } },
+                      { loader: 'sass-loader', options: { sourceMap: !isProd } },
                     ],
                     exclude: /node_modules/,
                   },
                   {
                     test: /\.css$/,
-                    use: ['style-loader', { loader: 'css-loader', options: { url: false } }, 'postcss-loader'],
+                    use: [
+                      'style-loader',
+                      { loader: 'css-loader', options: { url: false, sourceMap: !isProd } },
+                      { loader: 'postcss-loader', options: { sourceMap: !isProd } },
+                    ],
                     exclude: /node_modules/,
                   },
                 ] as any[])
@@ -423,9 +435,9 @@ function parse_configuration(entry: Entry): (_env: any, argv: any) => webpack.Co
                     test: /\.s(a|c)ss$/,
                     use: [
                       MiniCssExtractPlugin.loader,
-                      { loader: 'css-loader', options: { url: false } },
-                      'postcss-loader',
-                      'sass-loader',
+                      { loader: 'css-loader', options: { url: false, sourceMap: !isProd } },
+                      { loader: 'postcss-loader', options: { sourceMap: !isProd } },
+                      { loader: 'sass-loader', options: { sourceMap: !isProd } },
                     ],
                     exclude: /node_modules/,
                   },
@@ -433,8 +445,8 @@ function parse_configuration(entry: Entry): (_env: any, argv: any) => webpack.Co
                     test: /\.css$/,
                     use: [
                       MiniCssExtractPlugin.loader,
-                      { loader: 'css-loader', options: { url: false } },
-                      'postcss-loader',
+                      { loader: 'css-loader', options: { url: false, sourceMap: !isProd } },
+                      { loader: 'postcss-loader', options: { sourceMap: !isProd } },
                     ],
                     exclude: /node_modules/,
                   },
@@ -612,7 +624,8 @@ function parse_configuration(entry: Entry): (_env: any, argv: any) => webpack.Co
         'module-import ' + (cdn[request as keyof typeof cdn] ?? `https://testingcf.jsdelivr.net/npm/${request}/+esm`),
       );
     },
-  });
+    };
+  };
 }
 
 export default config.entries.map(parse_configuration);

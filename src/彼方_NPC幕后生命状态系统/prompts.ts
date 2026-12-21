@@ -8,7 +8,7 @@ import { 建档必填字段, 值形态表, 性别相关字段, 是恋爱对象, 
 import { PHYSIO_FIELDS, 是幼年期周期, 渲染注入周期影响 } from './生理规则';
 import { 渲染立场 } from './立场规则';
 import { 计算年龄与生日 } from './出生日期';
-import { 读日期文本, 区间末, 日序 } from './剧情日期';
+import { 读日期文本, 区间末, 日序 } from './剧情日期'; import { 剧情跨度 } from './剧情时间';
 import type { 前置决策结果 } from './决策模型';
 import type { 幕后自主度 } from './settings';
 
@@ -663,9 +663,19 @@ ${JSON.stringify(input.currentCards)}${台账账况(input.currentCards, input.st
             content: 展开宏(`【最新用户输入·仅供场景判断】(玩家最近一次的行动/话语; **严格仅供你判断"谁与玩家同场景互动"**——幕后 NPC 没有听到也没有看到这段输入, 它们的任何字段(当前在做/心事/暗线账本/近期关键事件等)**严禁**反映这段输入的内容, 不得让 NPC"听说/担心/想起"玩家在这里做的事):\n${input.context}`),
         }]
         : [];
+    return 组装消息序列(用户段们, SYSTEM_PROMPT_BODY_HEAD(physioEnabled, input), userContent, 展开宏, 场景判断段);
+}
+
+function 组装消息序列(
+    用户段们: 用户段[],
+    systemContent: string,
+    userContent: string,
+    展开宏: (text: string) => string,
+    场景判断段: 提示词段[] = [],
+): 提示词形状 {
     const messages: 提示词段[] = [
         ...锚点段(用户段们, '最前', 展开宏),
-        { role: 'system', content: 展开宏(SYSTEM_PROMPT_BODY_HEAD(physioEnabled, input)) },
+        { role: 'system', content: 展开宏(systemContent) },
         ...锚点段(用户段们, '主提示词之后', 展开宏),
         ...场景判断段,
         ...锚点段(用户段们, '任务之前', 展开宏),
@@ -677,6 +687,10 @@ ${JSON.stringify(input.currentCards)}${台账账况(input.currentCards, input.st
         messages.push({ role: 'user', content: TAIL_KICKOFF });
     return { messages };
 }
+
+const 明细读法_待确认 = '带「近况待确认」的条目是暂未核实最新进展的旧承诺——它仍然真实存在(那个 NPC 确实还记着这件事), 但不必强求在本段正文立刻兑现: 需要时自然带出即可, 不必硬凑; 其余"进行中"条目照旧按事实兑现。';
+const 明细读法_场外已办 = '带「场外已办（主角未目睹）」的是角色在场外已经办妥、主角并未亲眼见到的事——可以当成背景事实自然带入(那个 NPC 确实已经办完了), 但**不要**让主角"刚刚看到"它发生。';
+const 明细读法_知情前 = '「知情」列记着这个人对**没公开的事**知道多少(知道 / 察觉 / 不知道, 括号里是来源或她以为的样子)。**同场时不知情的一方不会说出、也接不上他不知道的事**——写到他时照这一列的分寸来: 「不知道」的事他不能提、不能顺着别人的话往下接, 最多表现出「察觉」程度的起疑';
 
 const 公私分流口径 = '凡注入主 AI 的公开字段（身份锚点 / 资源/筹码 / 人际关系 / 衣物/随身物 / 当前目标 / 心事 / 近期关键事件）一律只写当前时间线下表面可见或已公开的内容；卧底身份、未暴露的能力/血脉/同伙、未出场私藏物件与秘密谋划一律只写进「暗线账本」（不注入主 AI），直到正文实际揭露后再转入公开字段。';
 const 称呼译名口径 = '建档键名与卡片引用一律以正文实际出现的称呼为准，不同译名/化名写进「曾用名」；引用主角时必须逐字原样使用【主角信息】中的名字，严禁擅自音译或改写。';
@@ -783,19 +797,7 @@ function buildOnSceneMessages(input: 更新提示词入参 & { 已知场所表?:
             content: 展开宏(`【最新用户输入·仅供场景判断】(玩家最近一次的行动/话语; 仅供判断"谁与玩家同场景互动"——未到场角色未听到也未看到这段输入，严禁在字段中反映):\n${input.context}`),
         }]
         : [];
-    const messages: 提示词段[] = [
-        ...锚点段(用户段们, '最前', 展开宏),
-        { role: 'system', content: 展开宏(systemContent) },
-        ...锚点段(用户段们, '主提示词之后', 展开宏),
-        ...场景判断段,
-        ...锚点段(用户段们, '任务之前', 展开宏),
-        { role: 'user', content: 展开宏(userContent) },
-        ...锚点段(用户段们, '任务之后', 展开宏),
-        ...锚点段(用户段们, '最后', 展开宏),
-    ];
-    if (messages.length > 0 && messages[messages.length - 1].role === 'assistant')
-        messages.push({ role: 'user', content: TAIL_KICKOFF });
-    return { messages };
+    return 组装消息序列(用户段们, systemContent, userContent, 展开宏, 场景判断段);
 }
 
 function buildOffscreenMessages(input: 幕后通道入参): 提示词形状 {
@@ -896,18 +898,7 @@ function buildOffscreenMessages(input: 幕后通道入参): 提示词形状 {
     );
 
     const userContent = 块们.join('\n\n').trim();
-    const messages: 提示词段[] = [
-        ...锚点段(用户段们, '最前', 展开宏),
-        { role: 'system', content: 展开宏(systemContent) },
-        ...锚点段(用户段们, '主提示词之后', 展开宏),
-        ...锚点段(用户段们, '任务之前', 展开宏),
-        { role: 'user', content: 展开宏(userContent) },
-        ...锚点段(用户段们, '任务之后', 展开宏),
-        ...锚点段(用户段们, '最后', 展开宏),
-    ];
-    if (messages.length > 0 && messages[messages.length - 1].role === 'assistant')
-        messages.push({ role: 'user', content: TAIL_KICKOFF });
-    return { messages };
+    return 组装消息序列(用户段们, systemContent, userContent, 展开宏);
 }
 /** 单格取值: 卡片字段可能是 undefined/null/数字, 统一转成去空白的字符串 */
 const 注入取值 = (值: unknown): string => String(值 ?? '').trim();
@@ -1138,9 +1129,9 @@ function 渲染明细正文(名: string, 卡: Record<string, any>, 上下文: �
     //    （作废 = 承诺黄了，主 AI 不该再被它占用注意力），所以那个标记不会出现在这里。
     const 说明: string[] = [];
     if (正文.some(行 => 行.includes('近况待确认')))
-        说明.push('带「近况待确认」的条目是暂未核实最新进展的旧承诺——它仍然真实存在(那个 NPC 确实还记着这件事), 但不必强求在本段正文立刻兑现: 需要时自然带出即可, 不必硬凑; 其余"进行中"条目照旧按事实兑现。');
+        说明.push(明细读法_待确认);
     if (正文.some(行 => 行.includes('场外已办（主角未目睹）')))
-        说明.push('带「场外已办（主角未目睹）」的是角色在场外已经办妥、主角并未亲眼见到的事——可以当成背景事实自然带入(那个 NPC 确实已经办完了), 但**不要**让主角"刚刚看到"它发生。');
+        说明.push(明细读法_场外已办);
     // ── 「知情」的读法（P12，欠账 8）──
     //
     //  P2a 把 18 列表格换成五项概要时，旧引导句里那句
@@ -1150,7 +1141,7 @@ function 渲染明细正文(名: string, 卡: Record<string, any>, 上下文: �
     //
     //  与上面两条**同形状**：按"标记/列在不在"决定加不加说明 —— 不出就不占 token。
     if (正文.some(行 => 行.startsWith('知情：')))
-        说明.push('「知情」列记着这个人对**没公开的事**知道多少(知道 / 察觉 / 不知道, 括号里是来源或她以为的样子)。**同场时不知情的一方不会说出、也接不上他不知道的事**——写到他时照这一列的分寸来: 「不知道」的事他不能提、不能顺着别人的话往下接, 最多表现出「察觉」程度的起疑; 只有剧情里明确安排了告知渠道(有人告诉他 / 他撞见了), 才允许这一轮之后改写它。');
+        说明.push(`${明细读法_知情前}; 只有剧情里明确安排了告知渠道(有人告诉他 / 他撞见了), 才允许这一轮之后改写它。`);
     if (说明.length === 0)
         return 正文.join('\n');
     return [...正文, ...说明].join('\n');
@@ -1289,9 +1280,9 @@ function 渲染明细头(表头: string): string {
  */
 function 渲染明细尾(): string {
     const 说明 = [
-        '带「近况待确认」的条目是暂未核实最新进展的旧承诺——它仍然真实存在(那个 NPC 确实还记着这件事), 但不必强求在本段正文立刻兑现: 需要时自然带出即可, 不必硬凑; 其余"进行中"条目照旧按事实兑现。',
-        '带「场外已办（主角未目睹）」的是角色在场外已经办妥、主角并未亲眼见到的事——可以当成背景事实自然带入(那个 NPC 确实已经办完了), 但**不要**让主角"刚刚看到"它发生。',
-        '「知情」列记着这个人对**没公开的事**知道多少(知道 / 察觉 / 不知道, 括号里是来源或她以为的样子)。**同场时不知情的一方不会说出、也接不上他不知道的事**——写到他时照这一列的分寸来: 「不知道」的事他不能提、不能顺着别人的话往下接, 最多表现出「察觉」程度的起疑。',
+        明细读法_待确认,
+        明细读法_场外已办,
+        `${明细读法_知情前}。`,
     ];
     return [...说明, 明细结束标记].join('\n');
 }
@@ -1329,7 +1320,25 @@ function 渲染明细尾(): string {
  *  单元格空 → `—`；**整列全空 → 不出该列**（与 `渲染注入表` 的 `保留` 过滤器同一口径）。
  *  这样"某个 NPC 缺接下来想做"不会产出空列，也不会留双分隔符。
  */
-function 渲染概要正文(npcEntries: [string, Record<string, any>][], _上下文: 逐轮上下文 = {}): string {
+/** 若卡面「最后剧情时刻」落后于当前世界时钟，产出极短时间锚（同日「截至HH:mm」、跨日「截至MM-DD HH:mm」）；同步或无时间返回空串 */
+function 概要滞后锚(卡: Record<string, any> | null | undefined, 当前剧情时间?: string): string {
+    const 世界末 = 区间末(String(当前剧情时间 ?? '').trim());
+    const 卡末 = 区间末(String(卡?.['最后剧情时刻'] ?? '').trim());
+    if (!世界末 || !卡末 || 卡末 === 世界末) return '';
+    const 跨 = 剧情跨度(卡末, 世界末);
+    if (!跨 || 跨.小时 <= 0) return '';
+    const 时刻 = 卡末.match(/\b(\d{1,2}:\d{2})\b/)?.[1];
+    if (!时刻) return '';
+    const 世界日 = 读日期文本(世界末);
+    const 卡日 = 读日期文本(卡末);
+    if (世界日 && 卡日 && 卡日 !== 世界日) {
+        const 月日 = 卡日.match(/\d{2}-\d{2}$/)?.[0] ?? 卡日;
+        return `（截至${月日} ${时刻}）`;
+    }
+    return `（截至${时刻}）`;
+}
+
+function 渲染概要正文(npcEntries: [string, Record<string, any>][], 上下文: 逐轮上下文 = {}): string {
     const 列们: { 列: string; 取: (卡: Record<string, any>) => string }[] = [
         { 列: '锚点', 取: 卡 => 注入取值(卡['身份锚点']) },
         { 列: '位置', 取: 卡 => 注入取值(卡['位置']) },
@@ -1337,11 +1346,16 @@ function 渲染概要正文(npcEntries: [string, Record<string, any>][], _上下
         { 列: '接下来想做', 取: 卡 => 注入取值(卡['接下来想做']) },
         { 列: '近况余波', 取: 卡 => 注入取值(卡[近况余波键]) },
     ];
-    const 行 = npcEntries.map(([名, 卡]) => ({
-        名: 注入取值(名),
-        // ⚠ 值一律过 转义竖线：否则值里的 `｜` 会和列分隔符同形（需求位 #127）
-        值: 列们.map(列 => 转义竖线(列.取(卡 ?? {}))),
-    }));
+    let 含滞后 = false;
+    const 行 = npcEntries.map(([名, 卡]) => {
+        const 滞后 = 概要滞后锚(卡, 上下文.剧情时间);
+        if (滞后) 含滞后 = true;
+        return {
+            名: `${注入取值(名)}${滞后}`,
+            // ⚠ 值一律过 转义竖线：否则值里的 `｜` 会和列分隔符同形（需求位 #127）
+            值: 列们.map(列 => 转义竖线(列.取(卡 ?? {}))),
+        };
+    });
     // 整列全空就不出（与 渲染注入表 的 保留 过滤器同一口径）
     const 保留 = 列们.map((_, i) => i).filter(i => 行.some(r => r.值[i]));
     const 首 = '【彼方 · 幕后NPC概要】';
@@ -1350,7 +1364,10 @@ function 渲染概要正文(npcEntries: [string, Record<string, any>][], _上下
     const 隔 = ' ｜ ';
     const 表头 = ['名字', ...保留.map(i => 列们[i].列)].join(隔);
     const 数据行 = 行.map(r => [r.名, ...保留.map(i => r.值[i] || '—')].join(隔));
-    return [首, 表头, ...数据行].join('\n');
+    const 尾注 = 含滞后
+        ? ['注：标「截至HH:mm」者为此前节流快照，若此刻出场请按当前剧情时间自然衔接其近况，勿机械照搬旧位置。']
+        : [];
+    return [首, 表头, ...数据行, ...尾注].join('\n');
 }
 
 /**
