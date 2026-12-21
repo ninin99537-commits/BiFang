@@ -4,7 +4,7 @@ import { 解析知情条目 } from './知情';
 import type { NpcStateCard } from './卡字段';
 import { RACE_SCALE_FIELDS, PHYSIO_FIELDS, normalizeRaceScale, 一致化生理 } from './生理规则';
 import { 切区间, 区间末, 读日期文本, 开头日期, 全部日期文本, 以日期开头, 日序 } from './剧情日期';
-import { 应用恋爱回合, 校验标签, 是合法情感倾向 } from './恋爱规则';
+import { 应用恋爱回合, 校验标签, 是合法情感倾向, 推算阶段 } from './恋爱规则';
 import { 应用立场回合, 新建立场诊断, 立场待重判键, 立场值键, 立场档键, 立场基准日期键, 立场上次互动日期键, 立场日涨键, 立场依据键, 初始立场值, 立场格式数值, 立场推算档 } from './立场规则';
 import type { 立场诊断 } from './立场规则';
 import { 合并台账, 读取台账, 清理休眠台账 } from './事务台账';
@@ -446,6 +446,20 @@ export function 合并(
         delete merged[立场基准日期键]; delete merged[立场上次互动日期键]; delete merged[立场日涨键];
         delete merged[立场依据键];
         console.info(`[彼方] ${npc名} 取消了恋爱标记 → 立场重置为 ${初始立场值}（路人），已标记「待重判」`);
+    }
+
+    // 手改路径（钩子 !== '全部'）：若玩家只改了 好感值/情欲值 而未改阶段下拉，立刻按新值推导阶段，
+    // 让面板提示「由好感值推导，一般不用手改」与紧随其后的世界书同步立即一致生效。
+    if (语境.钩子 !== '全部' && 是恋爱对象(merged)) {
+        for (const [值键, 阶段键, 轴] of [['好感值', '好感阶段', '好感'], ['情欲值', '情欲阶段', '情欲']] as const) {
+            const 新值串 = 非空串(merged[值键]);
+            const 旧值串 = 非空串(旧卡?.[值键]);
+            const 阶段未手改 = 非空串(merged[阶段键]) === 非空串(旧卡?.[阶段键]);
+            if (新值串 && 新值串 !== 旧值串 && 阶段未手改) {
+                const 数 = Number(新值串);
+                if (Number.isFinite(数)) merged[阶段键] = 推算阶段(轴, Math.max(0, Math.min(100, 数)));
+            }
+        }
     }
 
     if (语境.钩子 !== '全部') return merged;

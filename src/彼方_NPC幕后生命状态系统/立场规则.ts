@@ -131,7 +131,7 @@ export function 应用立场回合(
 
     const range = parseStoryTimeRange(String(剧情时间 ?? '').trim());
     const 本轮日期ts = 日序自时间戳(range.endTs);
-    const 基准raw = String(卡?.[立场基准日期键] ?? '').trim();
+    const 基准raw = String(卡?.[立场基准日期键] ?? '').trim() || String(卡?.['最后剧情时刻'] ?? '').trim();
     const 基准ts = 日序自时间戳(基准raw ? parseStoryTime(基准raw) : null);
 
     let 涨分 = 0, 落分 = 0, 有事件 = false;

@@ -204,7 +204,7 @@ function 应用恋爱回合(卡: Record<string, any>, 事件列表: any, storyTi
     const 事件数组 = Array.isArray(事件列表) ? 事件列表 : [];
     const range = parseStoryTimeRange(storyTimeText);
     const 本轮日期ts = 日序自时间戳(range.endTs);
-    const 基准raw = 本轮日期ts !== null ? 去空白(卡?.['恋爱基准日期']) : '';
+    const 基准raw = 本轮日期ts !== null ? (去空白(卡?.['恋爱基准日期']) || 去空白(卡?.['最后剧情时刻'])) : '';
     const 基准ts = 基准raw ? 日序自时间戳(parseStoryTime(基准raw)) : null;
     const 跨天数 = (本轮日期ts !== null && 基准ts !== null) ? Math.max(0, Math.round((本轮日期ts - 基准ts) / 86400000)) : 0;
     const 允许长跨校准 = 跨天数 >= 长跨度关系校准阈值天;
