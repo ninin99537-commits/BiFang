@@ -17,7 +17,11 @@ interface 世界书条目形状 {
     enabled?: boolean;
     disable?: boolean;
     content?: string;
-    strategy?: { type?: string; keys?: Array<string | RegExp> };
+    strategy?: {
+        type?: string;
+        keys?: Array<string | RegExp>;
+        keys_secondary?: { logic?: string; keys?: Array<string | RegExp> };
+    };
     extra?: Record<string, unknown>;
 }
 

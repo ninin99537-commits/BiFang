@@ -20,7 +20,7 @@ import { 待核对事务 } from './事务台账';
 import { 计算同地幕后分组, 计算远程传信候选, 提取已知场所表 } from './空间与互动';
 import { 计算规模 } from './规模';
 import { 格式化烟火保密切片, 读取烟火保密切片, type 烟火保密切片 } from './烟火联动';
-import { 提及名字们, 自动唤醒休眠NPC, 自动沉寂休眠NPC } from './提及';
+import { 提及名字们, 单字名段们, 单字名疑似出现, 自动唤醒休眠NPC, 自动沉寂休眠NPC } from './提及';
 
 export function 应触发幕后通道(params: {
     pureOffscreenNames: readonly string[];
@@ -248,7 +248,19 @@ export async function 收集本轮输入(参数: 取料参数) {
     const 锚点楼层 = recent[recent.length - 1]?.message_id;
     if (typeof 锚点楼层 === 'number') 参数.onAnchor?.(锚点楼层);
 
-    const 唤醒结果 = 自动唤醒休眠NPC(data.NPC ?? {}, reply);
+    // 涉正文分流与在场候选只扫描本轮新增 AI 回复（避免把前两轮旧出场角色拖进通道 1）
+    const 已处理楼层 = typeof data.处理到楼层 === 'number' && Number.isFinite(data.处理到楼层) ? data.处理到楼层 : 0;
+    const 新增楼层们 = (() => {
+        const added = recent.filter((m: any) => m.message_id > 已处理楼层);
+        return added.length > 0 ? added : recent.slice(-1);
+    })();
+    const 新增楼层id集 = new Set(新增楼层们.map((m: any) => m.message_id));
+    const 本轮新增正文 = 新增楼层们.map((m: any) => filter(m.message)).join('\n\n');
+    // 通道 2 次级键校验仅读取早于本轮的历史 AI 回复，绝不接触本轮新增正文或玩家输入
+    const 较早楼层们 = recent.filter((m: any) => !新增楼层id集.has(m.message_id));
+    const 历史次级键文本 = 较早楼层们.length > 0 ? filter(较早楼层们[较早楼层们.length - 1].message) : '';
+
+    const 唤醒结果 = 自动唤醒休眠NPC(data.NPC ?? {}, 本轮新增正文);
     let 本轮唤醒名单 = [...唤醒结果.唤醒];
     if (本轮唤醒名单.length > 0) {
         data = { ...data, NPC: 唤醒结果.NPC };
@@ -259,7 +271,9 @@ export async function 收集本轮输入(参数: 取料参数) {
     if (预判沉寂楼层 > 0) {
         const 本轮提及集 = new Set<string>();
         for (const [名, 卡] of Object.entries(data.NPC ?? {})) {
-            if (提及名字们(名, 卡).some(n => 名字出现(reply, n))) 本轮提及集.add(名);
+            if (提及名字们(名, 卡).some(n => 名字出现(reply, n)) || 单字名段们(名, 卡).some(ch => 单字名疑似出现(reply, ch))) {
+                本轮提及集.add(名);
+            }
         }
         const 预判休眠 = 自动沉寂休眠NPC(data.NPC ?? {}, 锚点楼层, 预判沉寂楼层, {
             剧情时间: data.剧情时间 ?? '', 阈值天数: settings.更新.自动休眠天数 ?? 0, 跳过名: 本轮提及集,
@@ -271,7 +285,16 @@ export async function 收集本轮输入(参数: 取料参数) {
     }
 
     let tracked = 追踪NPC(host, settings, data);
-    const rawMentionedNames = tracked.filter((name: string) => 提及名字们(name, data.NPC?.[name]).some(n => 名字出现(reply, n)));
+    const 精确提及集 = new Set(
+        tracked.filter((name: string) => 提及名字们(name, data.NPC?.[name]).some(n => 名字出现(本轮新增正文, n))),
+    );
+    const 单字语义候选 = tracked.filter((name: string) =>
+        !精确提及集.has(name) && 单字名段们(name, data.NPC?.[name]).some(ch => 本轮新增正文.includes(ch)),
+    );
+    const 单字正则命中集 = new Set(
+        单字语义候选.filter((name: string) => 单字名段们(name, data.NPC?.[name]).some(ch => 单字名疑似出现(本轮新增正文, ch))),
+    );
+    let rawMentionedNames = tracked.filter((name: string) => 精确提及集.has(name) || 单字正则命中集.has(name));
     let inSceneHint = [...rawMentionedNames];
     const replyIds = new Set(recent.map(m => m.message_id));
     const rawContext = 上下文(host, 锚点楼层, filter, 1, replyIds, 清空生效 ? clearLayer : 0);
@@ -311,7 +334,7 @@ export async function 收集本轮输入(参数: 取料参数) {
         if (人设缓存.has(name)) return 人设缓存.get(name)!;
         const alias = String(card['曾用名'] ?? '').trim();
         try {
-            const personaText = (await getPersonaTextForNpc(host, name, alias, 排除列表, 已发人设文本, 已发人设身份, 索引, 本轮环境))?.trim() ?? '';
+            const personaText = (await getPersonaTextForNpc(host, name, alias, 排除列表, 已发人设文本, 已发人设身份, 索引, 本轮环境, 本轮新增正文))?.trim() ?? '';
             人设缓存.set(name, personaText);
             if (personaText) 已发人设文本 += `\n\n${personaText}`;
             return personaText;
@@ -362,8 +385,10 @@ export async function 收集本轮输入(参数: 取料参数) {
             名, 标题: 项.标题, 组织: 项.组织,
             身份: [String((预卡们[名] as any)?.['身份锚点'] ?? '').trim(), String((预卡们[名] as any)?.['人设参考'] ?? '').trim()].filter(Boolean).join('；').slice(0, 100) || undefined,
         }))).slice(0, 4);
+        const 决策在场输入 = [...new Set([...inSceneHint, ...单字语义候选])];
         决策路由 = await 执行前置决策路由({
-            settings, reply, currentStoryTime: data.剧情时间, tracked, inSceneHint,
+            settings, reply: 本轮新增正文, currentStoryTime: data.剧情时间, tracked, inSceneHint: 决策在场输入,
+            优先在场候选: 单字语义候选,
             currentCards: 原始追踪卡, storySpanResult: spanResult,
             autoTrack: settings.更新.自动建档 !== false, 生理走副接口, 休眠候选, 保密候选, signal: 参数.signal,
         });
@@ -372,12 +397,24 @@ export async function 收集本轮输入(参数: 取料参数) {
         if (决策路由?.跨度补强文本) {
             storySpan = !spanResult ? 决策路由.跨度补强文本 : `${storySpan}；${决策路由.跨度补强文本}`;
         }
-        // 在场三分类：高置信度的「仅提及 / 远端联络」不算现场在场；未判定者保持原字符串匹配口径
+        // 在场四分类：高置信度「未出场」同时剔除出涉正文与在场名单；「仅提及 / 远端联络」仅保留在涉正文、移出在场；单字候选命中在场/提及/远端则补回
         if (决策路由?.在场判定) {
-            inSceneHint = inSceneHint.filter((name: string) => {
-                const 判定 = 决策路由!.在场判定?.[name];
-                return 判定 !== '仅提及' && 判定 !== '远端联络';
-            });
+            const 涉正文集合 = new Set(rawMentionedNames);
+            const 在场集合 = new Set(inSceneHint);
+            for (const [名, 判定] of Object.entries(决策路由.在场判定)) {
+                if (判定 === '未出场') {
+                    涉正文集合.delete(名);
+                    在场集合.delete(名);
+                } else if (判定 === '仅提及' || 判定 === '远端联络') {
+                    涉正文集合.add(名);
+                    在场集合.delete(名);
+                } else if (判定 === '在场') {
+                    涉正文集合.add(名);
+                    在场集合.add(名);
+                }
+            }
+            rawMentionedNames = tracked.filter((name: string) => 涉正文集合.has(name));
+            inSceneHint = tracked.filter((name: string) => 在场集合.has(name));
         }
         // 语义唤醒：仅自动休眠可被唤醒；移除休眠键并刷新最后提及，避免当轮被自动沉寂立刻再睡回去
         if (决策路由?.语义唤醒?.length) {
@@ -569,7 +606,7 @@ export async function 收集本轮输入(参数: 取料参数) {
                     if (!card) continue;
                     const alias = String(card['曾用名'] ?? '').trim();
                     try {
-                        const personaText = (await getPersonaTextForNpc(host, name, alias, 排除列表, offscreen已发文本, offscreen已发身份, 索引, 本轮环境))?.trim() ?? '';
+                        const personaText = (await getPersonaTextForNpc(host, name, alias, 排除列表, offscreen已发文本, offscreen已发身份, 索引, 本轮环境, 历史次级键文本))?.trim() ?? '';
                         if (personaText) {
                             card['人设参考'] = personaText;
                             offscreen已发文本 += `\n\n${personaText}`;

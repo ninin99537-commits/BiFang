@@ -250,6 +250,8 @@ const 幼年期周期正则 = /(?:幼年|未至?初潮|儿童期|未发育)/;
 const 是幼年期周期 = (卡: Record<string, any> | null | undefined): boolean =>
     幼年期周期正则.test(String(卡?.['生理周期'] ?? '').trim()) || 幼年期周期正则.test(String(卡?.['周期影响'] ?? '').trim());
 const 性欲暗示词正则 = /(?:性欲|情欲|发情|欲求|性冲动|性致|渴望亲密)/;
+const 生理元描述正则 = /(?:(?:本轮|首次|初次)[^，。,；;]{0,12}(?:登场|出场|初始化|建档|记录))|(?:初始化[^，。,；;]{0,8}(?:基础)?(?:周期|阶段|记录))|(?:(?:未出现|无)[^，。,；;]{0,6}(?:任何|显式)?生理(?:相关)?事件)/;
+const 是生理元描述 = (文本: unknown): boolean => 生理元描述正则.test(String(文本 ?? '').trim());
 const CYCLE_STAGE_INFLUENCE_RE = /(月经期|卵泡期|排卵期|黄体期|经前期)/;
 function 渲染注入周期影响(卡: Record<string, any> | null | undefined, 是恋爱: boolean): string {
     if (!卡 || typeof 卡 !== 'object' || 是幼年期周期(卡)) return '';
@@ -463,11 +465,18 @@ function 一致化生理(参数: {
             const stage = cycleStageName(dayNum, lockedLen);
             const oldStage = finalPhy.match(CYCLE_STAGE_PREFIX_RE)?.[1] ?? '';
             卡['生理周期'] = oldStage ? finalPhy.replace(CYCLE_STAGE_PREFIX_RE, `${stage} `) : `${stage} ${finalPhy}`;
-            if (oldStage && oldStage !== stage && typeof 卡['周期影响'] === 'string' && 卡['周期影响'].trim() && (卡['周期影响'].includes(oldStage) || !String(本轮更新?.['周期影响'] ?? '').trim())) {
+            const 当前影响 = typeof 卡['周期影响'] === 'string' ? 卡['周期影响'].trim() : '';
+            if (oldStage && oldStage !== stage && 当前影响 && (当前影响.includes(oldStage) || !String(本轮更新?.['周期影响'] ?? '').trim())) {
                 卡['周期影响'] = CYCLE_STAGE_INFLUENCE[stage];
                 console.warn(`[彼方] ${npc名} 生理周期阶段被修正(${oldStage}→${stage}), "周期影响"已同步替换`);
+            } else if (!是幼年期周期(卡) && (是生理元描述(当前影响) || (!当前影响 && !hasPhysioFields(旧卡)))) {
+                卡['周期影响'] = CYCLE_STAGE_INFLUENCE[stage];
             }
         }
+    }
+    if (是生理元描述(卡['周期影响'])) {
+        if (String(卡['生理周期'] ?? '').includes('哺乳期')) 卡['周期影响'] = '产后哺乳期, 身体处于恢复阶段';
+        else delete 卡['周期影响'];
     }
     delete 卡['累计受孕率']; delete 卡['受孕率记录']; delete 卡['生理结算']; delete 卡['是否怀孕'];
 
@@ -491,7 +500,7 @@ export {
     calcConceptionRate, sameDayCountFactor, CONCEPTION_RECORD_FIELD, readConceptionRecord,
     parseConceptionCount, applyConceptionCheck, 防护枚举, 防护认得, 防护缺失标记,
     parsePregnancyEventTime, extractPregnancyWeek, cycleStageName, CYCLE_STAGE_INFLUENCE,
-    CYCLE_STAGE_INFLUENCE_RE, 是幼年期周期, 渲染注入周期影响, correctPhysioByStoryTime,
+    CYCLE_STAGE_INFLUENCE_RE, 是幼年期周期, 是生理元描述, 渲染注入周期影响, correctPhysioByStoryTime,
     PREGNANCY_KNOWN_UNKNOWN, PREGNANCY_KNOWN_SUSPECT, PREGNANCY_KNOWN_CONFIRMED, PREGNANCY_KNOWN_VALUES,
     RACE_SCALE_FIELDS, normalizeRaceScale, extractGestationWeeks, extractLactationMonths,
     lactationExpired, pregnancyKnowledgeByWeek, ensurePregnancyKnowledge,

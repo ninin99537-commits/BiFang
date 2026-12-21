@@ -13,6 +13,30 @@ const 名字分隔符 = /[·・\-— \u3000]/;
 const 单段最短 = 2;
 const 关键词上限 = 8;
 const 高亲密立场档 = new Set(['交好', '亲近']);
+const 单字左边界 = '(?:^|[\\s，。！？、；;：:…—\\-“”"\'‘’（）()【】\\[\\]「」『』的之和与跟同向朝对给替帮把被叫喊问劝拦拉看盯见])';
+const 单字右排除 = '(?![我你他她它咱您了着过得不人]|大家|自己)';
+
+/** 从复合名/曾用名中提取单字拆段（如「让·基尔希斯坦」→「让」），仅用于内部提及与分流，绝不进世界书绿灯 keys */
+export function 单字名段们(名: string, 卡: Record<string, any> | undefined): string[] {
+    const 候选 = new Set<string>();
+    for (const 全名 of 别名们(名, 卡)) {
+        const 段们 = 全名.split(名字分隔符).map(s => s.trim()).filter(Boolean);
+        if (段们.length < 2) continue;
+        for (const 段 of 段们) {
+            if ([...段].length === 1 && /\p{L}/u.test(段)) 候选.add(段);
+        }
+    }
+    return [...候选];
+}
+
+/** 复合名中单字拆段的保守语境匹配（拉丁字母按非字母边界；汉字要求左侧名词语境边界且右侧非代词/助词） */
+export function 单字名疑似出现(text: string, ch: string): boolean {
+    const 字 = String(ch ?? '').trim();
+    if (!字 || [...字].length !== 1 || !text || !text.includes(字)) return false;
+    if (/^[A-Za-z]$/.test(字)) return 名字出现(text, 字);
+    const escaped = 字.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return new RegExp(`${单字左边界}${escaped}${单字右排除}`, 'u').test(text);
+}
 
 /** 这张卡认哪些名字：键名本身 + 曾用名（多别名按顿号/逗号/斜杠拆分） */
 export function 别名们(名: string, 卡: Record<string, any> | undefined): string[] {
@@ -55,9 +79,12 @@ export function 记录提及(
     const 提及: string[] = [];
     for (const [名, 卡] of Object.entries(NPC ?? {})) {
         const 名们 = 提及名字们(名, 卡);
+        const 单字们 = 单字名段们(名, 卡);
         let 最近: number | null = null;
         for (const { 楼层, 文 } of 文本们) {
-            if (名们.some(n => 名字出现(文, n))) 最近 = 最近 === null ? 楼层 : Math.max(最近, 楼层);
+            if (名们.some(n => 名字出现(文, n)) || 单字们.some(ch => 单字名疑似出现(文, ch))) {
+                最近 = 最近 === null ? 楼层 : Math.max(最近, 楼层);
+            }
         }
         const 原值 = 卡?.[提及键];
         const 旧 = typeof 原值 === 'string' && !原值.trim() ? Number.NaN : Number(原值);
@@ -79,7 +106,7 @@ export function 自动唤醒休眠NPC(NPC: Record<string, any>, 正文: string):
     const 唤醒: string[] = [];
     for (const [名, 卡] of Object.entries(NPC)) {
         if (!卡 || typeof 卡 !== 'object' || 是已故(卡) || !是自动休眠(卡)) continue;
-        if (提及名字们(名, 卡).some(n => 名字出现(正文, n))) {
+        if (提及名字们(名, 卡).some(n => 名字出现(正文, n)) || 单字名段们(名, 卡).some(ch => 单字名疑似出现(正文, ch))) {
             const 新卡 = { ...卡 };
             delete 新卡[休眠键];
             出[名] = 新卡;

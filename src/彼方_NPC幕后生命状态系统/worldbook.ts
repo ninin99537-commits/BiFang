@@ -140,15 +140,43 @@ function 报放行锚不符(家: string): void {
         + `或重建${家}的常驻条目(删掉那一条让它下次推进时重写); `
         + `两边的锚必须一致, 当前期望 "${锚}"`);
 }
+function 解析正则字面量(raw: string): RegExp | null {
+    const m = raw.match(/^\/([\s\S]+)\/([dgimsuvy]*)$/);
+    if (!m) return null;
+    try {
+        return new RegExp(m[1], m[2].replace(/g/g, ''));
+    } catch {
+        return null;
+    }
+}
 function 关键词命中(text: string, key: unknown) {
     if (key instanceof RegExp) {
         try { key.lastIndex = 0; return key.test(text); } catch { return false; }
     }
     const 词 = String(key ?? '').trim();
-    return Boolean(词) && text.toLowerCase().includes(词.toLowerCase());
+    if (!词) return false;
+    const 正则 = 解析正则字面量(词);
+    if (正则) {
+        try { return 正则.test(text); } catch { return false; }
+    }
+    return text.toLowerCase().includes(词.toLowerCase());
 }
 
-/** 兜底激活: 蓝灯常驻 + 绿灯关键词匹配（跳过向量化条目） */
+/** 校验酒馆世界书原生次级键（and_any / and_all / not_any / not_all）；无次级键直接放行 */
+function 次级键通过(entry: 世界书条目形状, scanText: string): boolean {
+    const sec = entry?.strategy?.keys_secondary;
+    const keys = Array.isArray(sec?.keys)
+        ? sec.keys.filter(k => (k instanceof RegExp) || String(k ?? '').trim().length > 0)
+        : [];
+    if (keys.length === 0) return true;
+    const logic = String(sec?.logic ?? 'and_any').trim().toLowerCase();
+    if (logic === 'and_all') return keys.every(k => 关键词命中(scanText, k));
+    if (logic === 'not_any') return !keys.some(k => 关键词命中(scanText, k));
+    if (logic === 'not_all') return !keys.every(k => 关键词命中(scanText, k));
+    return keys.some(k => 关键词命中(scanText, k));
+}
+
+/** 兜底激活: 蓝灯常驻 + 绿灯关键词匹配（含次级键，跳过向量化条目） */
 async function 内置激活(host: 世界书宿主, name: string, scanText: string): Promise<世界书条目形状[]> {
     let entries: 世界书条目形状[];
     try { entries = (await host.worldbook.entries(name)) || []; } catch { return []; }
@@ -158,7 +186,7 @@ async function 内置激活(host: 世界书宿主, name: string, scanText: strin
         if (类型 === 'vectorized') return false;
         if (类型 === 'constant') return true;
         const keys = Array.isArray(entry.strategy?.keys) ? entry.strategy.keys : [];
-        return keys.some(key => 关键词命中(scanText, key));
+        return keys.some(key => 关键词命中(scanText, key)) && 次级键通过(entry, scanText);
     });
 }
 
@@ -466,8 +494,8 @@ function 条目命中NPC(entry: 世界书条目形状, 匹配词集: Set<string>
     return 段命中.length > 0 && !条目声明他名(entry, 段命中, 精确复合);
 }
 
-/** 路径二：按 NPC 名字从预建索引收集专属绿灯条目，供人设参考注入 */
-async function getPersonaTextForNpc(host: 世界书宿主, npcName: unknown, alias: unknown = '', _excludeNames: string[] = [], 已注入文本 = '', 已发身份: Set<string> = new Set(), 索引: 世界书索引 = { 绿灯条目: [] }, 共用环境?: 求值环境) {
+/** 路径二：按 NPC 名字从预建索引收集专属绿灯条目，供人设参考注入（传入次级键文本时同步校验 keys_secondary） */
+async function getPersonaTextForNpc(host: 世界书宿主, npcName: unknown, alias: unknown = '', _excludeNames: string[] = [], 已注入文本 = '', 已发身份: Set<string> = new Set(), 索引: 世界书索引 = { 绿灯条目: [] }, 共用环境?: 求值环境, 次级键文本?: string) {
     const 环境 = 共用环境 ?? 彼方求值环境(host);
     const name = String(npcName ?? '').trim();
     if (!name || 收集世界书来源(host).length === 0) return '';
@@ -475,10 +503,12 @@ async function getPersonaTextForNpc(host: 世界书宿主, npcName: unknown, ali
     const 选项 = trimmedAlias ? { 曾用名: trimmedAlias } : undefined;
     const 精确别名 = 别名们(name, 选项);
     const 匹配词集 = new Set(世界书关键词们(name, 选项).map(s => s.toLowerCase()));
+    const 校验文本 = typeof 次级键文本 === 'string' && 次级键文本.trim() ? 次级键文本 : '';
 
     const matched: 带书名条目[] = [];
     for (const { 书名: wbName, entry } of 索引.绿灯条目) {
         if (!条目命中NPC(entry, 匹配词集, 精确别名)) continue;
+        if (校验文本 && !次级键通过(entry, 校验文本)) continue;
         if (已发身份.has(条目身份(wbName, entry))) continue;
         matched.push({ entry, 书名: wbName });
     }
@@ -498,5 +528,5 @@ async function getPersonaTextForNpc(host: 世界书宿主, npcName: unknown, ali
     return lines.join('\n\n');
 }
 
-export { getActiveWorldbookText, getPersonaTextForNpc, resetWorldbookCaches, 创建本轮求值环境, 读取世界书段, 读取常驻世界书段, 建世界书索引 };
+export { getActiveWorldbookText, getPersonaTextForNpc, resetWorldbookCaches, 创建本轮求值环境, 读取世界书段, 读取常驻世界书段, 建世界书索引, 次级键通过, 关键词命中 };
 export type { 世界书索引 };

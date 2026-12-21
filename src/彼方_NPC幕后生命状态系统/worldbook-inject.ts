@@ -1,7 +1,7 @@
 import type { Host } from './host';
 import { buildInjectionPrompt, 提取场所痕迹条目, 渲染冷档案正文, 渲染明细正文, 渲染明细表, 渲染明细头, 渲染明细尾, type 逐轮上下文 } from './prompts';
 import { ACU_BLOCKED_KEYWORDS, BIFANG_HEAD_ENTRY_NAME, BIFANG_ROLE_KEY, BIFANG_TAIL_ENTRY_NAME, BIFANG_WORLDBOOK_ENTRY_NAME, isBifangEntry, sanitizeBifangEntryName, 取条目角色, 是概要条, 是明细头, 是明细头或尾, 是明细尾 } from './彼方条目';
-import { 世界书关键词们, 提及名字们 } from './提及';
+import { 世界书关键词们, 提及名字们, 单字名段们, 单字名疑似出现 } from './提及';
 import { 名字出现, 最近回复, 正文过滤 } from './聊天取料';
 import { useMainPromptStore, type 主提示词统计 } from './日志仓';
 import { loadData, type 彼方数据 } from './快照';
@@ -456,7 +456,7 @@ function 计算当前同场名单(host: Partial<Pick<Host, 'chat'>> | null | und
         if (!最新正文)
             return [];
         return Object.entries(data?.NPC ?? {})
-            .filter(([名, 卡]) => 提及名字们(名, 卡).some(n => 名字出现(最新正文, n)))
+            .filter(([名, 卡]) => 提及名字们(名, 卡).some(n => 名字出现(最新正文, n)) || 单字名段们(名, 卡).some(ch => 单字名疑似出现(最新正文, ch)))
             .map(([名]) => 名);
     }
     catch {

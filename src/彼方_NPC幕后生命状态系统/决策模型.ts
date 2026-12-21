@@ -41,7 +41,7 @@ export const 防全知审查字段 = [
 
 export type 防全知审查字段名 = (typeof 防全知审查字段)[number];
 
-export type 在场判定值 = '在场' | '仅提及' | '远端联络';
+export type 在场判定值 = '在场' | '仅提及' | '远端联络' | '未出场';
 
 export interface 前置决策结果 {
     时间跨度?: { 档: '短' | '中' | '长' | '无'; 置信度: number };
@@ -96,6 +96,8 @@ export async function 执行前置决策路由(params: {
     currentStoryTime?: string;
     tracked: string[];
     inSceneHint: string[];
+    /** 需优先排入在场判定名额的候选（如复合名中的单字拆段命中） */
+    优先在场候选?: string[];
     currentCards: Record<string, any>;
     storySpanResult: { 小时: number; 档: '短' | '中' | '长'; 文本: string } | null;
     autoTrack: boolean;
@@ -109,7 +111,9 @@ export async function 执行前置决策路由(params: {
 }): Promise<前置决策结果 | null> {
     // 单次请求题数预算 15：基础 5 题 + 在场判定 ≤5 + 休眠唤醒 ≤4 + 保密接触复核 ≤4
     const 剩余题额 = Math.max(0, 15 - 5);
-    const 在场候选 = [...new Set((params.inSceneHint ?? []).map(x => String(x ?? '').trim()).filter(Boolean))].slice(0, Math.min(5, 剩余题额));
+    const 优先候选 = (params.优先在场候选 ?? []).map(x => String(x ?? '').trim()).filter(Boolean);
+    const 常规候选 = (params.inSceneHint ?? []).map(x => String(x ?? '').trim()).filter(Boolean);
+    const 在场候选 = [...new Set([...优先候选, ...常规候选])].slice(0, Math.min(5, 剩余题额));
     const 休眠候选 = (params.休眠候选 ?? [])
         .filter(x => x && String(x.名 ?? '').trim())
         .slice(0, Math.min(4, Math.max(0, 剩余题额 - 在场候选.length)));
@@ -182,6 +186,7 @@ export async function 执行前置决策路由(params: {
                 in_scene: '本人真正在当前场景中出场、互动或可被现场看见',
                 mentioned_only: '仅在对话、回忆或转述中被提起名字，本人并未到场',
                 remote_contact: '通过电话、传信、术法等远端联络知晓通话内容，但本人不在现场',
+                not_present: '正文中并未出现或提及该角色（仅出现同字普通词汇、误匹配或无关字眼）',
             },
         };
     });
@@ -249,7 +254,8 @@ export async function 执行前置决策路由(params: {
         const choice = ans.choice.trim();
         const 判定: 在场判定值 | '' = choice === 'in_scene' ? '在场'
             : choice === 'mentioned_only' ? '仅提及'
-                : choice === 'remote_contact' ? '远端联络' : '';
+                : choice === 'remote_contact' ? '远端联络'
+                    : choice === 'not_present' ? '未出场' : '';
         if (判定) 在场判定[名] = 判定;
     });
 
@@ -329,7 +335,8 @@ export function 格式化前置路由摘要(结果: 前置决策结果 | null): 
         const 仅提及数 = 在场值.filter(v => v === '仅提及').length;
         const 远端数 = 在场值.filter(v => v === '远端联络').length;
         const 在场数 = 在场值.filter(v => v === '在场').length;
-        片段.push(`在场判定=${在场数}在场${仅提及数 > 0 ? `/${仅提及数}仅提及` : ''}${远端数 > 0 ? `/${远端数}远端` : ''}`);
+        const 未出场数 = 在场值.filter(v => v === '未出场').length;
+        片段.push(`在场判定=${在场数}在场${仅提及数 > 0 ? `/${仅提及数}仅提及` : ''}${远端数 > 0 ? `/${远端数}远端` : ''}${未出场数 > 0 ? `/${未出场数}排除` : ''}`);
     }
     if (结果.语义唤醒?.length) 片段.push(`语义唤醒=${结果.语义唤醒.join('、')}`);
     const 保密剔除 = (结果.保密接触判定 ?? []).filter(x => !x.可接触).length;
