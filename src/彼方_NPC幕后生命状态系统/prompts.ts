@@ -261,7 +261,7 @@ Step5 跨度自检（按用户消息跨度档位；【久未更新】按各自�
 }
 const SYSTEM_PROMPT_BODY_HEAD = (physioEnabled = false, input?: 更新提示词入参) => SYSTEM_PROMPT_HEAD + SYSTEM_PROMPT_BODY(physioEnabled, input);
 type 卡集合时间参考 = { currentCards?: Record<string, any>; storyTimeHint?: string; currentStoryTime?: string };
-type 催更入参 = 卡集合时间参考 & { 立场待开局名单?: string[]; 本轮唤醒名单?: string[]; 纯幕后?: boolean };
+type 催更入参 = 卡集合时间参考 & { 立场待开局名单?: string[]; 恋爱待开局名单?: string[]; 本轮唤醒名单?: string[]; 纯幕后?: boolean };
 function 有待归档(input?: 卡集合时间参考): boolean {
     if (!input?.currentCards) return true;
     const 参考时间 = input.storyTimeHint || input.currentStoryTime || '';
@@ -297,6 +297,9 @@ function 本轮催更段(input: 催更入参): string {
     const 立场待开局 = Array.isArray(input.立场待开局名单) ? input.立场待开局名单.filter(Boolean) : [];
     if (立场待开局.length > 0)
         行们.push(`- 立场开局(以下非恋爱 NPC 尚未初始化立场, 本轮必须报一次「开局」事件): ${立场待开局.join('、')}`);
+    const 恋爱待开局 = Array.isArray(input.恋爱待开局名单) ? input.恋爱待开局名单.filter(Boolean) : [];
+    if (恋爱待开局.length > 0)
+        行们.push(`- 恋爱开局(以下恋爱对象尚未初始化关系起点, 本轮必须在「恋爱事件」中报一次 {"轴":"开局","好感":"陌生|认识|熟悉|朋友|暧昧|倾心|挚爱","情欲":"无感|有性趣|想要|饥渴","名分":"无|恋人|订婚|夫妻|炮友","依据":"出处一句话"}): ${恋爱待开局.join('、')}`);
     const 本轮唤醒 = Array.isArray(input.本轮唤醒名单) ? input.本轮唤醒名单.filter(Boolean) : [];
     if (本轮唤醒.length > 0) {
         行们.push(input.纯幕后
@@ -309,6 +312,8 @@ function 本轮催更段(input: 催更入参): string {
     const 跨日项: string[] = [];
     const 缺档项: string[] = [];
     const 暗线到期项: string[] = [];
+    const 长跨校准项: string[] = [];
+    const 目标时刻 = 区间末(参考时间) || 参考时间;
     for (const [名, 卡] of Object.entries(input.currentCards ?? {})) {
         if (建档必填字段.some(f => 值形态表[f] !== '台账数组' && !String(卡?.[f] ?? '').trim()))
             缺档项.push(名);
@@ -319,11 +324,18 @@ function 本轮催更段(input: 催更入参): string {
             待归档项.push(名);
         if (卡已跨天(卡, 参考时间))
             跨日项.push(名);
+        if (!input.纯幕后 && 目标时刻) {
+            const 起点 = 区间末(String(卡?.['最后剧情时刻'] ?? '').trim()) || 区间末(String(input.currentStoryTime ?? '').trim());
+            const 跨 = 起点 ? 剧情跨度(起点, 目标时刻) : null;
+            if (跨 && 跨.小时 >= 30 * 24) 长跨校准项.push(名);
+        }
     }
     if (待归档项.length > 0)
         行们.push(`- 往事归档(以下 NPC 卡上有「待归档事件」, 本轮请按「对象：」增量并入「往事」并保留跨日日期, 琐事直接舍弃): ${待归档项.join('、')}`);
     if (跨日项.length > 0)
         行们.push(`- 跨日核对(以下 NPC 上次更新在前一天或更早, 请对照当前日期扫一眼其「当前目标 / 心事 / 暗线账本 / 异常痕迹 / 人际关系 / 接下来想做」, 已跨天或过时的相对时间表述、旧计划与无持续物证的瞬时异常痕迹同步改写或返 "" 清除, 仍成立则不动): ${跨日项.join('、')}`);
+    if (长跨校准项.length > 0)
+        行们.push(`- 长跨度关系校准(本轮跨度 ≥30 天, 涉及角色: ${长跨校准项.join('、')}): 若【最新回复】交代了主角与某位角色在这段长跨度期间有持续共同经历或同行(如同窗/共事/并肩生活数月或数年), 恋爱对象可在「恋爱事件」报一条 {"轴":"校准","好感":"陌生|认识|熟悉|朋友|暧昧|倾心|挚爱","情欲":"...","依据":"正文原话"}, 非恋爱 NPC 可在「立场事件」报一条 {"类型":"校准","档":"对立|提防|路人|相熟|交好|亲近","依据":"正文原话"} 直接校准到当前真实关系档位; 若期间并无交集或已疏远则不强行抬档`);
     if (缺档项.length > 0)
         行们.push(`- 建档补全(以下 NPC 缺少「建档必填」字段，本轮请按输出契约补齐缺失字段，已填的不要重抄): ${缺档项.join('、')}`);
     if (暗线到期项.length > 0)
@@ -420,6 +432,7 @@ interface 更新提示词入参 {
     autoTrackEnabled?: boolean;
     physioEnabled?: boolean; 生理走副接口?: boolean;
     恋爱对象名单?: string[];
+    恋爱待开局名单?: string[];
     立场待开局名单?: string[];
     自定义段?: 用户段[];
     预填充?: boolean;

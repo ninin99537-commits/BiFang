@@ -165,12 +165,12 @@ function 事件去重列表(items: string[], 今天 = ''): string[] {
         const candidate = parse(item);
         const idx = result.findIndex((existing: string) => {
             const prior = parse(existing);
-            if (!candidate.date || candidate.date !== prior.date) return false;
+            if (candidate.date !== prior.date) return false;
             const shorter = Math.min(candidate.body.length, prior.body.length);
             return (shorter > 0 && lcsLen(candidate.body, prior.body) / shorter >= 0.6) || bigramOverlap(candidate.body, prior.body);
         });
         if (idx === -1) result.push(item);
-        else if (item.length > result[idx].length) result[idx] = item;
+        else if (!candidate.date || item.length > result[idx].length) result[idx] = item;
     }
     return result;
 }

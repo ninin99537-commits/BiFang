@@ -250,6 +250,16 @@ export function 筛选立场待开局(
     });
 }
 
+export function 筛选恋爱待开局(
+    npcMap: Record<string, any> | null | undefined,
+    names: readonly string[],
+): string[] {
+    return names.filter(name => {
+        const 原卡 = npcMap?.[name];
+        return Boolean(原卡 && 是恋爱对象(原卡) && String(原卡['恋爱开局'] ?? '').trim() !== '是');
+    });
+}
+
 function 唤醒自动休眠角色(
     npcMap: Record<string, any>,
     名单: readonly string[],
@@ -651,6 +661,7 @@ export async function 收集本轮输入(参数: 取料参数) {
             autoTrackEnabled: settings.更新.自动建档 !== false,
             physioEnabled: 生理走副接口 ? false : settings.更新.生理监测, 生理走副接口,
             恋爱对象名单: onSceneNames.filter((name: string) => 是恋爱对象(onSceneCards[name])),
+            恋爱待开局名单: 筛选恋爱待开局(data.NPC, onSceneNames),
             立场待开局名单: 筛选立场待开局(data.NPC, onSceneNames),
             自定义段: settings.提示词?.自定义段 ?? [],
             预填充: !!settings.更新.预填充,
@@ -739,6 +750,7 @@ export async function 收集本轮输入(参数: 取料参数) {
             autoTrackEnabled: settings.更新.自动建档 !== false,
             physioEnabled: 生理走副接口 ? false : settings.更新.生理监测, 生理走副接口,
             恋爱对象名单: tracked.filter((name: string) => 是恋爱对象(currentCards[name])),
+            恋爱待开局名单: 筛选恋爱待开局(data.NPC, tracked),
             立场待开局名单: 筛选立场待开局(data.NPC, tracked),
             自定义段: settings.提示词?.自定义段 ?? [],
             预填充: !!settings.更新.预填充,
