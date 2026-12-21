@@ -212,12 +212,27 @@ function 构造高冲击候选(parsed: any, oldNpcMap: Record<string, any>, 新�
             } else {
                 const 原始 = 卡?.['恋爱事件'];
                 const 事件们 = Array.isArray(原始) ? 原始 : (原始 && typeof 原始 === 'object' ? [原始] : []);
-                const 定性事件 = 事件们.some((e: any) => e && typeof e === 'object' && (
-                    ['开局', '名分'].includes(String(e['轴'] ?? '').trim())
-                    || ['确认关系', '婚约', '结婚', '无恋爱的性关系', '分手', '离婚'].includes(String(e['类型'] ?? '').trim())
-                ));
-                const 新名分 = String(卡?.['名分'] ?? '').trim();
-                if (定性事件 || (新名分 && 新名分 !== String(旧['名分'] ?? '').trim())) {
+                const 归名分 = (v: unknown) => {
+                    const s = String(v ?? '').trim();
+                    return !s || s === '无' ? '无' : s;
+                };
+                const 旧名分 = 归名分(旧['名分']);
+                const 已开局 = String(旧['恋爱开局'] ?? '').trim() === '是';
+                const 定性事件 = 事件们.some((e: any) => {
+                    if (!e || typeof e !== 'object') return false;
+                    const 轴 = String(e['轴'] ?? '').trim();
+                    const 类型 = String(e['类型'] ?? '').trim();
+                    if (轴 === '名分' || ['确认关系', '婚约', '结婚', '无恋爱的性关系', '分手', '离婚'].includes(类型)) return true;
+                    // 首次「开局」是依据人设/前情定基准（且名分="无"并非定性变化），不送仅看本轮正文的复核器；
+                    // 已开局后的长跨度校准若实际改变了名分，才属于本轮关系定性变化。
+                    if (已开局 && (轴 === '校准' || 轴 === '开局')) {
+                        const 标名分 = String(e['名分'] ?? '').trim();
+                        return Boolean(标名分) && 归名分(标名分) !== 旧名分;
+                    }
+                    return false;
+                });
+                const 新名分原始 = String(卡?.['名分'] ?? '').trim();
+                if (定性事件 || (新名分原始 && 归名分(新名分原始) !== 旧名分)) {
                     加(`恋爱:${名}`, 名, '恋爱关系定性变化（名分/关系定性）');
                 }
             }

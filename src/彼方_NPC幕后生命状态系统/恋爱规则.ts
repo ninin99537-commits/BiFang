@@ -303,7 +303,7 @@ function 应用恋爱回合(卡: Record<string, any>, 事件列表: any, storyTi
 
     for (const 轴 of 恋爱轴) if (桶[轴].涨 > 0) 桶[轴].涨 = Math.min(桶[轴].涨, 单轮上限[轴]);
 
-    const 有互动 = 桶.好感.有事件 || 桶.情欲.有事件 || 名分变化 !== null || 倾向改写 !== null || 长跨校准 !== null || 本轮同场;
+    const 有互动 = 桶.好感.有事件 || 桶.情欲.有事件 || 名分变化 !== null || 倾向改写 !== null || 开局 !== null || 长跨校准 !== null || 本轮同场;
 
     // 好感每日上限（bifang-批3-注释与日涨归属 / 日涨归属日）：跨午夜按**结束日**归属
     // （好感事件没有时间戳；日涨偏严、冷落起算偏松，不许"顺手改成开始日"）。
@@ -329,13 +329,16 @@ function 应用恋爱回合(卡: Record<string, any>, 事件列表: any, storyTi
             冷落降 = Math.max(0, 本轮闲置 - 上轮闲置) * 冷落日降;
         }
     }
+    const 本轮重定情欲基准 = 情欲初.抬 || 情欲初.校;
     if (本轮日期ts !== null && 基准ts !== null && range.endTs !== null) {
-        const 跨天数 = Math.max(0, Math.round((本轮日期ts - 基准ts) / 86400000));
-        const 回落 = 跨天数 * 时间回落速率 * 取情感倾向(倾向名).粘性;
-        if (回落 !== 0) {
-            情欲时间回落 = 回落;
-            const 成因 = `时间回落${跨天数}天`;
-            if (!桶.情欲.类型.includes(成因)) 桶.情欲.类型.push(成因);
+        if (!本轮重定情欲基准) {
+            const 跨天数 = Math.max(0, Math.round((本轮日期ts - 基准ts) / 86400000));
+            const 回落 = 跨天数 * 时间回落速率 * 取情感倾向(倾向名).粘性;
+            if (回落 !== 0) {
+                情欲时间回落 = 回落;
+                const 成因 = `时间回落${跨天数}天`;
+                if (!桶.情欲.类型.includes(成因)) 桶.情欲.类型.push(成因);
+            }
         }
         if (本轮日期ts >= 基准ts) 补丁['恋爱基准日期'] = fmtStoryTime(range.endTs);
     }
