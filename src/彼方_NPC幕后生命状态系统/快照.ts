@@ -370,6 +370,26 @@ function clearAllData(host: 快照宿主): 清空结果 {
     return { 成功: true, 清空层: 当前楼层 };
 }
 
+/** 读取严格早于 `beforeFloor` 的最新有效快照（供同楼层手动重跑时回退到上一楼基线） */
+function 读取楼层之前快照(host: 快照宿主, beforeFloor: number): 彼方数据 | null {
+    if (!Number.isFinite(beforeFloor)) return null;
+    try {
+        const meta = loadMeta(host);
+        const floors = [...meta.快照楼层].filter(f => f < beforeFloor).sort((a, b) => a - b);
+        for (let i = floors.length - 1; i >= 0; i--) {
+            const fid = floors[i];
+            if (!楼层消息(host, fid)) continue;
+            const snapshot = 读楼层变量(host, fid);
+            if (!snapshot || snapshot.楼层 !== fid) continue;
+            return { ...成彼方数据(snapshot, fid), 清空层: meta.清空层 };
+        }
+    }
+    catch (error) {
+        console.warn(`[彼方] 读取楼层 #${beforeFloor} 之前快照失败:`, error);
+    }
+    return null;
+}
+
 function 读取快照序列(host: 快照宿主, K: number): Array<{ 楼层: number; NPC: Record<string, Record<string, any>> }> {
     const 结果: Array<{ 楼层: number; NPC: Record<string, Record<string, any>> }> = [];
     try {
@@ -389,5 +409,5 @@ function 读取快照序列(host: 快照宿主, K: number): Array<{ 楼层: numb
     return 结果.reverse();
 }
 
-export { DATA_VERSION, SNAPSHOT_LIMIT, STORAGE_KEY, clearAllData, emptyData, loadData, saveData, updateClearLayer, writeStateSnapshot, 读取快照序列, 锚点之后的快照楼层, 成彼方数据 };
+export { DATA_VERSION, SNAPSHOT_LIMIT, STORAGE_KEY, clearAllData, emptyData, loadData, saveData, updateClearLayer, writeStateSnapshot, 读取楼层之前快照, 读取快照序列, 锚点之后的快照楼层, 成彼方数据 };
 export type { 快照宿主 };

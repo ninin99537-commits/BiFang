@@ -9,7 +9,7 @@ import { getPersonaTextForNpc, 创建本轮求值环境, 建世界书索引, 读
 import { 压缩记忆回溯 } from './记忆回溯';
 import { 是恋爱对象, 待归档键, 是已故, 是休眠, 是自动休眠, 休眠键, 生理已检键, 核心变化时刻键, 目标变化时刻键, 交汇追踪键, 读取交汇追踪 } from './卡字段';
 import { 立场值键, 立场待重判键 } from './立场规则';
-import { updateClearLayer, 读取快照序列 } from './快照';
+import { updateClearLayer, 读取楼层之前快照, 读取快照序列 } from './快照';
 import { 从存储重读 } from './当前状态';
 import { 生成近期轨迹, 轨迹上限 } from './轨迹';
 import { 是实质文本变化 } from './变更视图';
@@ -337,6 +337,40 @@ export async function 收集本轮输入(参数: 取料参数) {
     const 锚点楼层 = recent[recent.length - 1]?.message_id;
     if (typeof 锚点楼层 === 'number') 参数.onAnchor?.(锚点楼层);
 
+    // 同楼层手动重跑：若本楼已写入过快照（处理到楼层 >= 锚点楼层），回读上一楼快照作为基线，避免跨度归零与已结算指纹自锁；
+    // 同时保留本楼手动改动的用户控制开关（名单新增 / 恋爱对象 / 手动休眠 / 恋爱开局清空 / 锁定字段）。
+    let 同楼层重跑回读: number | null = null;
+    if (force && typeof 锚点楼层 === 'number' && data.处理到楼层 >= 锚点楼层) {
+        const 上一楼 = 读取楼层之前快照(host, 锚点楼层);
+        if (上一楼) {
+            for (const 名 of data.名单 ?? []) {
+                if (名 && 名 !== playerName && !上一楼.名单.includes(名)) 上一楼.名单.push(名);
+            }
+            for (const [名, 现卡] of Object.entries(data.NPC ?? {})) {
+                const 旧卡 = 上一楼.NPC?.[名];
+                if (!旧卡 || !现卡 || typeof 现卡 !== 'object') continue;
+                if (是恋爱对象(现卡) !== 是恋爱对象(旧卡)) {
+                    if (是恋爱对象(现卡)) 旧卡['恋爱对象'] = '是';
+                    else delete 旧卡['恋爱对象'];
+                }
+                const 现休眠 = String(现卡[休眠键] ?? '').trim();
+                const 旧休眠 = String(旧卡[休眠键] ?? '').trim();
+                if (现休眠 === '是') 旧卡[休眠键] = '是';
+                else if (旧休眠 === '是' && !现休眠) delete 旧卡[休眠键];
+                if (String(旧卡['恋爱开局'] ?? '').trim() === '是' && !String(现卡['恋爱开局'] ?? '').trim()) delete 旧卡['恋爱开局'];
+                if (Array.isArray(现卡['锁定字段'])) 旧卡['锁定字段'] = [...现卡['锁定字段']];
+                else if ('锁定字段' in 旧卡) delete 旧卡['锁定字段'];
+            }
+            if (playerName && 上一楼.NPC?.[playerName]) {
+                delete 上一楼.NPC[playerName];
+                上一楼.名单 = 上一楼.名单.filter(name => name !== playerName);
+            }
+            同楼层重跑回读 = 上一楼.锚点楼层;
+            data = klona({ ...上一楼, 清空层: data.清空层 });
+            console.info(`[彼方] 同楼层手动重跑 #${锚点楼层}：已回读上一楼快照 #${同楼层重跑回读} 作为本轮基线（保留本楼手动开关）`);
+        }
+    }
+
     // 涉正文分流与在场候选只扫描本轮新增 AI 回复（避免把前两轮旧出场角色拖进通道 1）
     const 已处理楼层 = typeof data.处理到楼层 === 'number' && Number.isFinite(data.处理到楼层) ? data.处理到楼层 : 0;
     const 新增楼层们 = (() => {
@@ -423,7 +457,10 @@ export async function 收集本轮输入(参数: 取料参数) {
     let storySpan = spanResult ? spanResult.文本 : '跳过（无时间）';
 
     const 启用双通道 = settings.更新.双通道隔离 !== false;
-    const 快照序列 = 读取快照序列(host, Math.max(轨迹上限.K层, 无时间结账阈值轮次));
+    const 原始快照序列 = 读取快照序列(host, Math.max(轨迹上限.K层, 无时间结账阈值轮次) + (同楼层重跑回读 !== null ? 1 : 0));
+    const 快照序列 = 同楼层重跑回读 !== null && typeof 锚点楼层 === 'number'
+        ? 原始快照序列.filter(s => s.楼层 < 锚点楼层).slice(-Math.max(轨迹上限.K层, 无时间结账阈值轮次))
+        : 原始快照序列;
     let recentTrace = '';
     if (!启用双通道) {
         const 轨迹结果 = 生成近期轨迹(快照序列, data.清空层 ?? 0, new Set(tracked));
