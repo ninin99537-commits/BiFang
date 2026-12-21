@@ -215,9 +215,10 @@ const parentWin = computed<Window | null>(() => frameWin.value?.parent ?? null);
 
 /** 球 iframe 的真实视口矩形（应对收纳类插件直接改 iframe style） */
 const 球矩形 = ref<{ x: number; y: number; w: number; h: number; cx: number; cy: number } | null>(null);
-let 量球定时器: number | null = null, 量球观察器: MutationObserver | null = null;
+let 量球帧号: number | null = null, 量球待强制 = false, 量球观察器: MutationObserver | null = null;
 let 挂了resize的窗口: Window | null = null, 挂了监听的子窗口: Window | null = null, 挂了监听的父窗口: Window | null = null;
 function 量球(): boolean {
+  if (parentWin.value?.document?.hidden) return false;
   const r = frame.value?.isConnected ? frame.value.getBoundingClientRect() : null;
   if (!r || (!r.width && !r.height)) { 球矩形.value = null; return false; }
   const 旧 = 球矩形.value;
@@ -240,6 +241,16 @@ function 同步贴球锚点(强制 = false): void {
   贴球锚点.value = 锚;
   setToastAnchor(锚.x, 锚.y);
   positionUpdatingPop();
+}
+function 调度同步贴球锚点(强制 = false): void {
+  if (强制) 量球待强制 = true;
+  if (量球帧号 !== null) return;
+  量球帧号 = window.requestAnimationFrame(() => {
+    量球帧号 = null;
+    const 本次强制 = 量球待强制;
+    量球待强制 = false;
+    同步贴球锚点(本次强制);
+  });
 }
 
 const panelOpen = ref(false);
@@ -547,10 +558,15 @@ onMounted(() => {
   applyFrame();
   同步贴球锚点(true);
   if (!量球观察器 && typeof MutationObserver !== 'undefined') {
-    量球观察器 = new MutationObserver(() => 同步贴球锚点());
-    if (frame.value) 量球观察器.observe(frame.value, { attributes: true, attributeFilter: ['style', 'class'] });
+    量球观察器 = new MutationObserver(() => 调度同步贴球锚点());
+    if (frame.value) {
+      量球观察器.observe(frame.value, { attributes: true, attributeFilter: ['style', 'class', 'data-fd-docked', 'data-fd-folded'] });
+      const 父容器 = frame.value.parentElement;
+      if (父容器 && 父容器 !== parentWin.value?.document?.body) {
+        量球观察器.observe(父容器, { attributes: true, attributeFilter: ['style', 'class'] });
+      }
+    }
   }
-  if (量球定时器 === null) 量球定时器 = window.setInterval(() => 同步贴球锚点(), 2000);
   applyToastTheme();
   挂了resize的窗口 = parentWin.value;
   挂了监听的子窗口 = frameWin.value;
@@ -568,8 +584,11 @@ onMounted(() => {
 });
 
 onUnmounted(() => {
-  if (量球定时器 !== null) window.clearInterval(量球定时器);
-  量球定时器 = null;
+  if (量球帧号 !== null) {
+    window.cancelAnimationFrame?.(量球帧号);
+    量球帧号 = null;
+  }
+  量球待强制 = false;
   量球观察器?.disconnect();
   量球观察器 = null;
   if (isDragging.value) 解绑拖拽监听();
@@ -600,11 +619,7 @@ function onViewportResize() {
   positionUpdatingPop();
   if (anchorChanged) persistOrbPos();
 }
-watch([panelOpen, anchorX, anchorY], () => { applyFrame(); 同步贴球锚点(true); });
-watch([anchorX, anchorY], () => {
-  window.setTimeout(() => 同步贴球锚点(true), 0);
-  window.setTimeout(() => 同步贴球锚点(true), 120);
-});
+watch([panelOpen, anchorX, anchorY], () => { applyFrame(); 调度同步贴球锚点(true); });
 let orbSaveTimer: number | null = null;
 function persistOrbPos() {
   if (orbSaveTimer !== null) window.clearTimeout(orbSaveTimer);
@@ -677,6 +692,7 @@ watch([updatingActive, updatingMessage, panelOpen, () => settings.value.更新.�
     const msgEl = updatingPopEl.querySelector('.bf-pop-msg');
     if (msgEl) msgEl.textContent = message || '彼方更新中…';
     if (!已在显) {
+      同步贴球锚点();
       updatingPopEl.style.display = 'flex';
       updatingPopEl.style.animation = 'none';
       void updatingPopEl.offsetWidth;
